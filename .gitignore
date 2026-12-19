@@ -1,0 +1,13 @@
+# build output
+/target/
+
+# GameStudio's local file history inside projects (File > Restore earlier version)
+.gamestudio/
+
+# editor / OS clutter
+*.swp
+*~
+.DS_Store
+
+# python bytecode (font tools)
+__pycache__/

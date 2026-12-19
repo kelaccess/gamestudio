@@ -1,0 +1,159 @@
+{
+  "objects": [
+    {
+      "name": "ground",
+      "tag": "",
+      "mesh": "cube",
+      "texture": "grid",
+      "pos": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "rot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        20.0,
+        1.0,
+        20.0
+      ],
+      "color": [
+        0.45475408,
+        0.45475408,
+        0.45475408,
+        1.0
+      ],
+      "visible": true,
+      "unlit": false,
+      "emissive": 0.0,
+      "tile": 20.0,
+      "script": "",
+      "parent": null,
+      "body": {
+        "kind": "static",
+        "shape": "auto",
+        "mass": 1.0,
+        "friction": 0.6,
+        "bounce": 0.0,
+        "sensor": false
+      },
+      "light": null
+    },
+    {
+      "name": "player_d",
+      "tag": "",
+      "mesh": "cube",
+      "texture": "",
+      "pos": [
+        0.0,
+        0.5,
+        0.0
+      ],
+      "rot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        1.0,
+        0.55000025,
+        0.25,
+        1.0
+      ],
+      "visible": true,
+      "unlit": false,
+      "emissive": 0.0,
+      "tile": 1.0,
+      "script": "",
+      "parent": null,
+      "body": null,
+      "light": null
+    },
+    {
+      "name": "spinner",
+      "tag": "",
+      "mesh": "cone",
+      "texture": "",
+      "pos": [
+        3.0,
+        0.75,
+        -2.0
+      ],
+      "rot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.5,
+        1.0
+      ],
+      "color": [
+        0.35,
+        0.6,
+        1.0,
+        1.0
+      ],
+      "visible": true,
+      "unlit": false,
+      "emissive": 0.0,
+      "tile": 1.0,
+      "script": "scripts/spinner.lua",
+      "parent": null,
+      "body": null,
+      "light": null
+    },
+    {
+      "name": "lamp",
+      "tag": "",
+      "mesh": "sphere",
+      "texture": "",
+      "pos": [
+        -3.0,
+        1.5,
+        -1.0
+      ],
+      "rot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "color": [
+        1.0,
+        0.85,
+        0.5,
+        1.0
+      ],
+      "visible": true,
+      "unlit": true,
+      "emissive": 0.0,
+      "tile": 1.0,
+      "script": "",
+      "parent": null,
+      "body": null,
+      "light": {
+        "color": [
+          1.0,
+          0.85,
+          0.6
+        ],
+        "range": 8.0,
+        "intensity": 1.5
+      }
+    }
+  ]
+}

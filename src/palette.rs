@@ -1,0 +1,44 @@
+//! Built-in colour palettes. `PICO8` doubles as the colour index table for Lua (`color = 8` is red).
+
+pub const PICO8: [u32; 16] = [
+    0x000000, 0x1D2B53, 0x7E2553, 0x008751, 0xAB5236, 0x5F574F, 0xC2C3C7, 0xFFF1E8, 0xFF004D, 0xFFA300, 0xFFEC27,
+    0x00E436, 0x29ADFF, 0x83769C, 0xFF77A8, 0xFFCCAA,
+];
+
+const GAMEBOY: [u32; 4] = [0x0F380F, 0x306230, 0x8BAC0F, 0x9BBC0F];
+const CGA: [u32; 4] = [0x000000, 0x55FFFF, 0xFF55FF, 0xFFFFFF];
+const SWEETIE16: [u32; 16] = [
+    0x1A1C2C, 0x5D275D, 0xB13E53, 0xEF7D57, 0xFFCD75, 0xA7F070, 0x38B764, 0x257179, 0x29366F, 0x3B5DC9, 0x41A6F6,
+    0x73EFF7, 0xF4F4F4, 0x94B0C2, 0x566C86, 0x333C57,
+];
+const ENDESGA32: [u32; 32] = [
+    0xBE4A2F, 0xD77643, 0xEAD4AA, 0xE4A672, 0xB86F50, 0x733E39, 0x3E2731, 0xA22633, 0xE43B44, 0xF77622, 0xFEAE34,
+    0xFEE761, 0x63C74D, 0x3E8948, 0x265C42, 0x193C3E, 0x124E89, 0x0099DB, 0x2CE8F5, 0xFFFFFF, 0xC0CBDC, 0x8B9BB4,
+    0x5A6988, 0x3A4466, 0x262B44, 0x181425, 0xFF0044, 0x68386C, 0xB55088, 0xF6757A, 0xE8B796, 0xC28569,
+];
+const GRAY4: [u32; 4] = [0x000000, 0x555555, 0xAAAAAA, 0xFFFFFF];
+const NES: [u32; 24] = [
+    0x000000, 0xFCFCFC, 0xBCBCBC, 0x7C7C7C, 0xA4E4FC, 0x3CBCFC, 0x0078F8, 0x0000FC, 0xB8B8F8, 0x6888FC, 0x0058F8,
+    0xD8B8F8, 0x9878F8, 0xF8B8F8, 0xF878F8, 0xF8A4C0, 0xF85898, 0xF0D0B0, 0xF87858, 0xF83800, 0xFCE0A8, 0xFCA044,
+    0xB8F818, 0x58D854,
+];
+
+pub const NAMES: &[&str] = &["none", "pico8", "sweetie16", "endesga32", "nes", "gameboy", "cga", "gray4"];
+
+pub fn hex_to_rgb(h: u32) -> [f32; 3] {
+    [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0]
+}
+
+pub fn named(name: &str) -> Option<Vec<[f32; 3]>> {
+    let list: &[u32] = match name {
+        "pico8" => &PICO8,
+        "sweetie16" => &SWEETIE16,
+        "endesga32" => &ENDESGA32,
+        "nes" => &NES,
+        "gameboy" => &GAMEBOY,
+        "cga" => &CGA,
+        "gray4" => &GRAY4,
+        _ => return None,
+    };
+    Some(list.iter().map(|&h| hex_to_rgb(h)).collect())
+}

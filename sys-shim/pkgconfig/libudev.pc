@@ -1,0 +1,6 @@
+libdir=${pcfiledir}/../lib
+Name: libudev
+Description: GameStudio link shim for the system libudev.so.1 (no headers needed)
+Version: 257
+Libs: -L${libdir} -ludev
+Cflags:

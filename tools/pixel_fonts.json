@@ -1,0 +1,32 @@
+[
+  {
+    "file": "pixel.ttf",
+    "name": "PICO-8",
+    "rows": 7,
+    "advance_px": 4
+  },
+  {
+    "file": "pixel_classic.ttf",
+    "name": "Classic 5x7",
+    "rows": 10,
+    "advance_px": 6
+  },
+  {
+    "file": "pixel_chunky.ttf",
+    "name": "Chunky 8x8",
+    "rows": 9,
+    "advance_px": 8
+  },
+  {
+    "file": "pixel_tall.ttf",
+    "name": "Tall 4x8",
+    "rows": 11,
+    "advance_px": 5
+  },
+  {
+    "file": "pixel_round.ttf",
+    "name": "Round 5x7",
+    "rows": 10,
+    "advance_px": 6
+  }
+]

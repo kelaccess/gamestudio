@@ -1,0 +1,689 @@
+#![allow(non_snake_case)]
+//! Lua code editor: tabs, syntax colours, line numbers, error line, auto-indent, find, go-to-line
+//! and the animated caret (glides to its target with a short smear trail and a soft pulse).
+
+use super::style::*;
+use crate::engine::ScriptError;
+use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use egui::{Color32, Pos2, Rect};
+use std::path::Path;
+
+pub struct Tab {
+    pub path: String,
+    pub text: String,
+    pub saved: String,
+}
+
+impl Tab {
+    pub fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+    fn id(&self) -> egui::Id {
+        egui::Id::new(("code", &self.path))
+    }
+}
+
+#[derive(Default)]
+struct Caret {
+    head: Pos2,
+    tail: Pos2,
+    target: Pos2,
+    height: f32,
+    idle: f32,
+    init: bool,
+}
+
+/// Shape of the code cursor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CursorStyle {
+    Line,
+    Block,
+    Underline,
+}
+
+impl CursorStyle {
+    pub const ALL: [CursorStyle; 3] = [CursorStyle::Line, CursorStyle::Block, CursorStyle::Underline];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CursorStyle::Line => "line",
+            CursorStyle::Block => "block",
+            CursorStyle::Underline => "underline",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CursorStyle::Line => "Line  |",
+            CursorStyle::Block => "Block  (classic terminal)",
+            CursorStyle::Underline => "Underline  _",
+        }
+    }
+
+    pub fn from_name(n: &str) -> Self {
+        Self::ALL.into_iter().find(|c| c.name() == n).unwrap_or(CursorStyle::Line)
+    }
+}
+
+#[derive(Default)]
+struct Bar {
+    text: String,
+    just_opened: bool,
+}
+
+pub struct CodeEditor {
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    caret: Caret,
+    pub font_size: f32,
+    pub smooth_caret: bool,
+    pub cursor: CursorStyle,
+    find: Option<Bar>,
+    goto: Option<Bar>,
+    pending_cursor: Option<(usize, usize)>,
+    scroll_to_caret: bool,
+    pub want_focus: bool,
+    pub has_focus: bool,
+    pub line_col: (usize, usize),
+    hl_cache: Option<(u64, f32, LayoutJob)>,
+}
+
+const KEYWORDS: &[&str] = &[
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or",
+    "repeat", "return", "then", "true", "until", "while",
+];
+
+pub const API: &[&str] = &[
+    "spawn", "find", "find_all", "cam", "style", "sky", "ambient", "sun", "fog", "shadows", "gravity", "pixel", "dither",
+    "scanlines", "vignette", "jitter", "affine", "colors", "palette", "screen", "text", "text_size", "rect", "rectfill", "line",
+    "circ", "circfill", "bar", "button", "world_to_screen", "key", "keyp", "btn", "btnp", "move", "look", "mouse", "mbtn",
+    "mbtnp", "wheel", "lock_mouse", "mouse_locked", "pad_axis", "pads", "sfx", "music", "stop_music", "synth", "beep", "note",
+    "raycast", "rnd", "flr", "ceil", "clamp", "lerp", "sgn", "approach", "print", "warn", "time", "frame", "fps", "stats",
+    "quit", "restart", "math", "string", "table", "require", "pairs", "ipairs", "tostring", "tonumber", "type", "select",
+    "setmetatable", "getmetatable", "pcall", "error",
+];
+
+// syntax colours come from the active colour scheme
+fn C_KEYWORD() -> Color32 { scheme().kw }
+fn C_STRING() -> Color32 { scheme().string }
+fn C_NUMBER() -> Color32 { scheme().number }
+fn C_COMMENT() -> Color32 { scheme().comment }
+fn C_API() -> Color32 { scheme().api }
+fn C_FUNC() -> Color32 { scheme().func }
+fn C_SELF() -> Color32 { scheme().self_ }
+fn C_OP() -> Color32 { scheme().op }
+fn C_TEXT() -> Color32 { scheme().plain }
+/// Caret colour with alpha.
+fn caret_c(a: u8) -> Color32 {
+    let c = ACCENT();
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+pub fn highlight(text: &str, size: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let font = mono_font(size);
+    let fmt = |c: Color32| TextFormat { font_id: font.clone(), color: c, ..Default::default() };
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let n = chars.len();
+    let byte = |i: usize| if i < n { chars[i].0 } else { text.len() };
+    let mut i = 0;
+    let mut prev_word = String::new();
+    while i < n {
+        let c = chars[i].1;
+        let start = i;
+        let color;
+        if c == '-' && i + 1 < n && chars[i + 1].1 == '-' {
+            // comment (line or --[[ block ]])
+            let rest = &text[byte(i)..];
+            if rest.starts_with("--[[") {
+                let end = rest.find("]]").map(|e| e + 2).unwrap_or(rest.len());
+                let end_b = byte(i) + end;
+                while i < n && chars[i].0 < end_b {
+                    i += 1;
+                }
+            } else {
+                while i < n && chars[i].1 != '\n' {
+                    i += 1;
+                }
+            }
+            color = C_COMMENT();
+        } else if c == '"' || c == '\'' {
+            i += 1;
+            while i < n && chars[i].1 != c && chars[i].1 != '\n' {
+                if chars[i].1 == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(n);
+            color = C_STRING();
+        } else if c == '[' && i + 1 < n && chars[i + 1].1 == '[' {
+            let rest = &text[byte(i)..];
+            let end = rest.find("]]").map(|e| e + 2).unwrap_or(rest.len());
+            let end_b = byte(i) + end;
+            while i < n && chars[i].0 < end_b {
+                i += 1;
+            }
+            color = C_STRING();
+        } else if c.is_ascii_digit() {
+            while i < n && (chars[i].1.is_ascii_alphanumeric() || chars[i].1 == '.') {
+                i += 1;
+            }
+            color = C_NUMBER();
+        } else if c.is_alphabetic() || c == '_' {
+            while i < n && (chars[i].1.is_alphanumeric() || chars[i].1 == '_') {
+                i += 1;
+            }
+            let w = &text[byte(start)..byte(i)];
+            let next_is_call = text[byte(i)..].trim_start().starts_with('(');
+            color = if KEYWORDS.contains(&w) {
+                C_KEYWORD()
+            } else if w == "self" {
+                C_SELF()
+            } else if prev_word == "function" || (next_is_call && !API.contains(&w)) {
+                C_FUNC()
+            } else if API.contains(&w) {
+                C_API()
+            } else {
+                C_TEXT()
+            };
+            prev_word = w.to_string();
+            job.append(w, 0.0, fmt(color));
+            continue;
+        } else if "+-*/%^#=<>~(){}[];:,.".contains(c) {
+            i += 1;
+            color = C_OP();
+        } else {
+            i += 1;
+            color = C_TEXT();
+        }
+        if !c.is_whitespace() {
+            prev_word.clear();
+        }
+        job.append(&text[byte(start)..byte(i)], 0.0, fmt(color));
+    }
+    job
+}
+
+fn char_to_byte(s: &str, ci: usize) -> usize {
+    s.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(s.len())
+}
+
+fn line_start_char(s: &str, line: usize) -> usize {
+    if line <= 1 {
+        return 0;
+    }
+    let mut l = 1;
+    for (ci, ch) in s.chars().enumerate() {
+        if ch == '\n' {
+            l += 1;
+            if l == line {
+                return ci + 1;
+            }
+        }
+    }
+    s.chars().count()
+}
+
+impl CodeEditor {
+    pub fn new() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: 0,
+            caret: Caret::default(),
+            font_size: 14.0,
+            smooth_caret: true,
+            cursor: CursorStyle::Line,
+            find: None,
+            goto: None,
+            pending_cursor: None,
+            scroll_to_caret: false,
+            want_focus: false,
+            has_focus: false,
+            line_col: (1, 1),
+            hl_cache: None,
+        }
+    }
+
+    pub fn open(&mut self, root: &Path, rel: &str) -> Result<(), String> {
+        if let Some(i) = self.tabs.iter().position(|t| t.path == rel) {
+            self.active = i;
+        } else {
+            let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("can't open {rel}: {e}"))?;
+            self.tabs.push(Tab { path: rel.to_string(), saved: text.clone(), text });
+            self.active = self.tabs.len() - 1;
+            self.pending_cursor = Some((0, 0));
+        }
+        self.want_focus = true;
+        self.caret.init = false;
+        Ok(())
+    }
+
+    pub fn goto_line(&mut self, rel: &str, line: usize) {
+        if let Some(i) = self.tabs.iter().position(|t| t.path == rel) {
+            self.active = i;
+            let c = line_start_char(&self.tabs[i].text, line);
+            self.pending_cursor = Some((c, c));
+            self.scroll_to_caret = true;
+            self.want_focus = true;
+        }
+    }
+
+    pub fn save_active(&mut self, root: &Path) -> Result<Option<String>, String> {
+        let Some(t) = self.tabs.get_mut(self.active) else { return Ok(None) };
+        super::history::keep_disk(root, &t.path, &t.text);
+        std::fs::write(root.join(&t.path), &t.text).map_err(|e| format!("can't save {}: {e}", t.path))?;
+        t.saved = t.text.clone();
+        Ok(Some(t.path.clone()))
+    }
+
+    pub fn save_all(&mut self, root: &Path) -> Result<usize, String> {
+        let mut n = 0;
+        for t in &mut self.tabs {
+            if t.dirty() {
+                super::history::keep_disk(root, &t.path, &t.text);
+                std::fs::write(root.join(&t.path), &t.text).map_err(|e| format!("can't save {}: {e}", t.path))?;
+                t.saved = t.text.clone();
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        self.tabs.iter().any(|t| t.dirty())
+    }
+
+    pub fn close_active(&mut self) {
+        if self.active < self.tabs.len() {
+            self.tabs.remove(self.active);
+            self.active = self.active.saturating_sub(1).min(self.tabs.len().saturating_sub(1));
+            self.caret.init = false;
+        }
+    }
+
+    /// Reload tabs whose file changed on disk and that have no unsaved edits.
+    pub fn reload_from_disk(&mut self, root: &Path) {
+        for t in &mut self.tabs {
+            if !t.dirty() {
+                if let Ok(s) = std::fs::read_to_string(root.join(&t.path)) {
+                    if s != t.saved {
+                        t.text = s.clone();
+                        t.saved = s;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn open_find(&mut self) {
+        self.find = Some(Bar { text: self.find.take().map(|b| b.text).unwrap_or_default(), just_opened: true });
+        self.goto = None;
+    }
+
+    pub fn open_goto(&mut self) {
+        self.goto = Some(Bar { text: String::new(), just_opened: true });
+        self.find = None;
+    }
+
+    fn cursor_of(ctx: &egui::Context, id: egui::Id) -> Option<CCursorRange> {
+        egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range())
+    }
+
+    fn set_cursor(ctx: &egui::Context, id: egui::Id, a: usize, b: usize) {
+        if let Some(mut s) = egui::text_edit::TextEditState::load(ctx, id) {
+            s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+            s.store(ctx, id);
+        } else {
+            let mut s = egui::text_edit::TextEditState::default();
+            s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+            s.store(ctx, id);
+        }
+    }
+
+    fn find_next(&mut self, ctx: &egui::Context, backwards: bool) {
+        let Some(bar) = &self.find else { return };
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if bar.text.is_empty() {
+            return;
+        }
+        let id = tab.id();
+        let hay = tab.text.to_lowercase();
+        let needle = bar.text.to_lowercase();
+        let cur = Self::cursor_of(ctx, id).map(|r| r.primary.index.max(r.secondary.index)).unwrap_or(0);
+        let cur_b = char_to_byte(&tab.text, cur);
+        let found = if backwards {
+            let before = char_to_byte(&tab.text, cur.saturating_sub(needle.chars().count() + 1));
+            hay[..before.min(hay.len())].rfind(&needle).or_else(|| hay.rfind(&needle))
+        } else {
+            hay[cur_b.min(hay.len())..].find(&needle).map(|p| p + cur_b).or_else(|| hay.find(&needle))
+        };
+        if let Some(b) = found {
+            let a = tab.text[..b].chars().count();
+            self.pending_cursor = Some((a, a + needle.chars().count()));
+            self.scroll_to_caret = true;
+        }
+    }
+
+    /// Returns true if the editor (or one of its bars) has keyboard focus.
+    pub fn show(&mut self, ui: &mut egui::Ui, root: &Path, error: Option<&ScriptError>) -> bool {
+        let ctx = ui.ctx().clone();
+        if self.tabs.is_empty() {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("No file open").color(DIM()).size(sz(16.0)));
+            });
+            return false;
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+        let mut bar_focus = false;
+
+        // ---- find / goto bars
+        let mut do_find: Option<bool> = None;
+        let mut close_find = false;
+        if let Some(bar) = &mut self.find {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Find").color(DIM()));
+                let r = ui.add(egui::TextEdit::singleline(&mut bar.text).desired_width(260.0).hint_text(egui::RichText::new("Enter: next   Shift+Enter: previous").color(DIM())));
+                if bar.just_opened {
+                    r.request_focus();
+                    bar.just_opened = false;
+                }
+                if r.has_focus() {
+                    bar_focus = true;
+                    let (enter, shift, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.modifiers.shift, i.key_pressed(egui::Key::Escape)));
+                    if esc {
+                        close_find = true;
+                    }
+                    if enter {
+                        do_find = Some(shift);
+                    }
+                } else if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    do_find = Some(shift);
+                    r.request_focus();
+                }
+                if r.changed() {
+                    do_find = Some(false);
+                }
+                if ui.button("x").clicked() {
+                    close_find = true;
+                }
+            });
+        }
+        if let Some(back) = do_find {
+            self.find_next(&ctx, back);
+        }
+        if close_find {
+            self.find = None;
+            self.want_focus = true;
+        }
+        let mut goto_line = None;
+        let mut close_goto = false;
+        if let Some(bar) = &mut self.goto {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Go to line").color(DIM()));
+                let r = ui.add(egui::TextEdit::singleline(&mut bar.text).desired_width(80.0));
+                if bar.just_opened {
+                    r.request_focus();
+                    bar.just_opened = false;
+                }
+                bar_focus |= r.has_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close_goto = true;
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    goto_line = bar.text.trim().parse::<usize>().ok();
+                    close_goto = true;
+                }
+            });
+        }
+        if close_goto {
+            self.goto = None;
+            self.want_focus = true;
+        }
+        if let Some(l) = goto_line {
+            let path = self.tabs[self.active].path.clone();
+            self.goto_line(&path, l);
+        }
+
+        // ---- error banner for this file
+        let tab_path = self.tabs[self.active].path.clone();
+        let err_here = error.filter(|e| {
+            let f = e.file.trim_start_matches("./");
+            !f.is_empty() && (f == tab_path || tab_path.ends_with(f))
+        });
+        if let Some(e) = err_here {
+            let first = e.msg.lines().next().unwrap_or("");
+            egui::Frame::new().fill(Color32::from_rgb(70, 40, 46)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new(format!("line {}: {}", e.line, first)).color(RED()).monospace());
+            });
+        }
+
+        // ---- the editor itself
+        let font_size = self.font_size;
+        let smooth = self.smooth_caret;
+        let cstyle = self.cursor;
+        let CodeEditor { tabs, active, caret, hl_cache, pending_cursor, scroll_to_caret, want_focus, line_col, .. } = self;
+        let tab = &mut tabs[*active];
+        let id = tab.id();
+        if let Some((a, b)) = pending_cursor.take() {
+            Self::set_cursor(&ctx, id, a, b);
+        }
+        let old_len = tab.text.chars().count();
+        let mut has_focus = false;
+
+        egui::ScrollArea::both().id_salt(("code_scroll", &tab.path)).auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(8.0);
+            let line_count = tab.text.lines().count().max(1) + 1;
+            let char_w = ui.fonts(|f| f.glyph_width(&mono_font(font_size), '0'));
+            let gutter_w = (line_count.to_string().len().max(3) as f32) * char_w + 30.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (gutter, _) = ui.allocate_exact_size(egui::vec2(gutter_w, 10.0), egui::Sense::hover());
+                let bg_slot = ui.painter().add(egui::Shape::Noop);
+                // egui's own caret is hidden; ours below supports line / block / underline
+                ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
+                let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(text, &mut h);
+                    let key = std::hash::Hasher::finish(&h);
+                    let job = match hl_cache {
+                        Some((k, s, job)) if *k == key && *s == font_size => job.clone(),
+                        _ => {
+                            let job = highlight(text, font_size);
+                            *hl_cache = Some((key, font_size, job.clone()));
+                            job
+                        }
+                    };
+                    ui.fonts(|f| f.layout_job(job))
+                };
+                let out = egui::TextEdit::multiline(&mut tab.text)
+                    .id(id)
+                    .font(mono_font(font_size))
+                    .code_editor()
+                    .frame(false)
+                    .lock_focus(true)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(30)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                has_focus = out.response.has_focus();
+                if *want_focus {
+                    out.response.request_focus();
+                    *want_focus = false;
+                }
+                let galley = &out.galley;
+                let gpos = out.galley_pos;
+
+                // gutter numbers + current/error line bands
+                let cursor_ci = out.cursor_range.map(|r| r.primary.ccursor.index);
+                let mut cur_line = 1;
+                if let Some(ci) = cursor_ci {
+                    cur_line = tab.text.chars().take(ci).filter(|c| *c == '\n').count() + 1;
+                    let col = ci - tab.text.chars().take(ci).collect::<String>().rfind('\n').map(|b| tab.text[..b].chars().count() + 1).unwrap_or(0);
+                    *line_col = (cur_line, col + 1);
+                }
+                let painter = ui.painter();
+                let full_w = ui.clip_rect().right();
+                let mut line = 1;
+                let mut new_line = true;
+                let mut bands = Vec::new();
+                for row in &galley.rows {
+                    let r = row.rect.translate(gpos.to_vec2());
+                    if new_line {
+                        let is_err = err_here.is_some_and(|e| e.line == line);
+                        let is_cur = has_focus && line == cur_line;
+                        let band = Rect::from_x_y_ranges(gutter.left()..=full_w, r.y_range());
+                        if is_err {
+                            bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(224, 108, 117, 40)));
+                        } else if is_cur {
+                            bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 7)));
+                        }
+                        painter.text(
+                            egui::pos2(gutter.right() - 16.0, r.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            line.to_string(),
+                            mono_font(font_size * 0.9),
+                            if is_err {
+                                RED()
+                            } else if line == cur_line {
+                                TEXT()
+                            } else {
+                                Color32::from_rgb(92, 99, 112)
+                            },
+                        );
+                    }
+                    new_line = row.ends_with_newline;
+                    if row.ends_with_newline {
+                        line += 1;
+                    }
+                }
+                ui.painter().set(bg_slot, egui::Shape::Vec(bands));
+
+                // animated caret
+                if let Some(cr) = out.cursor_range {
+                    let rect = galley.pos_from_cursor(&cr.primary).translate(gpos.to_vec2());
+                    let target = rect.left_top();
+                    let dt = ui.input(|i| i.stable_dt).min(0.05);
+                    if !caret.init || caret.target.distance(target) > 600.0 {
+                        caret.head = target;
+                        caret.tail = target;
+                        caret.init = true;
+                    }
+                    if caret.target != target {
+                        caret.idle = 0.0;
+                    } else {
+                        caret.idle += dt;
+                    }
+                    caret.target = target;
+                    caret.height = rect.height().max(font_size);
+                    if smooth {
+                        caret.head = caret.head + (target - caret.head) * (1.0 - (-dt * 38.0).exp());
+                        caret.tail = caret.tail + (caret.head - caret.tail) * (1.0 - (-dt * 16.0).exp());
+                    } else {
+                        caret.head = target;
+                        caret.tail = target;
+                    }
+                    if *scroll_to_caret {
+                        ui.scroll_to_rect(rect.expand(40.0), Some(egui::Align::Center));
+                        *scroll_to_caret = false;
+                    }
+                    if has_focus {
+                        let h = caret.height;
+                        let pulse = if !smooth {
+                            // plain blink
+                            if caret.idle < 0.5 || (caret.idle * 1.8) as u32 % 2 == 0 { 1.0 } else { 0.0 }
+                        } else if caret.idle < 0.6 {
+                            1.0
+                        } else {
+                            0.62 + 0.38 * ((caret.idle - 0.6) * 4.2).cos()
+                        };
+                        let p = ui.painter();
+                        // smear trail from the lagging tail to the head
+                        let (a, b) = (caret.tail, caret.head);
+                        if a.distance(b) > 1.5 {
+                            // tapered comet: full caret height at the head, a thin fading point at the tail
+                            let head_c = caret_c(120);
+                            let tail_c = caret_c(0);
+                            let tm = a + egui::vec2(1.0, h * 0.5);
+                            let mut m = egui::Mesh::default();
+                            m.colored_vertex(tm - egui::vec2(0.0, h * 0.08), tail_c);
+                            m.colored_vertex(tm + egui::vec2(0.0, h * 0.08), tail_c);
+                            let hx = if b.x >= a.x { b.x } else { b.x + 2.0 };
+                            m.colored_vertex(egui::pos2(hx, b.y), head_c);
+                            m.colored_vertex(egui::pos2(hx, b.y + h), head_c);
+                            m.add_triangle(0, 2, 3);
+                            m.add_triangle(0, 3, 1);
+                            p.add(egui::Shape::mesh(m));
+                        }
+                        let px: f32 = if font().data.is_some() { (h / font().rows).round().max(1.0) } else { 1.0 };
+                        match cstyle {
+                            CursorStyle::Line => {
+                                let head = Rect::from_min_size(b, egui::vec2(2.0_f32.max(px), h));
+                                p.rect_filled(head.expand2(egui::vec2(2.0, 1.0)), 0.0, caret_c((40.0 * pulse) as u8));
+                                p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
+                            }
+                            CursorStyle::Underline => {
+                                let th = (2.0 * px).max(2.0);
+                                let head = Rect::from_min_size(egui::pos2(b.x, b.y + h - th), egui::vec2(char_w, th));
+                                p.rect_filled(head.expand(1.0), 0.0, caret_c((40.0 * pulse) as u8));
+                                p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
+                            }
+                            CursorStyle::Block => {
+                                let head = Rect::from_min_size(b, egui::vec2(char_w, h));
+                                p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
+                                // the letter under the block, in the background colour
+                                if pulse > 0.5 && b.distance(target) < 1.0 {
+                                    if let Some(ch) = tab.text.chars().nth(cr.primary.ccursor.index).filter(|c| !c.is_whitespace()) {
+                                        p.text(b, egui::Align2::LEFT_TOP, ch, mono_font(font_size), BG());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // auto-indent on Enter, tabs become two spaces
+                if out.response.changed() {
+                    if let Some(cr) = out.cursor_range {
+                        let mut ci = cr.primary.ccursor.index;
+                        if tab.text.contains('\t') {
+                            let before = tab.text.chars().take(ci).filter(|c| *c == '\t').count();
+                            tab.text = tab.text.replace('\t', "  ");
+                            ci += before;
+                            Self::set_cursor(&ctx, id, ci, ci);
+                        }
+                        let new_len = tab.text.chars().count();
+                        let b = char_to_byte(&tab.text, ci);
+                        if new_len == old_len + 1 && ci > 0 && tab.text[..b].ends_with('\n') {
+                            let prev_start = tab.text[..b - 1].rfind('\n').map(|p| p + 1).unwrap_or(0);
+                            let prev = &tab.text[prev_start..b - 1];
+                            let mut indent: String = prev.chars().take_while(|c| *c == ' ').collect();
+                            let t = prev.trim_end();
+                            let opens = t.ends_with("then")
+                                || t.ends_with(" do")
+                                || t == "do"
+                                || t.ends_with("else")
+                                || t.ends_with('{')
+                                || t.ends_with("repeat")
+                                || (t.contains("function") && t.ends_with(')'));
+                            if opens {
+                                indent.push_str("  ");
+                            }
+                            if !indent.is_empty() {
+                                tab.text.insert_str(b, &indent);
+                                let nc = ci + indent.chars().count();
+                                Self::set_cursor(&ctx, id, nc, nc);
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        self.has_focus = has_focus || bar_focus;
+        let _ = root;
+        self.has_focus
+    }
+}

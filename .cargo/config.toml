@@ -1,0 +1,8 @@
+# Bazzite ships libasound/libudev without -devel packages.
+# These shims let alsa-sys and libudev-sys link against the runtime libraries.
+[env]
+PKG_CONFIG_PATH = { value = "sys-shim/pkgconfig", relative = true }
+
+# Keep the desktop usable while compiling: at most 3 parallel jobs (the machine has 8 threads).
+[build]
+jobs = 3

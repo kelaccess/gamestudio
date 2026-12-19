@@ -1,0 +1,62 @@
+{
+  "name": "GameStudio Tech Demo",
+  "main": "main.lua",
+  "window": [
+    1280,
+    720
+  ],
+  "env": {
+    "style": "Retro",
+    "sky_top": [
+      0.33,
+      0.55,
+      0.92
+    ],
+    "sky_bottom": [
+      0.86,
+      0.9,
+      0.96
+    ],
+    "ambient": [
+      0.62,
+      0.68,
+      0.82
+    ],
+    "ambient_strength": 0.45,
+    "sun_dir": [
+      0.45,
+      0.8,
+      0.35
+    ],
+    "sun_color": [
+      1.0,
+      0.95,
+      0.85
+    ],
+    "sun_strength": 1.0,
+    "fog_color": [
+      0.86,
+      0.9,
+      0.96
+    ],
+    "fog_start": 40.0,
+    "fog_end": 140.0,
+    "shadows": true,
+    "gravity": [
+      0.0,
+      -20.0,
+      0.0
+    ]
+  },
+  "fx": {
+    "pixel": 3.0,
+    "dither": 0.0,
+    "levels": 0,
+    "palette": "none",
+    "palette_colors": [],
+    "scanlines": 0.0,
+    "vignette": 0.25,
+    "jitter": 0.0,
+    "affine": 0.0
+  }
+}

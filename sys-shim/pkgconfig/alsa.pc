@@ -1,0 +1,6 @@
+libdir=${pcfiledir}/../lib
+Name: alsa
+Description: GameStudio link shim for the system libasound.so.2 (no headers needed)
+Version: 1.2.12
+Libs: -L${libdir} -lasound
+Cflags:
