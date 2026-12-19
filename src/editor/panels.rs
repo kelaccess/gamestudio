@@ -107,13 +107,33 @@ fn prop_help(label: &str) -> &'static str {
     }
 }
 
+/// Below this width the inspector puts each label on its own line above its fields, so a narrow
+/// panel never has to grow to fit "label + three number fields" (which made it fight resizing).
+fn stacked(ui: &egui::Ui) -> bool {
+    ui.available_width() < big(330.0, 410.0)
+}
+
 fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let resp = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (r, _) = ui.allocate_exact_size(egui::vec2(label_w(), row_h()), Sense::hover());
-        ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
-        add(ui)
-    });
+    let resp = if stacked(ui) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h() * 0.75), Sense::hover());
+            ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add_space(8.0);
+                add(ui)
+            })
+            .inner
+        })
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (r, _) = ui.allocate_exact_size(egui::vec2(label_w(), row_h()), Sense::hover());
+            ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            add(ui)
+        })
+    };
     style::help_if(ui.rect_contains_pointer(resp.response.rect), prop_help(label));
     resp.inner
 }

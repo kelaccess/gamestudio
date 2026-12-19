@@ -505,6 +505,14 @@ impl Running {
                         raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
                     }
                 }
+                // drag testing: move:X:Y, press:X:Y, release:X:Y
+                [kind @ ("move" | "press" | "release"), x, y] => {
+                    let pos = egui::pos2(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                    if *kind != "move" {
+                        raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: *kind == "press", modifiers: Default::default() });
+                    }
+                }
                 ["ctrl", name] => {
                     if let Some(key) = egui::Key::from_name(name) {
                         for pressed in [true, false] {
