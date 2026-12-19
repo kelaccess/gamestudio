@@ -1250,6 +1250,35 @@ pub fn hold_panel_width(ui: &mut egui::Ui) {
     ui.set_max_width(w);
 }
 
+/// A resizable side panel whose width only changes when the user drags its edge.
+/// egui otherwise stores the width its contents used each frame, so any row a few pixels too wide
+/// or too narrow made the panel creep and fight the drag.
+pub fn pinned_panel<R>(ctx: &egui::Context, id: &'static str, panel: egui::SidePanel, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    use egui::containers::panel::PanelState;
+    let eid = egui::Id::new(id);
+    let before = PanelState::load(ctx, eid);
+    let r = panel.show(ctx, |ui| {
+        hold_panel_width(ui);
+        add(ui)
+    });
+    let dragging = ctx.read_response(eid.with("__resize")).is_some_and(|r| r.dragged());
+    if let (Some(b), false) = (before, dragging) {
+        if let Some(mut now) = PanelState::load(ctx, eid) {
+            let w = b.rect.width();
+            if (now.rect.width() - w).abs() > 0.5 {
+                // keep the edge that touches the window side, restore the user's width
+                if (now.rect.min.x - b.rect.min.x).abs() < 0.5 {
+                    now.rect.max.x = now.rect.min.x + w;
+                } else {
+                    now.rect.min.x = now.rect.max.x - w;
+                }
+                ctx.data_mut(|d| d.insert_persisted(eid, now));
+            }
+        }
+    }
+    r
+}
+
 /// Call once per frame before building the UI.
 pub fn help_begin_frame() {
     DRAGGING.with(|d| d.set(false));

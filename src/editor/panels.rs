@@ -142,6 +142,15 @@ fn full_w(ui: &egui::Ui) -> f32 {
     (ui.available_width() - 8.0).max(40.0)
 }
 
+/// Slider track width so track + value box fill `w` exactly (the value box is as wide as its text,
+/// which in a pixel font is far more than a guessed constant; overflow made the panel grow).
+fn slider_w(ui: &egui::Ui, w: f32, widest: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.fonts(|f| f.layout_no_wrap(widest.to_string(), font, Color32::WHITE).size().x);
+    let value_box = text + 2.0 * ui.spacing().button_padding.x + 4.0;
+    (w - value_box - ui.spacing().item_spacing.x).max(30.0)
+}
+
 fn text_prop(ui: &mut egui::Ui, label: &str, s: &mut String, hint: &str) -> egui::Response {
     prop(ui, label, |ui| {
         let w = full_w(ui);
@@ -181,7 +190,7 @@ fn num_prop(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeI
 fn slider_prop(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, changed: &mut bool) {
     prop(ui, label, |ui| {
         let w = full_w(ui);
-        ui.spacing_mut().slider_width = (w - 60.0).max(40.0);
+        ui.spacing_mut().slider_width = slider_w(ui, w, if *range.end() >= 10.0 { "88.88" } else { "8.88" });
         let step = if *range.end() > 4.0 { 0.5 } else { 0.01 };
         *changed |= ui.add(egui::Slider::new(v, range).step_by(step).max_decimals(2)).changed();
     });
@@ -724,7 +733,7 @@ impl Editor {
         let mut changed = false;
         let mut cfg_changed = false;
         let first = std::mem::take(&mut self.inspector_focus_req);
-        ui.label(RichText::new("Nothing selected. These are the project settings.").color(DIM()).size(sz(13.0)));
+        ui.add(egui::Label::new(RichText::new("Nothing selected. These are the project settings.").color(DIM()).size(sz(13.0))).wrap());
         let pk = style::pico();
         section(ui, "Project", true, |ui| {
             let r = text_prop(ui, "Name", &mut engine.config.name, "");
@@ -776,7 +785,7 @@ impl Editor {
                 slider_prop(ui, "Dither", &mut fx.dither, 0.0..=1.0, &mut changed);
                 prop(ui, "Color levels", |ui| {
                     let w = full_w(ui);
-                    ui.spacing_mut().slider_width = (w - 60.0).max(40.0);
+                    ui.spacing_mut().slider_width = slider_w(ui, w, "888");
                     changed |= ui.add(egui::Slider::new(&mut fx.levels, 0..=32)).changed();
                 });
                 slider_prop(ui, "Saturation", &mut fx.saturation, 0.0..=2.0, &mut changed);

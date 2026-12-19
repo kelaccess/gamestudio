@@ -1626,8 +1626,7 @@ impl Editor {
         };
         let side = egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin { left: 6, right: 6, top: 0, bottom: 6 });
 
-        let left = egui::SidePanel::left("left").resizable(true).default_width(270.0).width_range(180.0..=520.0).frame(side).show(ctx, |ui| {
-            style::hold_panel_width(ui);
+        let left = style::pinned_panel(ctx, "left", egui::SidePanel::left("left").resizable(true).default_width(270.0).width_range(180.0..=520.0).frame(side), |ui| {
             let h = ui.available_height();
             let top = ui.allocate_ui(egui::vec2(ui.available_width(), h * 0.58), |ui| {
                 ui.set_min_height(h * 0.58);
@@ -1645,8 +1644,7 @@ impl Editor {
         clicked_in(left.inner.0, Panel::Hierarchy, self);
         clicked_in(left.inner.1, Panel::Assets, self);
 
-        let right = egui::SidePanel::right("right").resizable(true).default_width(330.0).width_range(240.0..=600.0).frame(side).show(ctx, |ui| {
-            style::hold_panel_width(ui);
+        let right = style::pinned_panel(ctx, "right", egui::SidePanel::right("right").resizable(true).default_width(330.0).width_range(240.0..=600.0).frame(side), |ui| {
             self.inspector_ui(ui, engine);
         });
         clicked_in(right.response.rect, Panel::Inspector, self);
@@ -1669,16 +1667,14 @@ impl Editor {
         let side = egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 8 });
         match Screen::of(self.focus) {
             Screen::Scene => {
-                let left = egui::SidePanel::left("p8_objects").resizable(true).default_width(300.0).width_range(200.0..=560.0).frame(side).show(ctx, |ui| {
-                    style::hold_panel_width(ui);
+                let left = style::pinned_panel(ctx, "p8_objects", egui::SidePanel::left("p8_objects").resizable(true).default_width(300.0).width_range(200.0..=560.0).frame(side), |ui| {
                     self.hierarchy_ui(ui, engine);
                 });
                 if clicked(left.response.rect) {
                     self.focus = Panel::Hierarchy;
                     self.game_focus = false;
                 }
-                let right = egui::SidePanel::right("p8_inspector").resizable(true).default_width(440.0).width_range(300.0..=700.0).frame(side).show(ctx, |ui| {
-                    style::hold_panel_width(ui);
+                let right = style::pinned_panel(ctx, "p8_inspector", egui::SidePanel::right("p8_inspector").resizable(true).default_width(440.0).width_range(300.0..=700.0).frame(side), |ui| {
                     self.inspector_ui(ui, engine);
                 });
                 if clicked(right.response.rect) {
@@ -1687,8 +1683,7 @@ impl Editor {
                 }
             }
             Screen::Code => {
-                let left = egui::SidePanel::left("p8_files").resizable(true).default_width(300.0).width_range(200.0..=560.0).frame(side).show(ctx, |ui| {
-                    style::hold_panel_width(ui);
+                let left = style::pinned_panel(ctx, "p8_files", egui::SidePanel::left("p8_files").resizable(true).default_width(300.0).width_range(200.0..=560.0).frame(side), |ui| {
                     self.assets_ui(ctx, ui, engine);
                 });
                 if clicked(left.response.rect) {
