@@ -1241,6 +1241,15 @@ pub fn drag_lock_active() -> bool {
     DRAGGING.with(|d| d.get())
 }
 
+/// First call inside a resizable side panel: the contents claim exactly the panel's width.
+/// egui stores a panel's width from what its contents used, so contents a pixel too wide or too
+/// narrow made panels creep wider or narrower every frame and fight the user's drag.
+pub fn hold_panel_width(ui: &mut egui::Ui) {
+    let w = ui.available_width();
+    ui.set_min_width(w);
+    ui.set_max_width(w);
+}
+
 /// Call once per frame before building the UI.
 pub fn help_begin_frame() {
     DRAGGING.with(|d| d.set(false));

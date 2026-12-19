@@ -228,11 +228,17 @@ impl Editor {
         // scene picker: which scene is being edited, plus a button for a new one
         let mut scene_pick = None;
         let mut new_scene = false;
-        ui.horizontal(|ui| {
+        // right to left: the "+" button takes its real size first, the picker gets exactly what is left
+        // (sizing it from a guessed button width overflowed and made the panel grow every frame)
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y.max(field_h()));
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let scenes = crate::project::list_scenes(&engine.root);
             let start = engine.config.start_scene.clone();
-            let w = (ui.available_width() - big(30.0, 38.0)).max(60.0);
-            let cb = egui::ComboBox::from_id_salt("scene_pick").width(w).selected_text(format!("Scene: {}", engine.scene_name)).show_ui(ui, |ui| {
+            if style::tip(ui.button("+"), "New scene").clicked() {
+                new_scene = true;
+            }
+            let w = ui.available_width().max(0.0);
+            let cb = egui::ComboBox::from_id_salt("scene_pick").width(w).truncate().selected_text(format!("Scene: {}", engine.scene_name)).show_ui(ui, |ui| {
                 for (i, n) in scenes.iter().enumerate() {
                     let label = if *n == start { format!("{n}  (start)") } else { n.clone() };
                     if ui.selectable_label(*n == engine.scene_name, label).clicked() {
@@ -241,9 +247,6 @@ impl Editor {
                 }
             });
             style::tip(cb.response, "Scene being edited. Lua switches scenes with go(\"name\"). Game > Make this the start scene picks where the game begins");
-            if style::tip(ui.button("+"), "New scene").clicked() {
-                new_scene = true;
-            }
         });
         if let Some(i) = scene_pick {
             self.run(Action::Pick(Choice::Scene, i as u8), &ctx, engine);
