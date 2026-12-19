@@ -159,7 +159,7 @@ function init()
   namespace("s")       -- every object in the scene is now s.<name>: s.player, s.ground, ...
   player = s.player
   cam.pos(0, 5, 9)
-  cam.look_at(0, 0, 0)
+  cam.lookAt(0, 0, 0)
 end
 
 function update(dt)

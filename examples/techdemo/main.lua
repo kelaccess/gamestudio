@@ -245,7 +245,7 @@ local function burst(x, y, z, color, n)
       name = "bit", x = x + rnd(0.6) - 0.3, y = y + rnd(0.6), z = z + rnd(0.6) - 0.3,
       scale = 0.18, color = color, emissive = 0.4, body = { kind = "dynamic", mass = 0.1 },
     })
-    b:set_vel(rnd(8) - 4, 4 + rnd(5), rnd(8) - 4)
+    b:setVel(rnd(8) - 4, 4 + rnd(5), rnd(8) - 4)
     bits[#bits + 1] = { o = b, t = 2.5 + rnd(1) }
   end
 end
@@ -254,7 +254,7 @@ function collect_coin(coin)
   if coin.got then return end
   coin.got = true
   score = score + 1
-  local x, y, z = coin:world_pos()
+  local x, y, z = coin:worldPos()
   coin.visible = false
   coin.base_y = -1000
   synth("coin")
@@ -271,13 +271,13 @@ local function shoot()
   if shoot_cd > 0 then return end
   shoot_cd = 0.15
   local fx, fy, fz = cam.forward()
-  local px, py, pz = player:world_pos()
+  local px, py, pz = player:worldPos()
   local b = spawn("sphere", {
     name = "ball", x = px + fx * 1.2, y = py + 0.8 + fy * 1.2, z = pz + fz * 1.2,
     scale = 0.45, color = hsv(rnd(1), 0.6, 1), emissive = 0.3,
     body = { kind = "dynamic", shape = "sphere", mass = 2, bounce = 0.5 },
   })
-  b:set_vel(fx * 30, fy * 30 + 3, fz * 30)
+  b:setVel(fx * 30, fy * 30 + 3, fz * 30)
   balls[#balls + 1] = { o = b, t = 8 }
   synth("laser")
   if #balls > MAX_BALLS then
@@ -287,7 +287,7 @@ local function shoot()
 end
 
 local function box_rain()
-  local px, _, pz = player:world_pos()
+  local px, _, pz = player:worldPos()
   for i = 1, 12 do
     local b = spawn("cube", {
       name = "rainbox", x = px + rnd(14) - 7, y = 14 + rnd(8), z = pz + rnd(14) - 7,
@@ -365,8 +365,8 @@ local function toggle_wobble()
 end
 
 local function respawn()
-  player:set_pos(SPAWN[1], SPAWN[2], SPAWN[3])
-  player:set_vel(0, 0, 0)
+  player:setPos(SPAWN[1], SPAWN[2], SPAWN[3])
+  player:setVel(0, 0, 0)
   yaw, pitch = 0, -14
 end
 
@@ -409,8 +409,8 @@ function init()
 end
 
 local function update_camera(dt)
-  if keyp("tab") then lock_mouse(not mouse_locked()) end
-  if mouse_locked() or pads() > 0 then
+  if keyp("tab") then lockMouse(not mouseLocked()) end
+  if mouseLocked() or pads() > 0 then
     local dx, dy = look_delta()
     yaw = yaw - dx * 0.15
     pitch = pitch - dy * 0.15
@@ -423,7 +423,7 @@ local function update_camera(dt)
   if w and w ~= 0 then cam_dist = clamp(cam_dist - w * 0.8, 3, 16) end
   pitch = clamp(pitch, -75, 25)
 
-  local px, py, pz = player:world_pos()
+  local px, py, pz = player:worldPos()
   local ty = py + 0.9
   local yr, pr = math.rad(yaw), math.rad(pitch)
   local dx, dy, dz = -math.sin(yr) * math.cos(pr), math.sin(pr), -math.cos(yr) * math.cos(pr)
@@ -433,7 +433,7 @@ local function update_camera(dt)
     d = math.max(1.2, hd - 0.3)
   end
   cam.pos(px - dx * d, ty - dy * d, pz - dz * d)
-  cam.look_at(px, ty + 0.8, pz)
+  cam.lookAt(px, ty + 0.8, pz)
 end
 
 local function update_player(dt)
@@ -443,17 +443,17 @@ local function update_player(dt)
   local rx, rz = math.cos(yr), -math.sin(yr)
   local speed = btn("b") and 11 or 7
   local vx, vz = (fx * my + rx * mx) * speed, (fz * my + rz * mx) * speed
-  player:set_vel(vx, nil, vz)
+  player:setVel(vx, nil, vz)
   if math.abs(mx) + math.abs(my) > 0.1 then
     local want = math.deg(math.atan(-vx, -vz))
     local diff = (want - player.ry + 540) % 360 - 180
     player.ry = player.ry + diff * math.min(1, dt * 12)
   end
   if btnp("a") and player:grounded() then
-    player:set_vel(nil, 9.5, nil)
+    player:setVel(nil, 9.5, nil)
     synth("jump")
   end
-  local _, py = player:world_pos()
+  local _, py = player:worldPos()
   if py < -10 then
     respawn()
     synth("lose")
@@ -473,7 +473,7 @@ function update(dt)
   update_player(dt)
   update_camera(dt)
 
-  if keyp("f") or btnp("rb") or (mouse_locked() and mbtnp(1)) then shoot() end
+  if keyp("f") or btnp("rb") or (mouseLocked() and mbtnp(1)) then shoot() end
   if keyp("r") then box_rain() end
   if keyp("t") then respawn(); flash("RESPAWNED") end
   if keyp("h") then show_help = not show_help end
@@ -509,7 +509,7 @@ local help_lines = {
 
 function draw()
   local w, h = screen()
-  local bs = text_size()
+  local bs = textSize()
   -- shrink the HUD text in narrow views (e.g. the editor's play viewport)
   local ts = math.max(6, math.min(bs, flr(w / 24)))
 
@@ -556,7 +556,7 @@ function draw()
     if button(b.label, x, y, bw, bh, col) then b.fn() end
   end
 
-  if not mouse_locked() then
+  if not mouseLocked() then
     text("TAB: mouse look", w / 2, h - rows * (bh + gap) - ts - 4, { 1, 1, 1, 0.7 }, ts, "center")
   end
 end

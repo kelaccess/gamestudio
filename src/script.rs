@@ -17,9 +17,62 @@ fn sh(lua: &Lua) -> SharedRc {
     lua.app_data_ref::<SharedRc>().expect("shared state").clone()
 }
 
-/// An object name as a Lua field name: spaces and symbols become `_` ("my box" -> "my_box",
-/// "2nd" -> "_2nd"). Used by `namespace`.
+/// snake_case -> camelCase ("find_all" -> "findAll"). Names without `_` come back unchanged.
+pub fn camel(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut up = false;
+    for (i, c) in name.chars().enumerate() {
+        if c == '_' && i > 0 {
+            up = true;
+        } else if up {
+            out.extend(c.to_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// camelCase -> snake_case ("setVel" -> "set_vel").
+pub fn snake(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('_');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// An object name as a camelCase Lua field name: words joined, later words capitalised
+/// ("my box" -> "myBox", "door-2" -> "door2", "2nd" -> "_2nd"). Used by `namespace`.
 pub fn lua_name(name: &str) -> String {
+    let mut s = String::new();
+    let mut up = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            if up && !s.is_empty() {
+                s.extend(c.to_uppercase());
+            } else {
+                s.push(c);
+            }
+            up = false;
+        } else {
+            up = true;
+        }
+    }
+    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
+        s.insert(0, '_');
+    }
+    s
+}
+
+/// The older snake_case form of an object name ("my box" -> "my_box"), still accepted by namespaces.
+fn lua_name_snake(name: &str) -> String {
     let mut s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
     if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
         s.insert(0, '_');
@@ -180,7 +233,25 @@ fn obj_index(lua: &Lua, h: Handle, key: Value) -> LResult<Value> {
     }
     let classes: Table = lua.named_registry_value("gs_class")?;
     if let Value::Table(c) = classes.raw_get::<Value>(key_of(h))? {
-        return c.get(key);
+        let v: Value = c.get(key.clone())?;
+        if !v.is_nil() {
+            return Ok(v);
+        }
+    }
+    // camelCase method names (o:setVel, o:lookAt) map to the snake_case methods; cached per name
+    if let Value::String(s) = &key {
+        let k = s.to_str()?.to_string();
+        if k.chars().any(|c| c.is_ascii_uppercase()) {
+            let cache: Table = lua.named_registry_value("gs_camel")?;
+            if let Value::Function(f) = cache.raw_get::<Value>(k.as_str())? {
+                return Ok(Value::Function(f));
+            }
+            let ud = lua.create_userdata(LObj(h))?;
+            if let Ok(Value::Function(f)) = mlua::ObjectLike::get::<Value>(&ud, snake(&k)) {
+                cache.raw_set(k.as_str(), f.clone())?;
+                return Ok(Value::Function(f));
+            }
+        }
     }
     Ok(Value::Nil)
 }
@@ -606,7 +677,7 @@ pub fn attach_pending(lua: &Lua) -> LResult<()> {
         let class = load_class(lua, &path)?;
         let classes: Table = lua.named_registry_value("gs_class")?;
         classes.raw_set(key_of(h), class.clone())?;
-        if let Value::Function(f) = class.get::<Value>("init")? {
+        if let Some(f) = get_fn(&class, "init")? {
             f.call::<()>(LObj(h))?;
         }
     }
@@ -630,7 +701,7 @@ pub fn call_objects(lua: &Lua, method: &str, dt: Option<f32>) -> LResult<()> {
             data.raw_set(k, Value::Nil)?;
             continue;
         }
-        if let Value::Function(f) = class.get::<Value>(method)? {
+        if let Some(f) = get_fn(&class, method)? {
             match dt {
                 Some(dt) => f.call::<()>((LObj(h), dt))?,
                 None => f.call::<()>(LObj(h))?,
@@ -638,6 +709,19 @@ pub fn call_objects(lua: &Lua, method: &str, dt: Option<f32>) -> LResult<()> {
         }
     }
     Ok(())
+}
+
+/// A function stored under `name` or its camelCase twin (`on_enter` / `onEnter`).
+pub fn get_fn(t: &Table, name: &str) -> LResult<Option<Function>> {
+    if let Value::Function(f) = t.get::<Value>(name)? {
+        return Ok(Some(f));
+    }
+    if name.contains('_') {
+        if let Value::Function(f) = t.get::<Value>(camel(name))? {
+            return Ok(Some(f));
+        }
+    }
+    Ok(None)
 }
 
 /// Trigger zone events of this frame: object scripts' `on_enter(self, other)` / `on_exit(self, other)`
@@ -664,11 +748,11 @@ pub fn call_triggers(lua: &Lua) -> LResult<()> {
                     break;
                 }
                 if let Value::Table(c) = classes.raw_get::<Value>(key_of(zone))? {
-                    if let Value::Function(f) = c.get::<Value>(method)? {
+                    if let Some(f) = get_fn(&c, method)? {
                         f.call::<()>((LObj(zone), LObj(other)))?;
                     }
                 }
-                if let Value::Function(f) = globals.get::<Value>(method)? {
+                if let Some(f) = get_fn(&globals, method)? {
                     f.call::<()>((LObj(zone), LObj(other)))?;
                 }
             }
@@ -822,6 +906,7 @@ pub fn register(lua: &Lua) -> LResult<()> {
     lua.set_named_registry_value("gs_data", lua.create_table()?)?;
     lua.set_named_registry_value("gs_class", lua.create_table()?)?;
     lua.set_named_registry_value("gs_classes", lua.create_table()?)?;
+    lua.set_named_registry_value("gs_camel", lua.create_table()?)?;
 
     macro_rules! func {
         ($name:expr, $f:expr) => {
@@ -878,6 +963,8 @@ pub fn register(lua: &Lua) -> LResult<()> {
         t.set("width", st.stats.game_size[0])?;
         t.set("height", st.stats.game_size[1])?;
         t.set("cpu_ms", st.cpu_ms)?;
+        t.set("drawCalls", st.stats.draw_calls)?;
+        t.set("cpuMs", st.cpu_ms)?;
         Ok(t)
     });
     func!("quit", |lua, ()| {
@@ -929,7 +1016,7 @@ pub fn register(lua: &Lua) -> LResult<()> {
             lua.create_function(|lua, (_t, k): (Table, String)| {
                 let s = sh(lua);
                 let st = s.borrow();
-                let h = st.world.find(&k).or_else(|| st.world.iter().find(|(_, o)| !o.name.is_empty() && lua_name(&o.name) == k).map(|(h, _)| h));
+                let h = st.world.find(&k).or_else(|| st.world.iter().find(|(_, o)| !o.name.is_empty() && (lua_name(&o.name) == k || lua_name_snake(&o.name) == k)).map(|(h, _)| h));
                 Ok(h.map(LObj))
             })?,
         )?;
@@ -1111,7 +1198,11 @@ pub fn register(lua: &Lua) -> LResult<()> {
                     ("shadow_soft", &mut l.shadow_soft),
                     ("tonemap", &mut l.tonemap),
                 ] {
-                    if let Some(x) = t.get::<Option<f32>>(k)? {
+                    let v = match t.get::<Option<f32>>(k)? {
+                        Some(v) => Some(v),
+                        None => t.get::<Option<f32>>(camel(k))?,
+                    };
+                    if let Some(x) = v {
                         *f = x.clamp(0.0, 1.0);
                     }
                 }
@@ -1516,10 +1607,50 @@ pub fn new_lua(shared: SharedRc, root: &Path) -> LResult<Lua> {
     let lua = Lua::new();
     lua.set_app_data(shared);
     register(&lua)?;
+    add_camel_aliases(&lua)?;
     let pkg: Table = lua.globals().get("package")?;
     let r = root.display();
     pkg.set("path", format!("{r}/?.lua;{r}/scripts/?.lua;{r}/?/init.lua"))?;
     Ok(lua)
+}
+
+/// Every snake_case API name also exists as camelCase (`find_all` = `findAll`, `cam.look_at` = `cam.lookAt`).
+/// Object methods are handled in `obj_index`.
+fn add_camel_aliases(lua: &Lua) -> LResult<()> {
+    let add = |t: &Table| -> LResult<()> {
+        let mut pairs = Vec::new();
+        for kv in t.pairs::<Value, Value>() {
+            let (k, v) = kv?;
+            if let Value::String(k) = k {
+                let k = k.to_str()?.to_string();
+                if k.contains('_') && !k.starts_with('_') && !k.starts_with("gs_") && matches!(v, Value::Function(_) | Value::Table(_)) {
+                    pairs.push((camel(&k), v));
+                }
+            }
+        }
+        for (k, v) in pairs {
+            if t.raw_get::<Value>(k.as_str())?.is_nil() {
+                t.raw_set(k, v)?;
+            }
+        }
+        Ok(())
+    };
+    let g = lua.globals();
+    add(&g)?;
+    let skip = ["package", "string", "table", "math", "io", "os", "coroutine", "utf8", "debug", "_G"];
+    let mut tables = Vec::new();
+    for kv in g.pairs::<String, Value>() {
+        let (k, v) = kv?;
+        if let Value::Table(t) = v {
+            if !skip.contains(&k.as_str()) {
+                tables.push(t);
+            }
+        }
+    }
+    for t in tables {
+        add(&t)?;
+    }
+    Ok(())
 }
 
 /// Extracts "file.lua:LINE:" from a Lua error message.

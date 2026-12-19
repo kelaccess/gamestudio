@@ -60,7 +60,7 @@ fn merge_changed<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(cfg:
 fn prop_help(label: &str) -> &'static str {
     match label {
         "Name" => "Name: how Lua finds this object: find(\"tower\"), or s.tower after namespace(\"s\")",
-        "Tag" => "Tag: a group name; find_all(\"enemy\") returns every object with that tag",
+        "Tag" => "Tag: a group name; findAll(\"enemy\") returns every object with that tag",
         "Position" => "Position: where it is (x, y, z). Drag a number, or click it to type",
         "Rotation" => "Rotation: turn in degrees around x, y and z",
         "Scale" => "Scale: size along x, y and z (1 = normal)",

@@ -51,7 +51,7 @@ Minimal `main.lua`:
 function init()
   box = spawn("cube", { y = 1, color = 8, body = "dynamic" })
   spawn("cube", { y = -0.5, sx = 20, sz = 20, color = 3, body = "static" })
-  cam.pos(0, 4, 8) cam.look_at(0, 0, 0)
+  cam.pos(0, 4, 8) cam.lookAt(0, 0, 0)
 end
 
 function update(dt)

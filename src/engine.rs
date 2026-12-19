@@ -6,7 +6,7 @@ use crate::script;
 use crate::state::{Shared, SharedRc};
 use crate::world::Object;
 use glam::Vec3;
-use mlua::{Function, Lua, Value};
+use mlua::Lua;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -578,12 +578,10 @@ fn spawn_scene(st: &mut Shared, scene: &Scene, physics: bool) {
 }
 
 fn call_global<A: mlua::IntoLuaMulti>(lua: &Lua, name: &str, args: A) -> mlua::Result<()> {
-    match lua.globals().get::<Value>(name)? {
-        Value::Function(f) => {
-            let f: Function = f;
-            f.call::<()>(args)
-        }
-        _ => Ok(()),
+    // on_scene() or onScene()
+    match script::get_fn(&lua.globals(), name)? {
+        Some(f) => f.call::<()>(args),
+        None => Ok(()),
     }
 }
 

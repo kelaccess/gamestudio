@@ -101,6 +101,7 @@ pub const API: &[&str] = &[
     "raycast", "rnd", "flr", "ceil", "clamp", "lerp", "sgn", "approach", "print", "warn", "time", "frame", "fps", "stats",
     "quit", "restart", "math", "string", "table", "require", "pairs", "ipairs", "tostring", "tonumber", "type", "select",
     "setmetatable", "getmetatable", "pcall", "error",
+    "findAll", "textSize", "worldToScreen", "lockMouse", "mouseLocked", "padAxis", "stopMusic", "paletteStrength", "saturation", "contrast", "gfx", "namespace", "go", "scene", "scenes", "onEnter", "onExit", "onScene", "entered", "exited", "setVel", "setPos", "lookAt", "worldPos", "moveLocal",
 ];
 
 // syntax colours come from the active colour scheme
