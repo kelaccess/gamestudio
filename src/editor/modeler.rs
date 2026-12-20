@@ -24,6 +24,7 @@ struct GizmoDrag {
     start_screen: Pos2,
     axis_screen_dir: Vec2,
     world_per_px: f32,
+    start_center: Vec3,
 }
 
 #[derive(Clone)]
@@ -306,6 +307,7 @@ impl EditMesh {
         f_base
     }
 
+    #[allow(dead_code)]
     fn next_append_offset(&self) -> Vec3 {
         let count = self.count_components() as f32;
         let step = (count % 5.0) - 0.5;
@@ -1024,6 +1026,7 @@ impl Modeler {
         }
     }
 
+    #[allow(dead_code)]
     fn replace_mesh(&mut self, mesh: EditMesh, label: &str) {
         self.push_undo();
         self.mesh = mesh;
@@ -1035,8 +1038,7 @@ impl Modeler {
 
     fn append_primitive(&mut self, prim: EditMesh, label: &str) {
         self.push_undo();
-        let offset = self.mesh.next_append_offset();
-        let new_face = self.mesh.append_mesh(prim, offset);
+        let new_face = self.mesh.append_mesh(prim, Vec3::ZERO);
         self.sel_all = false;
         self.sel_face = Some(new_face);
         self.status = format!("appended {label}");
@@ -1241,6 +1243,8 @@ impl Modeler {
         let mut do_inset = false;
         let mut do_delete = false;
         let mut set_mode: Option<EditMode> = None;
+        let mut move_fwd = 0.0_f32;
+        let mut move_right = 0.0_f32;
 
         ui.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
@@ -1261,6 +1265,18 @@ impl Modeler {
                     }
                 }
             } else if !i.modifiers.alt {
+                if i.key_down(egui::Key::W) {
+                    move_fwd += 1.0;
+                }
+                if i.key_down(egui::Key::S) {
+                    move_fwd -= 1.0;
+                }
+                if i.key_down(egui::Key::D) {
+                    move_right += 1.0;
+                }
+                if i.key_down(egui::Key::A) {
+                    move_right -= 1.0;
+                }
                 if i.key_pressed(egui::Key::Num1) {
                     set_mode = Some(EditMode::Face);
                 } else if i.key_pressed(egui::Key::Num2) {
@@ -1312,24 +1328,82 @@ impl Modeler {
                 self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
             }
         }
+        if move_fwd != 0.0 || move_right != 0.0 {
+            let dt = ui.input(|i| i.stable_dt.clamp(0.001, 0.05));
+            let shift = ui.input(|i| i.modifiers.shift);
+            let (_, forward, right, _) = self.camera_basis();
+            let fwd_xz = vec3(forward.x, 0.0, forward.z).normalize_or_zero();
+            let speed = (self.dist * 0.9).max(1.5) * if shift { 2.5 } else { 1.0 };
+            self.target += (fwd_xz * move_fwd + right * move_right) * (dt * speed);
+            ui.ctx().request_repaint();
+        }
         if do_delete {
-            match self.mode {
-                EditMode::Object => {
-                    if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
-                        self.push_undo();
-                        self.mesh.delete_part(fi);
-                        self.clamp_selection();
-                        self.status = "deleted selected part".into();
-                    }
+            self.delete_selected();
+        }
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.sel_all {
+            if !self.mesh.faces.is_empty() || !self.mesh.verts.is_empty() {
+                self.push_undo();
+                self.mesh.verts.clear();
+                self.mesh.faces.clear();
+                self.clear_selection();
+                self.status = "deleted all".into();
+            }
+            return;
+        }
+        match self.mode {
+            EditMode::Object => {
+                if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                    self.push_undo();
+                    self.mesh.delete_part(fi);
+                    self.clamp_selection();
+                    self.status = "deleted selected part".into();
                 }
-                _ => {
-                    if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
-                        self.push_undo();
-                        self.mesh.delete_face(fi);
-                        self.clamp_selection();
-                        self.status = format!("deleted face #{fi}");
+            }
+            EditMode::Vertex => {
+                if let Some(vi) = self.sel_vert.filter(|&v| v < self.mesh.verts.len()) {
+                    self.push_undo();
+                    for f in &mut self.mesh.faces {
+                        f.retain(|&idx| idx != vi);
+                        for idx in f.iter_mut() {
+                            if *idx > vi {
+                                *idx -= 1;
+                            }
+                        }
                     }
+                    self.mesh.faces.retain(|f| f.len() >= 3);
+                    self.mesh.verts.remove(vi);
+                    self.clamp_selection();
+                    self.status = format!("deleted vertex #{vi}");
                 }
+            }
+            EditMode::Face => {
+                if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                    self.push_undo();
+                    self.mesh.delete_face(fi);
+                    self.clamp_selection();
+                    self.status = format!("deleted face #{fi}");
+                }
+            }
+        }
+    }
+
+    pub fn duplicate_selected(&mut self) {
+        let fi = self.sel_face.filter(|&f| f < self.mesh.faces.len()).or_else(|| {
+            if self.sel_all && !self.mesh.faces.is_empty() {
+                Some(0)
+            } else {
+                None
+            }
+        });
+        if let Some(fi) = fi {
+            self.push_undo();
+            if let Some(new_seed) = self.mesh.duplicate_part(fi) {
+                self.sel_all = false;
+                self.sel_face = Some(new_seed);
+                self.status = "duplicated selected part".into();
             }
         }
     }
@@ -1341,55 +1415,6 @@ impl Modeler {
         panel_header(ui, "Model", true);
 
         egui::ScrollArea::vertical().id_salt("modeler_left_scroll").show(ui, |ui| {
-            // Add Primitive section.
-            section(ui, "Add Primitive", true, |ui| {
-                let prims: [(&str, &str, &str); 8] = [
-                    ("cube", "Cube", "Append a cube"),
-                    ("sphere", "Sphere", "Append a UV sphere"),
-                    ("plane", "Plane", "Append a flat plane"),
-                    ("cylinder", "Cylinder", "Append a 12-segment cylinder"),
-                    ("cone", "Cone", "Append a 12-segment cone"),
-                    ("capsule", "Capsule", "Append a capsule"),
-                    ("ramp", "Ramp", "Append a wedge ramp"),
-                    ("pyramid", "Pyramid", "Append a pyramid"),
-                ];
-                let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
-                for row in prims.chunks(2) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        for &(kind, label, help) in row {
-                            let b = egui::Button::new(
-                                egui::RichText::new(format!("+ {label}")).font(ui_font(14.0)).color(TEXT()),
-                            )
-                            .fill(PANEL_HI())
-                            .min_size(Vec2::new(btn_w, 26.0));
-                            if tip(ui.add(b), help).clicked() {
-                                self.add_primitive(kind);
-                            }
-                        }
-                    });
-                    ui.add_space(2.0);
-                }
-
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("New (replace mesh)").font(ui_font(14.0)).color(DIM()));
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                    for &(kind, label, _) in &prims {
-                        let b = egui::Button::new(
-                            egui::RichText::new(label).font(ui_font(14.0)).color(SOFT()),
-                        )
-                        .fill(PANEL_HI());
-                        if tip(ui.add(b), "Replace the entire mesh with this primitive").clicked() {
-                            if let Some((mesh, name)) = EditMesh::primitive_by_kind(kind) {
-                                self.replace_mesh(mesh, name);
-                            }
-                        }
-                    }
-                });
-            });
-
             // Parts section (connected components, like Hierarchy).
             section(ui, "Parts", true, |ui| {
                 let comps = self.mesh.list_components();
@@ -1800,15 +1825,41 @@ impl Modeler {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if pair_btn(ui, "Scale 0.8x", "Scale selected face down by 0.8x", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Scale 0.8x", "Scale selection down by 0.8x", TEXT()) {
+                if self.sel_all || self.mode == EditMode::Object {
+                    if let Some(center) = self.selection_center() {
+                        let verts = self.selection_verts();
+                        if !verts.is_empty() {
+                            self.push_undo();
+                            for vi in verts {
+                                if vi < self.mesh.verts.len() {
+                                    self.mesh.verts[vi] = center + (self.mesh.verts[vi] - center) * 0.8;
+                                }
+                            }
+                            self.status = "scaled selection by 0.8x".into();
+                        }
+                    }
+                } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.scale_face(fi, 0.8);
                     self.status = format!("scaled face #{fi} by 0.8x");
                 }
             }
-            if pair_btn(ui, "Scale 1.25x", "Scale selected face up by 1.25x", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Scale 1.25x", "Scale selection up by 1.25x", TEXT()) {
+                if self.sel_all || self.mode == EditMode::Object {
+                    if let Some(center) = self.selection_center() {
+                        let verts = self.selection_verts();
+                        if !verts.is_empty() {
+                            self.push_undo();
+                            for vi in verts {
+                                if vi < self.mesh.verts.len() {
+                                    self.mesh.verts[vi] = center + (self.mesh.verts[vi] - center) * 1.25;
+                                }
+                            }
+                            self.status = "scaled selection by 1.25x".into();
+                        }
+                    }
+                } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.scale_face(fi, 1.25);
                     self.status = format!("scaled face #{fi} by 1.25x");
@@ -1846,8 +1897,13 @@ impl Modeler {
                     self.status = format!("pinched face #{fi} to point");
                 }
             }
-            if pair_btn(ui, "Subdivide", "Split selected face into triangles around center", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Subdivide", "Subdivide selection (whole mesh in Part mode or Ctrl+A)", TEXT()) {
+                if self.sel_all || self.mode == EditMode::Object {
+                    self.push_undo();
+                    self.mesh.subdivide_all();
+                    self.clamp_selection();
+                    self.status = "subdivided all faces".into();
+                } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.subdivide_face(fi);
                     self.clamp_selection();
@@ -2113,9 +2169,10 @@ impl Modeler {
             }
         }
 
-        // Scroll zoom (Shift+Scroll pans vertically).
+        // Scroll zoom (Shift+Scroll pans vertically; Linux/Wayland converts Shift+wheel to X).
         if resp.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            let (sy, sx) = ui.input(|i| (i.smooth_scroll_delta.y, i.smooth_scroll_delta.x));
+            let scroll = if sy.abs() > 0.01 { sy } else { sx };
             if scroll.abs() > 0.01 {
                 if shift {
                     self.target.y += scroll * self.dist * 0.0025;
@@ -2133,6 +2190,7 @@ impl Modeler {
                 {
                     let vert_indices = self.selection_verts();
                     if !vert_indices.is_empty() {
+                        let start_center = self.selection_center().unwrap_or(Vec3::ZERO);
                         self.push_undo();
                         self.gizmo_start_verts = vert_indices
                             .into_iter()
@@ -2143,6 +2201,7 @@ impl Modeler {
                             start_screen: press_pos,
                             axis_screen_dir,
                             world_per_px,
+                            start_center,
                         });
                     }
                 }
@@ -2155,8 +2214,13 @@ impl Modeler {
                 if let Some(cur_pos) = resp.interact_pointer_pos() {
                     let delta_screen = cur_pos - drag.start_screen;
                     let raw = delta_screen.dot(drag.axis_screen_dir) * drag.world_per_px;
+                    let start_axis = match drag.axis {
+                        0 => drag.start_center.x,
+                        1 => drag.start_center.y,
+                        _ => drag.start_center.z,
+                    };
                     let amount = if self.snap || ctrl {
-                        (raw / SNAP_STEP).round() * SNAP_STEP
+                        ((start_axis + raw) / SNAP_STEP).round() * SNAP_STEP - start_axis
                     } else {
                         raw
                     };

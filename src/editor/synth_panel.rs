@@ -582,6 +582,8 @@ impl SynthDesigner {
             .id_salt("synth_sidebar_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let inner_w = (ui.available_width() - 12.0).max(160.0);
+                ui.set_max_width(inner_w);
                 style::panel_header(ui, "SYNTH", true);
                 ui.add_space(6.0);
 
@@ -590,7 +592,7 @@ impl SynthDesigner {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     let save_w = 56.0_f32;
-                    let name_w = (ui.available_width() - save_w - 6.0).max(80.0);
+                    let name_w = (inner_w - save_w - 14.0).max(60.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sound_name)
                             .font(mono_font(14.0))
@@ -612,7 +614,7 @@ impl SynthDesigner {
                     } else {
                         YELLOW()
                     };
-                    ui.label(egui::RichText::new(&self.status).font(mono_font(12.0)).color(col));
+                    ui.label(egui::RichText::new(&self.status).font(mono_font(14.0)).color(col));
                 }
 
                 ui.add_space(8.0);
@@ -621,7 +623,7 @@ impl SynthDesigner {
                 ui.horizontal(|ui| {
                     let modes = [(Mode::Timeline, "Timeline"), (Mode::Single, "Sliders")];
                     let gap = 6.0;
-                    let btn_w = ((ui.available_width() - gap) * 0.5).max(76.0);
+                    let btn_w = ((inner_w - gap) * 0.5).max(68.0);
                     let btn_h = big(32.0, 36.0);
                     ui.spacing_mut().item_spacing.x = gap;
                     for (m, label) in modes {
@@ -716,7 +718,7 @@ impl SynthDesigner {
                         );
                     });
                 });
-                ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(80.0);
+                ui.spacing_mut().slider_width = (inner_w - 92.0).max(60.0);
                 let step_resp = ui.add(
                     egui::Slider::new(&mut self.step_ms, 40.0..=300.0)
                         .suffix(" ms")
@@ -733,7 +735,9 @@ impl SynthDesigner {
                             .color(DIM()),
                     );
                     ui.add_space(2.0);
-                    let slider_w = (ui.available_width() - 96.0).max(60.0);
+                    let label_w = 78.0_f32;
+                    let value_w = 78.0_f32;
+                    let slider_w = (inner_w - label_w - value_w - 14.0).max(40.0);
                     egui::Grid::new("synth_single_params")
                         .num_columns(2)
                         .spacing([6.0, 6.0])
@@ -776,7 +780,7 @@ impl SynthDesigner {
                     egui::RichText::new("Copy Lua").font(ui_font(14.0)).color(TEXT()),
                 )
                 .fill(PANEL_HI())
-                .min_size(egui::vec2(ui.available_width(), big(28.0, 32.0)));
+                .min_size(egui::vec2(inner_w, big(28.0, 32.0)));
                 if tip(ui.add(copy_btn), "Copy playable Lua snippet for the active mode").clicked() {
                     ctx.copy_text(snippet.to_string());
                 }
@@ -866,11 +870,11 @@ impl SynthDesigner {
         let vol_header_h = 20.0;
         let vol_strip_h = big(74.0, 84.0);
         let step_num_h = 20.0;
-        let min_grid_h = 200.0;
-        let grid_h = (avail_h - bottom_box_h - vol_header_h - vol_strip_h - step_num_h - 18.0)
+        let min_grid_h = 140.0;
+        let grid_h = (avail_h - bottom_box_h - vol_header_h - vol_strip_h - step_num_h - 52.0)
             .max(min_grid_h);
 
-        let key_axis_w = big(56.0, 64.0);
+        let key_axis_w = big(52.0, 58.0);
         let total_w = ui.available_width().max(240.0);
         let grid_w = (total_w - key_axis_w).max(160.0);
         let step_w = grid_w / STEPS as f32;

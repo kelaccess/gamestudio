@@ -909,7 +909,9 @@ impl Editor {
                 }
             }
             Duplicate => {
-                if let Some(h) = self.selected {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.duplicate_selected();
+                } else if let Some(h) = self.selected {
                     let sh = engine.shared.clone();
                     let mut st = sh.borrow_mut();
                     if let Some(mut o) = st.world.get(h).cloned() {
@@ -926,7 +928,9 @@ impl Editor {
                 }
             }
             Delete => {
-                if let Some(h) = self.selected.take() {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.delete_selected();
+                } else if let Some(h) = self.selected.take() {
                     engine.shared.borrow_mut().destroy(h);
                     self.touched = true;
                 }
@@ -1064,6 +1068,11 @@ impl Editor {
             ZoomIn => self.prefs.ui_scale = (self.prefs.ui_scale + 0.1).min(2.5),
             ZoomOut => self.prefs.ui_scale = (self.prefs.ui_scale - 0.1).max(0.6),
             ZoomReset => self.prefs.ui_scale = 1.0,
+            AddPyramid => {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.add_primitive("pyramid");
+                }
+            }
             AddCube | AddSphere | AddPlane | AddCylinder | AddCone | AddCapsule | AddRamp => {
                 let kind = match a {
                     AddCube => "cube",
@@ -1498,6 +1507,7 @@ impl Editor {
                 Redo => ((editing || mod_on) && cr, None),
                 Duplicate | Delete | Rename | FocusSelected | SnapToGround | SavePrefab => (sel, None),
                 Deselect => (sel, None),
+                AddPyramid => (mod_on, None),
                 CloseTab | Find | GotoLine => (tabs, None),
                 Profiler => (true, Some(prof)),
                 SynthDesigner => (true, Some(synth)),
