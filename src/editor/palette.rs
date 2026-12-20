@@ -67,6 +67,32 @@ pub fn fuzzy(query: &str, text: &str) -> Option<i32> {
     Some(score - t.len() as i32 / 4)
 }
 
+/// `text` cut to fit `width` (ending in "..."), or empty if not even that fits.
+fn fit_text(p: &egui::Painter, text: &str, font: egui::FontId, width: f32) -> String {
+    let w = |s: &str| p.layout_no_wrap(s.to_string(), font.clone(), egui::Color32::WHITE).size().x;
+    if width <= 0.0 {
+        return String::new();
+    }
+    if w(text) <= width {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let s: String = chars[..mid].iter().collect::<String>() + "...";
+        if w(&s) <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return String::new();
+    }
+    chars[..lo].iter().collect::<String>().trim_end().to_string() + "..."
+}
+
 impl CommandPalette {
     pub fn toggle(&mut self, prefill: &str) {
         self.open = !self.open || !prefill.is_empty();
@@ -81,7 +107,7 @@ impl CommandPalette {
         }
         let mut scored: Vec<(i32, Entry)> = entries
             .into_iter()
-            .filter_map(|e| fuzzy(&self.query, &format!("{} {}", e.label, e.detail)).map(|s| (s, e)))
+            .filter_map(|e| fuzzy(&self.query, &e.label).map(|s| s + 1000).or_else(|| fuzzy(&self.query, &format!("{} {}", e.label, e.detail))).map(|s| (s, e)))
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         scored.truncate(200);
@@ -133,6 +159,7 @@ impl CommandPalette {
                         self.sel = 0;
                     }
                     ui.add_space(4.0);
+                    let mut selected_detail: Option<String> = None;
                     egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (i, (_, e)) in scored.iter().enumerate() {
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
@@ -142,8 +169,15 @@ impl CommandPalette {
                                 p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, ACCENT());
                                 resp.scroll_to_me(None);
                             }
-                            p.text(rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, &e.label, ui_font(14.0), TEXT());
-                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, &e.detail, mono_font(11.5), DIM());
+                            let label = p.layout_no_wrap(e.label.clone(), ui_font(14.0), TEXT());
+                            let room = rect.width() - label.size().x - 10.0 - 8.0 - 24.0;
+                            p.galley(rect.left_center() + egui::vec2(10.0, -label.size().y / 2.0), label, TEXT());
+                            // the detail gets only the space beside the label (long ones end in "...")
+                            let detail = fit_text(p, &e.detail, mono_font(11.5), room);
+                            if detail.len() < e.detail.len() && i == self.sel {
+                                selected_detail = Some(e.detail.clone());
+                            }
+                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, detail, mono_font(11.5), DIM());
                             if resp.clicked() {
                                 chosen = Some(e.item.clone());
                                 self.open = false;
@@ -153,6 +187,11 @@ impl CommandPalette {
                             ui.label(egui::RichText::new("no matches").color(DIM()));
                         }
                     });
+                    // full text of a shortened description (e.g. what a preset script does)
+                    if let Some(d) = selected_detail {
+                        ui.add_space(2.0);
+                        ui.add(egui::Label::new(egui::RichText::new(d).color(TEXT()).font(mono_font(12.5))).wrap());
+                    }
                 });
         });
         chosen

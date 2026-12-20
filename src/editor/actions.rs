@@ -7,6 +7,7 @@ use egui::Key;
 pub enum Action {
     NewProject,
     OpenProject,
+    Projects,
     Save,
     SaveAll,
     NewScript,
@@ -186,6 +187,7 @@ use Scope::*;
 
 pub static ACTIONS: &[ActionInfo] = &[
     a(NewProject, File, "New project...", c(Key::N), Global, false),
+    a(Projects, File, "Projects...", cs(Key::O), Global, false),
     a(OpenProject, File, "Open project...", c(Key::O), Global, false),
     a(Save, File, "Save", c(Key::S), Global, true),
     a(SaveAll, File, "Save all", cs(Key::S), Global, false),

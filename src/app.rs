@@ -533,8 +533,14 @@ impl Running {
         let ui_ms = t_ui.elapsed().as_secs_f32() * 1000.0;
 
         if self.editor.quit {
+            if self.shot.path.is_none() {
+                self.save_thumb();
+            }
             el.exit();
             return;
+        }
+        if std::mem::take(&mut self.editor.thumb_request) {
+            self.save_thumb();
         }
         self.sync_drag_lock();
         if std::mem::take(&mut self.editor.fullscreen_toggle) {
@@ -747,23 +753,70 @@ impl Running {
         self.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.gpu.device.poll(wgpu::Maintain::Wait);
-        let data = buf.slice(..).get_mapped_range();
-        let bgra = matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
-        let mut pixels: Vec<u8> = Vec::with_capacity((out[0] * out[1] * 4) as usize);
-        for y in 0..out[1] {
-            let start = (y * row) as usize;
-            for px in data[start..start + (out[0] * 4) as usize].chunks_exact(4) {
-                if bgra {
-                    pixels.extend_from_slice(&[px[2], px[1], px[0], 255]);
-                } else {
-                    pixels.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                }
-            }
-        }
-        let img = image::RgbaImage::from_raw(out[0], out[1], pixels).unwrap();
+        let img = read_image(&self.gpu.device, &buf, row, out, format);
         match img.save(&path) {
             Ok(_) => eprintln!("saved capture to {}", path.display()),
             Err(e) => eprintln!("capture failed: {e}"),
         }
     }
+
+    /// Renders the game view small and writes it to `<project>/.gamestudio/thumb.png` (project viewer).
+    fn save_thumb(&mut self) {
+        let out = [480u32, 270u32];
+        let format = self.config.format;
+        let tex = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("thumbnail"),
+            size: wgpu::Extent3d { width: out[0], height: out[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.render_game(&mut enc, &view, format, out);
+        let row = (out[0] * 4).div_ceil(256) * 256;
+        let buf = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("thumbnail"),
+            size: (row * out[1]) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(out[1]) } },
+            wgpu::Extent3d { width: out[0], height: out[1], depth_or_array_layers: 1 },
+        );
+        self.gpu.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.gpu.device.poll(wgpu::Maintain::Wait);
+        let img = read_image(&self.gpu.device, &buf, row, out, format);
+        let path = crate::editor::projects::thumb_path(&self.engine.root);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = img.save(&path) {
+            eprintln!("thumbnail failed: {e}");
+        }
+    }
+}
+
+/// Copies a mapped readback buffer (rows padded to `row` bytes) into an RGBA image.
+fn read_image(_device: &wgpu::Device, buf: &wgpu::Buffer, row: u32, out: [u32; 2], format: wgpu::TextureFormat) -> image::RgbaImage {
+    let data = buf.slice(..).get_mapped_range();
+    let bgra = matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+    let mut pixels: Vec<u8> = Vec::with_capacity((out[0] * out[1] * 4) as usize);
+    for y in 0..out[1] {
+        let start = (y * row) as usize;
+        for px in data[start..start + (out[0] * 4) as usize].chunks_exact(4) {
+            if bgra {
+                pixels.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            } else {
+                pixels.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+    }
+    image::RgbaImage::from_raw(out[0], out[1], pixels).unwrap()
 }

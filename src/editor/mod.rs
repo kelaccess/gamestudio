@@ -9,6 +9,7 @@ mod dialogs;
 mod menu;
 mod palette;
 mod panels;
+pub mod projects;
 mod scene_view;
 pub mod style;
 
@@ -80,13 +81,23 @@ pub struct Prefs {
     /// Show every render dial in the inspector (otherwise just preset, pixel size and palette).
     pub advanced_look: bool,
     pub recent: Vec<String>,
+    /// Folder whose projects the project viewer lists (default ~/GameStudio).
+    pub projects_dir: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new() }
+        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir() }
     }
 }
+
+/// The most recently opened project that still exists (from the editor prefs).
+pub fn last_project() -> Option<PathBuf> {
+    Prefs::load().recent.iter().map(PathBuf::from).find(|p| crate::project::is_project(p))
+}
+
+/// Show the project viewer on the first frame (set by main.rs when started without a project).
+pub static START_WITH_PROJECTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Automated test runs (`--shot`) must not touch the user's editor.json.
 pub static NO_PREFS_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -185,6 +196,12 @@ pub struct Editor {
     pub game_tex: egui::TextureId,
     pub quit: bool,
     pub fullscreen_toggle: bool,
+    /// Project viewer (File > Projects, and at startup without a project argument).
+    pub projects: projects::ProjectsView,
+    /// Set when the app should write the project thumbnail this frame (taken by app.rs).
+    pub thumb_request: bool,
+    /// Frames until the automatic thumbnail after opening a project (0 = none pending).
+    thumb_countdown: u32,
     applied_scale: f32,
     applied_pico: Option<bool>,
     applied_scheme: Option<usize>,
@@ -205,6 +222,9 @@ impl Editor {
         Self {
             visible,
             detached: false,
+            projects: Default::default(),
+            thumb_request: false,
+            thumb_countdown: 0,
             focus: Panel::Viewport,
             game_focus: !visible,
             show_profiler: false,
@@ -558,6 +578,7 @@ impl Editor {
         self.redo.clear();
         self.last = None;
         self.files_time = None;
+        self.thumb_countdown = 180;
         let p = engine.root.display().to_string();
         self.prefs.recent.retain(|r| *r != p);
         self.prefs.recent.insert(0, p);
@@ -703,6 +724,7 @@ impl Editor {
             }
         }
         if !saved.is_empty() {
+            self.thumb_request = true;
             self.toast(format!("saved {}", saved.join(", ")), GREEN());
         }
     }
@@ -724,6 +746,10 @@ impl Editor {
 
     /// Runs an action by its menu label, or a few test helpers (used by `--action`).
     pub fn run_by_label(&mut self, label: &str, ctx: &egui::Context, engine: &mut Engine) {
+        if label == "save thumbnail" {
+            self.thumb_request = true;
+            return;
+        }
         if let Some(rest) = label.strip_prefix("scheme ") {
             let i = style::scheme_index(rest, self.prefs.pico);
             self.prefs.scheme = style::SCHEMES[i].name.to_string();
@@ -817,6 +843,7 @@ impl Editor {
         match a {
             NewProject => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::NewProject, engine)),
             OpenProject => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::OpenProject, engine)),
+            Projects => self.projects.show_now(&self.prefs.projects_dir),
             Save => self.save(engine, false),
             SaveAll => self.save(engine, true),
             NewScript => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::NewScript, engine)),
@@ -1172,6 +1199,15 @@ impl Editor {
         if self.boot.is_some() {
             self.boot_screen(ctx, engine);
         }
+        if START_WITH_PROJECTS.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.projects.show_now(&self.prefs.projects_dir);
+        }
+        if self.thumb_countdown > 0 {
+            self.thumb_countdown -= 1;
+            if self.thumb_countdown == 0 {
+                self.thumb_request = true;
+            }
+        }
         engine.auto_restart = self.prefs.auto_restart;
         self.code.font_size = self.prefs.code_size;
         self.code.smooth_caret = self.prefs.smooth_caret;
@@ -1234,6 +1270,25 @@ impl Editor {
         }
         if self.pending.is_some() {
             self.pending_window(ctx, engine);
+        }
+        if self.projects.open {
+            let recent = self.prefs.recent.clone();
+            let dir = self.prefs.projects_dir.clone();
+            let out = self.projects.show(ctx, &recent, &dir, &engine.root);
+            if self.projects.dir_text != self.prefs.projects_dir && !ctx.memory(|m| m.has_focus(egui::Id::new("proj_dir"))) {
+                self.prefs.projects_dir = self.projects.dir_text.clone();
+                self.prefs.save();
+            }
+            match out {
+                projects::Outcome::None | projects::Outcome::Close => {}
+                projects::Outcome::Open(p) => {
+                    if p != engine.root {
+                        self.open_project(engine, p);
+                    }
+                }
+                projects::Outcome::NewProject => self.run(Action::NewProject, ctx, engine),
+                projects::Outcome::OpenFolder => self.run(Action::OpenProject, ctx, engine),
+            }
         }
         let entries = if self.palette.open { self.palette_entries(engine) } else { Vec::new() };
         if let Some(item) = self.palette.show(ctx, entries) {

@@ -98,7 +98,13 @@ fn main() {
     }
     let root = match args.first() {
         Some(p) => PathBuf::from(p),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/techdemo"),
+        None => {
+            // no project named: open the last one (or the tech demo) behind the project viewer
+            if edit {
+                editor::START_WITH_PROJECTS.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            editor::last_project().unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/techdemo"))
+        }
     };
     let root = std::fs::canonicalize(&root).unwrap_or(root);
     if !project::is_project(&root) {
