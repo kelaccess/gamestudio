@@ -108,6 +108,9 @@ pub struct Prefs {
     /// Last position and size `[x, y, w, h]` of the Lua API window.
     #[serde(default)]
     pub api_rect: Option<[f32; 4]>,
+    /// 3D Modeler: Tools panel moved into a left-panel tab plus a toolbar row.
+    #[serde(default)]
+    pub modeler_tools_left: bool,
 }
 
 fn default_true() -> bool {
@@ -120,7 +123,7 @@ fn default_look_sensitivity() -> f32 {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0, show_poly_counter: true, manual_rect: None, api_rect: None }
+        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0, show_poly_counter: true, manual_rect: None, api_rect: None, modeler_tools_left: false }
     }
 }
 
@@ -660,6 +663,7 @@ impl Editor {
         let sens = self.prefs.look_sensitivity.clamp(0.1, 4.0);
         self.view.sensitivity = sens;
         self.modeler.sensitivity = sens;
+        self.modeler.tools_left = self.prefs.modeler_tools_left;
         engine.shared.borrow_mut().input.mouse_sensitivity = sens;
         if engine.state != self.last_state {
             if engine.state == RunState::Editing {

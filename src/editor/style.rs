@@ -1216,6 +1216,34 @@ pub fn panel_header(ui: &mut egui::Ui, title: &str, focused: bool) {
     p.text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, ui_font(), if focused { TEXT() } else { DIM() });
 }
 
+/// `panel_header` with several clickable titles (tabs). Returns the clicked tab, if any.
+pub fn panel_tabs(ui: &mut egui::Ui, titles: &[&str], active: usize) -> Option<usize> {
+    let h = big(30.0, 34.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
+    let mut x = rect.left();
+    let mut clicked = None;
+    for (i, title) in titles.iter().enumerate() {
+        let on = i == active;
+        let text = if pico() { title.to_uppercase() } else { title.to_string() };
+        let w = ui.fonts(|f| f.layout_no_wrap(text.clone(), ui_font(), TEXT()).size().x) + 30.0;
+        let r = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, h));
+        let resp = ui.interact(r, ui.id().with(("panel_tab", i)), Sense::click());
+        let p = ui.painter();
+        let col = if on { ACCENT() } else if resp.hovered() { TEXT() } else { DIM() };
+        if pico() {
+            p.rect_filled(Rect::from_center_size(r.left_center() + egui::vec2(9.0, 0.0), egui::vec2(6.0, 6.0)), 0.0, col);
+        } else if on {
+            p.rect_filled(Rect::from_min_size(r.min + egui::vec2(0.0, 7.0), egui::vec2(2.0, 16.0)), 0.0, ACCENT());
+        }
+        p.text(r.left_center() + egui::vec2(if pico() { 20.0 } else { 10.0 }, 0.0), egui::Align2::LEFT_CENTER, text, ui_font(), if on { TEXT() } else { col });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            clicked = Some(i);
+        }
+        x += w;
+    }
+    clicked
+}
+
 /// True only while a text field has keyboard focus. (egui's `wants_keyboard_input` is true for
 /// any focused widget, which blocked WASD after clicking the scene view.)
 pub fn typing(ctx: &egui::Context) -> bool {
@@ -1424,6 +1452,12 @@ pub fn anim(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
 
 const CLOSE_X: [&str; 5] = ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"];
 const GRIP: [&str; 5] = ["....#", ".....", "..#.#", ".....", "#.#.#"];
+
+/// Marks a control added in the latest update. Each update removes the previous tags (search
+/// for `new_tag(`) and tags only its own additions.
+pub fn new_tag(label: &str) -> String {
+    format!("{label} *new")
+}
 
 /// Height of the top bar (menus, play controls) on every screen.
 pub fn top_bar_h() -> f32 {

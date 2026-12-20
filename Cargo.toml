@@ -1,6 +1,6 @@
 [package]
 name = "gamestudio"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 description = "A small, fast 3D game engine with Lua scripting and an optional built-in IDE"
 

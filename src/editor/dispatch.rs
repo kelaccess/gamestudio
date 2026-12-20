@@ -206,6 +206,10 @@ impl Editor {
             self.boot = Some((Instant::now(), 0));
             return;
         }
+        if label == "modeler tools left" {
+            self.prefs.modeler_tools_left = true;
+            return;
+        }
         if let Some(which) = label.strip_prefix("modeler ").and_then(|r| r.strip_suffix(" test")) {
             if !(self.modeler_active()) {
                 self.run(Action::Modeler, ctx, engine);

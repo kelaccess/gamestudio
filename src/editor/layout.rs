@@ -842,12 +842,14 @@ impl Editor {
                     self.focus = Panel::Modeler;
                     self.game_focus = false;
                 }
-                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(400.0).width_range(240.0..=540.0).frame(side), |ui| {
-                    self.modeler.right_panel(ui);
-                });
-                if clicked(right.response.rect) {
-                    self.focus = Panel::Modeler;
-                    self.game_focus = false;
+                if !self.modeler.tools_left {
+                    let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(400.0).width_range(240.0..=540.0).frame(side), |ui| {
+                        self.modeler.right_panel(ui);
+                    });
+                    if clicked(right.response.rect) {
+                        self.focus = Panel::Modeler;
+                        self.game_focus = false;
+                    }
                 }
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(ctx, |ui| {
                     self.modeler.viewport_panel(ui, px);

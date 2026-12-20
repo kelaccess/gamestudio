@@ -18,6 +18,7 @@ mod paint;
 mod primitives;
 mod sculpt;
 mod select;
+mod subdiv;
 mod symmetry;
 mod ui;
 mod view;
@@ -25,6 +26,7 @@ mod view;
 mod tests;
 use knife::KnifeState;
 use paint::{FaceTile, PaintState, PaintTool};
+use subdiv::SubdivKind;
 use symmetry::{mirror_mask, sym_images, Mask, SymMap, NO_MASK};
 use color::{from_c32, mix_color, scale_color, to_c32, with_alpha};
 use view::SoftBuf;
@@ -175,6 +177,15 @@ pub struct Modeler {
     hovered_gizmo_axis: Option<usize>,
     knife: Option<KnifeState>,
     tex: Option<egui::TextureHandle>,
+    subdiv_kind: SubdivKind,
+    /// Cuts (Simple) or levels (Smooth) for Subdivide.
+    subdiv_count: usize,
+    /// Preference: the Tools panel lives in a left-panel tab and a toolbar row instead of on the right.
+    pub tools_left: bool,
+    /// Which tab the left panel shows when `tools_left` is on.
+    left_tools_tab: bool,
+    /// Whether the floating toolbar shows its quick-action row (`tools_left` only).
+    quick_row: bool,
 }
 
 impl Default for Modeler {
@@ -225,6 +236,11 @@ impl Default for Modeler {
             hovered_gizmo_axis: None,
             knife: None,
             tex: None,
+            subdiv_kind: SubdivKind::Simple,
+            subdiv_count: 1,
+            tools_left: false,
+            left_tools_tab: false,
+            quick_row: true,
         }
     }
 }

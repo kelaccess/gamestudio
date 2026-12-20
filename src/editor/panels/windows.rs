@@ -244,6 +244,9 @@ impl Editor {
                     ui.label("3D sensitivity");
                     changed |= ui.add(egui::Slider::new(&mut self.prefs.look_sensitivity, 0.1..=4.0).step_by(0.05).suffix("x")).changed();
                     ui.end_row();
+                    ui.label("modeler tools");
+                    changed |= style::checkbox(ui, &mut self.prefs.modeler_tools_left, &style::new_tag("in left panel + toolbar")).changed();
+                    ui.end_row();
                     ui.label("polygon counter");
                     changed |= style::checkbox(ui, &mut self.prefs.show_poly_counter, "Show polygon counter").changed();
                     ui.end_row();

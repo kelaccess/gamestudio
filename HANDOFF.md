@@ -1,11 +1,11 @@
-# GameStudio Handoff (v0.2.2)
+# GameStudio Handoff (v0.2.3, branch beta)
 
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
 - **Version:** `0.2.2` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
 - **Branch:** `beta` (cleanup, bug fixes, visual consistency; `main` stays at `4a76494` = v0.2.2). Never push.
 - **Release commits:** v0.2.2 = `5c6ace3`, v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
-- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 86/86
+- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 91/91
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
 
 Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
@@ -45,6 +45,8 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 - `src/editor/panels.rs`: shared property widgets; `panels/{hierarchy,assets,inspector,console,windows}.rs`.
 - `src/editor/modeler.rs`: Modeler state, undo, small helpers; `modeler/{mesh,primitives,select,bevel,obj,input,sculpt,view,ui,color,debug,symmetry,knife,paint,tests}.rs`. Children use `use super::*;`.
 - **Symmetry:** always go through `symmetry::SymMap` (`sym_map()`, `enforce`, `expand`, `expand_faces`) or `sym_images`/`masks`; never hand-roll per-axis mirror loops.
+- **"*new" tags:** label controls added in the current update with `style::new_tag(label)`; at the start of each update remove all existing `new_tag(` uses first.
+- **Subdivide:** `modeler/subdiv.rs` (`SubdivKind`, `EditMesh::subdivide_kind`); always go through `replace_faces_resampled` so paint and neighbours stay intact.
 - **Styling:** one text size (`style::TEXT_SIZE`, `ui_font()`, `mono_font()`; `code_font(size)` only for the code editor). Floating boxes use `style::animated_window` (windows) or `style::popup_frame` (prompts/popups). Hover fades go through `style::anim` (instant in retro). Expand arrows: `style::fold_arrow`. Bar heights: `style::top_bar_h()` / `status_bar_h()`. Window titles are written in normal case; the retro look upper-cases them.
 - **Visual sweep:** `/tmp/opencode/sweep.sh <outdir>` screenshots every tab and window in both looks (recreate from APPS.md #40 notes if /tmp was cleared: loop over looks `retro`/`clean` and actions `Go to code`, `3D Modeler...`, `Synth designer...`, `Go to console`, `Preferences`, `About GameStudio`, `Keyboard shortcuts`, `Lua API reference`, `Profiler`, `Command palette`, `Export game...`, `Projects...`).
 

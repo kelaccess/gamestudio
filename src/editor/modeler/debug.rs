@@ -54,6 +54,12 @@ impl Modeler {
             self.target.x = 1.2;
         } else if which == "paint" {
             self.debug_paint_scene();
+        } else if which == "paint close" {
+            // Close, steep camera: strong perspective shows any texture sliding on the surface.
+            self.debug_paint_scene();
+            self.dist = 1.6;
+            self.pitch = 0.9;
+            self.yaw = 0.35;
         } else if which == "paint rotate" {
             self.debug_paint_rotate_scene();
         } else if which == "paint knife" {

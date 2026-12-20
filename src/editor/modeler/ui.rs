@@ -7,7 +7,18 @@ impl Modeler {
     /// Returns `Some("assets/<name>.obj")` when the user clicks "Add to Scene".
     pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
         let mut add_to_scene: Option<String> = None;
-        panel_header(ui, "Model", true);
+        if self.tools_left {
+            let tools = new_tag("Tools");
+            if let Some(i) = panel_tabs(ui, &["Model", &tools], usize::from(self.left_tools_tab)) {
+                self.left_tools_tab = i == 1;
+            }
+            if self.left_tools_tab {
+                self.tools_body(ui);
+                return None;
+            }
+        } else {
+            panel_header(ui, "Model", true);
+        }
         if self.paint.root != engine.root {
             self.paint.root = engine.root.clone();
         }
@@ -378,6 +389,14 @@ impl Modeler {
                             }
                         }
 
+                        if self.tools_left {
+                            if wide {
+                                ui.separator();
+                            }
+                            if tb_btn(ui, "Tools", self.quick_row, "Show or hide the quick tool row (all tools: Tools tab in the left panel)") {
+                                self.quick_row = !self.quick_row;
+                            }
+                        }
                         if wide {
                             ui.separator();
                         }
@@ -407,6 +426,14 @@ impl Modeler {
                             }
                         }
                     });
+                    if self.tools_left && self.quick_row {
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(2.0, 3.0);
+                            ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
+                            self.draw_quick_row(ui);
+                        });
+                    }
                 });
             tb_bottom = frame_resp.response.rect.max.y;
             if ui.rect_contains_pointer(frame_resp.response.rect) {
@@ -447,7 +474,11 @@ impl Modeler {
     /// Right inspector panel: Selection, Face Ops, Vertex Ops, and Mesh & Symmetry tools.
     pub fn right_panel(&mut self, ui: &mut egui::Ui) {
         panel_header(ui, "Tools", true);
+        self.tools_body(ui);
+    }
 
+    /// The Tools sections (right panel, or the left panel's Tools tab).
+    pub(super) fn tools_body(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("modeler_right_scroll").show(ui, |ui| {
             // Selection section.
             section(ui, "Selection", true, |ui| {
@@ -525,6 +556,9 @@ impl Modeler {
                     .font(mono_font())
                     .color(DIM()),
                 );
+                if matches!(self.mode, EditMode::Face | EditMode::Vertex | EditMode::Object) {
+                    self.draw_selection_extras(ui);
+                }
             });
 
             // Sculpt section.
@@ -562,7 +596,7 @@ impl Modeler {
         let full = ui.available_rect_before_wrap();
         let total_w = full.width().max(320.0);
         let left_w = 240.0_f32.min(total_w * 0.28);
-        let right_w = 280.0_f32.min(total_w * 0.30);
+        let right_w = if self.tools_left { 0.0 } else { 280.0_f32.min(total_w * 0.30) };
 
         let left_rect = Rect::from_min_max(full.min, Pos2::new(full.min.x + left_w, full.max.y));
         let right_rect = Rect::from_min_max(Pos2::new(full.max.x - right_w, full.min.y), full.max);
@@ -593,6 +627,7 @@ impl Modeler {
         });
 
         // Right PANEL().
+        if !self.tools_left {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             egui::Frame::new()
@@ -604,6 +639,7 @@ impl Modeler {
                     self.right_panel(ui);
                 });
         });
+        }
 
         add_to_scene
     }
@@ -635,38 +671,10 @@ impl Modeler {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Extrude (E)", "Extrude selected face(s) along normal (E)", TEXT()) {
-                let mut faces = self.selected_faces_vec();
-                if !faces.is_empty() {
-                    faces.sort_unstable_by(|a, b| b.cmp(a));
-                    self.push_undo();
-                    let mut new_sel = BTreeSet::new();
-                    for fi in faces {
-                        if let Some(nf) = self.mesh.extrude_face(fi, self.extrude_dist) {
-                            new_sel.insert(nf);
-                        }
-                    }
-                    self.sel_faces = new_sel;
-                    self.sel_face = self.sel_faces.iter().next_back().copied();
-                    self.sel_all = false;
-                    self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
-                }
+                self.extrude_selected();
             }
             if pair_btn(ui, "Inset (I)", "Inset selected face(s) toward center (I)", TEXT()) {
-                let mut faces = self.selected_faces_vec();
-                if !faces.is_empty() {
-                    faces.sort_unstable_by(|a, b| b.cmp(a));
-                    self.push_undo();
-                    let mut new_sel = BTreeSet::new();
-                    for fi in faces {
-                        if let Some(nf) = self.mesh.inset_face(fi, self.inset_scale) {
-                            new_sel.insert(nf);
-                        }
-                    }
-                    self.sel_faces = new_sel;
-                    self.sel_face = self.sel_faces.iter().next_back().copied();
-                    self.sel_all = false;
-                    self.status = format!("inset {} face(s) ({:.2})", self.sel_faces.len(), self.inset_scale);
-                }
+                self.inset_selected();
             }
         });
         ui.add_space(2.0);
@@ -766,32 +774,9 @@ impl Modeler {
                     self.status = format!("pinched face #{fi} to point");
                 }
             }
-            if pair_btn(ui, "Subdivide", "Subdivide selection (whole mesh in Part mode or Ctrl+A)", TEXT()) {
-                if self.sel_all || self.mode == EditMode::Object {
-                    self.push_undo();
-                    self.mesh.subdivide_all();
-                    self.clamp_selection();
-                    self.status = "subdivided all faces".into();
-                } else if self.sel_faces.len() > 1 {
-                    let mut faces = self.selected_faces_vec();
-                    faces.sort_unstable_by(|a, b| b.cmp(a));
-                    let count = faces.len();
-                    self.push_undo();
-                    for fi in faces {
-                        if fi < self.mesh.faces.len() {
-                            self.mesh.subdivide_face(fi);
-                        }
-                    }
-                    self.clamp_selection();
-                    self.status = format!("subdivided {count} faces");
-                } else if let Some(fi) = self.sel_face {
-                    self.push_undo();
-                    self.mesh.subdivide_face(fi);
-                    self.clamp_selection();
-                    self.status = format!("subdivided face #{fi}");
-                }
-            }
         });
+        ui.add_space(4.0);
+        self.draw_subdivide_controls(ui);
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -960,14 +945,10 @@ impl Modeler {
             }
         });
         ui.add_space(4.0);
+        self.draw_subdivide_controls(ui);
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if btn(ui, "Subdivide All", "Subdivide all faces into quads using shared edge midpoints") {
-                self.push_undo();
-                self.mesh.subdivide_all();
-                self.clamp_selection();
-                self.status = "subdivided all faces".into();
-            }
             if btn(ui, "Mirror X", "Append a mirrored symmetry copy across X = 0") {
                 self.push_undo();
                 self.mesh.mirror_x_copy();
@@ -1055,3 +1036,99 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOn
         });
 }
 
+
+impl Modeler {
+    /// Grow / Shrink / Invert / Snap buttons under the selection summary.
+    pub(super) fn draw_selection_extras(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let b = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let btn = egui::Button::new(egui::RichText::new(new_tag(label)).font(ui_font()).color(TEXT())).fill(PANEL_HI());
+                tip(ui.add(btn), help).clicked()
+            };
+            if self.mode != EditMode::Object {
+                if b(ui, "Grow", "Add the ring of faces / vertices around the selection") {
+                    self.grow_selection(true);
+                }
+                if b(ui, "Shrink", "Drop the outer ring of the selection") {
+                    self.grow_selection(false);
+                }
+                if b(ui, "Invert", "Select everything that is not selected") {
+                    self.invert_selection();
+                }
+            }
+            if b(ui, "Snap to Grid", "Round the selected vertices to the 0.25 grid") {
+                self.snap_selection_to_grid();
+            }
+        });
+    }
+
+    /// Quick-action row under the floating toolbar (when the Tools panel is moved left).
+    pub(super) fn draw_quick_row(&mut self, ui: &mut egui::Ui) {
+        let q = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+            let b = egui::Button::new(egui::RichText::new(label).font(ui_font()).color(TEXT())).fill(PANEL_HI());
+            tip(ui.add(b), help).clicked()
+        };
+        match self.mode {
+            EditMode::Face => {
+                if q(ui, "Extrude", "Extrude selected face(s) (E)") {
+                    self.extrude_selected();
+                }
+                if q(ui, "Inset", "Inset selected face(s) (I)") {
+                    self.inset_selected();
+                }
+                if q(ui, "Bevel", "Bevel selected face(s) (Ctrl+B)") {
+                    self.bevel_selected();
+                }
+                if q(ui, "Linked", "Select everything connected (Ctrl+L)") {
+                    self.select_linked_selection();
+                }
+            }
+            EditMode::Vertex => {
+                if q(ui, "Bevel", "Bevel selected vertices (Ctrl+B)") {
+                    self.bevel_selected();
+                }
+                if q(ui, "Linked", "Select everything connected (Ctrl+L)") {
+                    self.select_linked_selection();
+                }
+                if q(ui, "Merge", "Weld vertices closer than 0.05") {
+                    self.push_undo();
+                    let n = self.mesh.weld_vertices(0.05);
+                    self.clamp_selection();
+                    self.status = format!("welded {n} nearby vertices");
+                }
+            }
+            EditMode::Object => {
+                if q(ui, "Mirror X", "Append a mirrored copy across X = 0") {
+                    self.push_undo();
+                    self.mesh.mirror_x_copy();
+                    self.status = "mirrored symmetry copy across X".into();
+                }
+                if q(ui, "Auto Mirror X", "Cut negative X, mirror positive X, weld seam, enable Sym X") {
+                    self.push_undo();
+                    self.mesh.auto_mirror_x();
+                    self.sym_x = true;
+                    self.clamp_selection();
+                }
+            }
+            EditMode::Sculpt | EditMode::Paint => {}
+        }
+        if matches!(self.mode, EditMode::Face | EditMode::Vertex | EditMode::Object) {
+            let label = format!("Subdivide: {}", self.subdiv_kind.label());
+            if q(ui, &label, "Run Subdivide with the type and cuts set in the Tools tab") {
+                self.apply_subdivide();
+            }
+            if q(ui, "Delete", "Delete the selection (Del / X)") {
+                if self.mode == EditMode::Object {
+                    self.delete_selected_part();
+                } else {
+                    self.delete_selected();
+                }
+            }
+        }
+        if q(ui, "Settings...", "Open the Tools tab in the left panel") {
+            self.left_tools_tab = true;
+        }
+    }
+}

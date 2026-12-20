@@ -206,38 +206,10 @@ impl Modeler {
             };
         }
         if do_extrude && self.mode != EditMode::Paint && self.knife.is_none() {
-            let mut faces = self.selected_faces_vec();
-            if !faces.is_empty() {
-                faces.sort_unstable_by(|a, b| b.cmp(a));
-                self.push_undo();
-                let mut new_sel = BTreeSet::new();
-                for fi in faces {
-                    if let Some(nf) = self.mesh.extrude_face(fi, self.extrude_dist) {
-                        new_sel.insert(nf);
-                    }
-                }
-                self.sel_faces = new_sel;
-                self.sel_face = self.sel_faces.iter().next_back().copied();
-                self.sel_all = false;
-                self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
-            }
+            self.extrude_selected();
         }
         if do_inset && self.mode != EditMode::Paint && self.knife.is_none() {
-            let mut faces = self.selected_faces_vec();
-            if !faces.is_empty() {
-                faces.sort_unstable_by(|a, b| b.cmp(a));
-                self.push_undo();
-                let mut new_sel = BTreeSet::new();
-                for fi in faces {
-                    if let Some(nf) = self.mesh.inset_face(fi, self.inset_scale) {
-                        new_sel.insert(nf);
-                    }
-                }
-                self.sel_faces = new_sel;
-                self.sel_face = self.sel_faces.iter().next_back().copied();
-                self.sel_all = false;
-                self.status = format!("inset {} face(s) ({:.2})", self.sel_faces.len(), self.inset_scale);
-            }
+            self.inset_selected();
         }
         if move_fwd != 0.0 || move_right != 0.0 {
             let dt = ui.input(|i| i.stable_dt.clamp(0.001, 0.05));

@@ -1006,7 +1006,10 @@ mod knife_tests {
         check_op("inset", EditMesh::cube(), |m| {
             m.inset_face(0, 0.5);
         });
-        check_op("subdivide_face", EditMesh::cube(), |m| m.subdivide_face(2));
+        check_op("poke", EditMesh::cube(), |m| { m.poke_faces(&[2]); });
+        for kind in SubdivKind::ALL {
+            check_op(kind.label(), EditMesh::cube(), |m| { m.subdivide_kind(kind, &[0, 2, 4], 2); });
+        }
         check_op("subdivide_all", EditMesh::cube(), |m| m.subdivide_all());
         for depth in [0.0, 1.0] {
             check_op("bevel faces cube", EditMesh::cube(), |m| {

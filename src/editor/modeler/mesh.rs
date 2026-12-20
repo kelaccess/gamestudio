@@ -232,68 +232,6 @@ impl EditMesh {
         self.prune_unused_verts();
     }
 
-    pub(super) fn subdivide_face(&mut self, fi: usize) {
-        if fi >= self.faces.len() || self.faces[fi].len() < 3 {
-            return;
-        }
-        let center = self.face_center(fi);
-        let center_vi = self.verts.len();
-        self.verts.push(center);
-        let old = self.faces[fi].clone();
-        let n = old.len();
-        let parent = self.parent_paint(fi);
-        for i in 0..n {
-            let j = (i + 1) % n;
-            let tri = vec![old[i], old[j], center_vi];
-            match &parent {
-                Some(pp) => self.push_face_resampled(tri, pp),
-                None => self.push_face_from(tri, Some(fi)),
-            };
-        }
-        self.remove_face_at(fi);
-    }
-
-    pub(super) fn subdivide_all(&mut self) {
-        if self.faces.is_empty() {
-            return;
-        }
-        let mut edge_mid: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut new_faces: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(self.faces.len() * 4);
-
-        let snapshot = self.paint_snapshot();
-        let old_faces = std::mem::take(&mut self.faces);
-        for (fi, f) in old_faces.into_iter().enumerate() {
-            let n = f.len();
-            if n < 3 {
-                continue;
-            }
-            let center = f.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.verts[vi]) / (n as f32);
-            let center_vi = self.verts.len();
-            self.verts.push(center);
-
-            let mut mids = Vec::with_capacity(n);
-            for i in 0..n {
-                let a = f[i];
-                let b = f[(i + 1) % n];
-                let key = if a < b { (a, b) } else { (b, a) };
-                let mid_vi = *edge_mid.entry(key).or_insert_with(|| {
-                    let m = (self.verts[a] + self.verts[b]) * 0.5;
-                    let idx = self.verts.len();
-                    self.verts.push(m);
-                    idx
-                });
-                mids.push(mid_vi);
-            }
-
-            for i in 0..n {
-                let prev_mid = mids[(i + n - 1) % n];
-                let curr_mid = mids[i];
-                new_faces.push((vec![f[i], curr_mid, center_vi, prev_mid], Some(fi)));
-            }
-        }
-        self.replace_faces_resampled(&snapshot, new_faces);
-    }
-
     pub(super) fn move_face(&mut self, fi: usize, delta: Vec3) {
         if fi >= self.faces.len() {
             return;

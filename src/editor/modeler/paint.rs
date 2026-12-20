@@ -1616,7 +1616,7 @@ mod paint_tests {
         assert_eq!(m.faces.len(), 24);
         assert_eq!(m.face_paint.iter().filter(|t| t.uniform() == Some(RED)).count(), 4);
         let mut m = painted_cube();
-        m.subdivide_face(4);
+        m.poke_faces(&[4]);
         assert_synced(&m);
         assert_eq!(m.faces.len(), 9);
         assert_eq!(m.face_paint.iter().filter(|t| t.uniform() == Some(RED)).count(), 4);
@@ -1731,7 +1731,7 @@ mod paint_tests {
     fn subdivide_face_children_sample_their_own_quadrant() {
         let mut m = EditMesh::cube();
         let cols = paint_front_quadrants(&mut m);
-        m.subdivide_face(0);
+        m.poke_faces(&[0]);
         assert_synced(&m);
         assert_eq!(m.faces.len(), 9);
         // Each fan triangle only covers part of the picture, so it shows at most two of the four

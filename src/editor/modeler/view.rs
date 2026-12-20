@@ -590,8 +590,10 @@ impl SoftBuf {
                         if z >= self.depth[idx] {
                             continue;
                         }
-                        let u = w0 * t0.0 + w1 * t1.0 + w2 * t2.0;
-                        let v = w0 * t0.1 + w1 * t1.1 + w2 * t2.1;
+                        // Perspective-correct: interpolate uv / z and divide by the interpolated
+                        // 1 / z, so the picture stays fixed on the surface from any camera angle.
+                        let u = (w0 * t0.0 * iz0 + w1 * t1.0 * iz1 + w2 * t2.0 * iz2) * z;
+                        let v = (w0 * t0.1 * iz0 + w1 * t1.1 * iz1 + w2 * t2.1 * iz2) * z;
                         let tx = (u.floor() as i32).clamp(0, res - 1) as usize;
                         let ty = (v.floor() as i32).clamp(0, res - 1) as usize;
                         let mut col = scale_color(to_c32(tile.get(tx, ty)), shade);

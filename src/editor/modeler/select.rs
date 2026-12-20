@@ -197,6 +197,80 @@ impl Modeler {
         self.sel_vert = self.sel_verts.iter().next_back().copied();
     }
 
+    /// Ctrl+I: selects every face (Face mode) or vertex (Vertex mode) that was not selected.
+    pub(super) fn invert_selection(&mut self) {
+        match self.mode {
+            EditMode::Face => {
+                let cur: HashSet<usize> = if self.sel_all { (0..self.mesh.faces.len()).collect() } else { self.selected_faces_vec().into_iter().collect() };
+                let inv = (0..self.mesh.faces.len()).filter(|f| !cur.contains(f)).collect();
+                self.set_face_selection(inv, false);
+                self.status = format!("inverted: {} face(s)", self.sel_faces.len());
+            }
+            EditMode::Vertex => {
+                let cur: HashSet<usize> = self.selection_verts().into_iter().collect();
+                let inv = (0..self.mesh.verts.len()).filter(|v| !cur.contains(v)).collect();
+                self.set_vert_selection(inv, false);
+                self.status = format!("inverted: {} vert(s)", self.sel_verts.len());
+            }
+            _ => {}
+        }
+    }
+
+    /// Ctrl+Numpad+/-: grows the selection by one ring of neighbours, or shrinks it by one.
+    pub(super) fn grow_selection(&mut self, grow: bool) {
+        if self.sel_all && grow {
+            return;
+        }
+        let nv = self.mesh.verts.len();
+        let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (fi, f) in self.mesh.faces.iter().enumerate() {
+            for &vi in f {
+                vert_faces[vi].push(fi);
+            }
+        }
+        match self.mode {
+            EditMode::Face => {
+                let cur: HashSet<usize> = if self.sel_all { (0..self.mesh.faces.len()).collect() } else { self.selected_faces_vec().into_iter().collect() };
+                let touches = |fi: usize, pred: &dyn Fn(usize) -> bool| self.mesh.faces[fi].iter().any(|&v| vert_faces[v].iter().any(|&o| pred(o)));
+                let next: Vec<usize> = if grow {
+                    (0..self.mesh.faces.len()).filter(|&f| cur.contains(&f) || touches(f, &|o| cur.contains(&o))).collect()
+                } else {
+                    cur.iter().copied().filter(|&f| !touches(f, &|o| !cur.contains(&o))).collect()
+                };
+                self.set_face_selection(next, false);
+                self.status = format!("{}: {} face(s)", if grow { "grown" } else { "shrunk" }, self.sel_faces.len());
+            }
+            EditMode::Vertex => {
+                let cur: HashSet<usize> = self.selection_verts().into_iter().collect();
+                let adj = self.mesh.vertex_neighbors();
+                let next: Vec<usize> = if grow {
+                    (0..nv).filter(|&v| cur.contains(&v) || adj[v].iter().any(|n| cur.contains(n))).collect()
+                } else {
+                    cur.iter().copied().filter(|&v| adj[v].iter().all(|n| cur.contains(n))).collect()
+                };
+                self.set_vert_selection(next, false);
+                self.status = format!("{}: {} vert(s)", if grow { "grown" } else { "shrunk" }, self.sel_verts.len());
+            }
+            _ => {}
+        }
+    }
+
+    /// Rounds the selected vertices (everything with Ctrl+A) to the 0.25 snap grid.
+    pub(super) fn snap_selection_to_grid(&mut self) {
+        let verts = match self.mode {
+            EditMode::Object => self.sel_face.filter(|&f| f < self.mesh.faces.len()).map(|f| self.mesh.unique_verts_of_faces(&self.mesh.connected_faces(f))).unwrap_or_default(),
+            _ => self.selection_verts(),
+        };
+        if verts.is_empty() {
+            return;
+        }
+        self.push_undo();
+        for &vi in &verts {
+            self.mesh.verts[vi] = (self.mesh.verts[vi] / 0.25).round() * 0.25;
+        }
+        self.status = format!("snapped {} vert(s) to the 0.25 grid", verts.len());
+    }
+
     /// Ctrl+L: grows the selection to everything connected to it.
     pub fn select_linked_selection(&mut self) {
         if self.sel_all {
