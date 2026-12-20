@@ -32,32 +32,36 @@ function OrbitCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function OrbitCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
 
+  -- mbtnp(1) is left mouse button clicked; mbtn(2) is right mouse button held
   if self.lockOnClick and mbtnp(1) and not mouseLocked() then lockMouse(true) end
   if mouseLocked() or mbtn(2) or pads() > 0 then
-    local dx, dy = look()
-    self.yaw = self.yaw - dx * self.mouseSpeed
-    self.pitch = clamp(self.pitch - dy * self.mouseSpeed, self.minPitch, self.maxPitch)
+    -- look() returns mouse or right-stick movement since the last frame
+    local lookX, lookY = look()
+    self.yaw = self.yaw - lookX * self.mouseSpeed
+    self.pitch = clamp(self.pitch - lookY * self.mouseSpeed, self.minPitch, self.maxPitch)
   end
   self.zoom = clamp(self.zoom - wheel() * 0.8, self.minDistance, self.maxDistance)
 
   -- where the camera sits on a sphere around the target
-  local tx, ty, tz = target:worldPos()
-  ty = ty + self.lookHeight
+  local targetX, targetY, targetZ = target:worldPos()
+  targetY = targetY + self.lookHeight
   local yawRad, pitchRad = math.rad(self.yaw), math.rad(self.pitch)
-  local fx = -math.sin(yawRad) * math.cos(pitchRad)
-  local fy = math.sin(pitchRad)
-  local fz = -math.cos(yawRad) * math.cos(pitchRad)
+  local forwardX = -math.sin(yawRad) * math.cos(pitchRad)
+  local forwardY = math.sin(pitchRad)
+  local forwardZ = -math.cos(yawRad) * math.cos(pitchRad)
 
   -- pull in closer if a wall is between the camera and the target
-  local dist = self.zoom
-  local hit, hitDist = raycast(tx, ty, tz, -fx, -fy, -fz, dist)
-  if hit and hit ~= target then dist = math.max(1, hitDist - 0.3) end
+  local distance = self.zoom
+  -- raycast() shoots an invisible line to check for walls blocking the view
+  local hit, hitDistance = raycast(targetX, targetY, targetZ, -forwardX, -forwardY, -forwardZ, distance)
+  if hit and hit ~= target then distance = math.max(1, hitDistance - 0.3) end
 
-  cam.pos(tx - fx * dist, ty - fy * dist, tz - fz * dist)
+  cam.pos(targetX - forwardX * distance, targetY - forwardY * distance, targetZ - forwardZ * distance)
   cam.angles(self.yaw, self.pitch)
 end
 

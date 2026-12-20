@@ -19,10 +19,11 @@ function Blinker:init()
 end
 
 function Blinker:update(dt)
+  -- dt is the seconds since the last frame, so timers run at real-world speed
   self.timer = self.timer + dt
-  local limit = self.visible and self.onTime or self.offTime
-  if self.timer >= limit then
-    self.timer = self.timer - limit
+  local waitTime = self.visible and self.onTime or self.offTime
+  if self.timer >= waitTime then
+    self.timer = self.timer - waitTime
     self.visible = not self.visible
     if self.visible and self.beep then synth("blip") end
   end

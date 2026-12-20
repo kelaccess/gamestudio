@@ -21,30 +21,35 @@ function ThirdPersonPlayer:init()
   end
 end
 
+-- dt is the number of seconds since the last frame
 function ThirdPersonPlayer:update(dt)
-  local mx, my = move()
+  -- move() returns left/right and forward/back input from -1 to 1
+  local moveX, moveY = move()
 
   -- camera directions flattened onto the ground
-  local fx, _, fz = cam.forward()
-  local flat = math.sqrt(fx * fx + fz * fz)
-  if flat < 0.001 then fx, fz, flat = 0, -1, 1 end
-  fx, fz = fx / flat, fz / flat
-  local rx, rz = -fz, fx
+  local forwardX, _, forwardZ = cam.forward()
+  local flatLength = math.sqrt(forwardX * forwardX + forwardZ * forwardZ)
+  if flatLength < 0.001 then forwardX, forwardZ, flatLength = 0, -1, 1 end
+  forwardX, forwardZ = forwardX / flatLength, forwardZ / flatLength
+  local rightX, rightZ = -forwardZ, forwardX
 
+  -- btn("b") is true while Shift is held
   local speed = btn("b") and self.runSpeed or self.speed
-  local wantX = (fx * my + rx * mx) * speed
-  local wantZ = (fz * my + rz * mx) * speed
+  local wantX = (forwardX * moveY + rightX * moveX) * speed
+  local wantZ = (forwardZ * moveY + rightZ * moveX) * speed
 
-  local vx, _, vz = self:vel()
+  local velX, _, velZ = self:vel()
   local blend = self:grounded() and 1 or self.airControl * math.min(1, dt * 10)
-  self:setVel(lerp(vx, wantX, blend), nil, lerp(vz, wantZ, blend))
+  -- nil in setVel keeps the current vertical velocity (gravity)
+  self:setVel(lerp(velX, wantX, blend), nil, lerp(velZ, wantZ, blend))
 
-  if math.abs(mx) + math.abs(my) > 0.1 then
-    local want = math.deg(math.atan(-wantX, -wantZ))
-    local diff = (want - self.ry + 540) % 360 - 180
-    self.ry = self.ry + diff * math.min(1, dt * self.turnSpeed)
+  if math.abs(moveX) + math.abs(moveY) > 0.1 then
+    local targetAngle = math.deg(math.atan(-wantX, -wantZ))
+    local angleDiff = (targetAngle - self.ry + 540) % 360 - 180
+    self.ry = self.ry + angleDiff * math.min(1, dt * self.turnSpeed)
   end
 
+  -- btnp("a") is true on the single frame Space is pressed
   if btnp("a") and self:grounded() then
     self:setVel(nil, self.jumpPower, nil)
     synth("jump")

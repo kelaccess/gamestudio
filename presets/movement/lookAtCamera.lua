@@ -22,22 +22,26 @@ function LookAtCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function LookAtCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
-  local dist = self:dist(target)
-  if self.activeRange > 0 and dist > self.activeRange then return end
+  local distance = self:dist(target)
+  if self.activeRange > 0 and distance > self.activeRange then return end
 
-  local tx, ty, tz = target:worldPos()
-  ty = ty + self.lookHeight
-  if not self.aimX then self.aimX, self.aimY, self.aimZ = tx, ty, tz end
-  local t = 1 - math.exp(-self.smoothness * dt)
-  self.aimX, self.aimY, self.aimZ = lerp(self.aimX, tx, t), lerp(self.aimY, ty, t), lerp(self.aimZ, tz, t)
+  local targetX, targetY, targetZ = target:worldPos()
+  targetY = targetY + self.lookHeight
+  if not self.aimX then self.aimX, self.aimY, self.aimZ = targetX, targetY, targetZ end
+  -- frame-rate-independent smoothing factor between 0 and 1
+  local blend = 1 - math.exp(-self.smoothness * dt)
+  self.aimX = lerp(self.aimX, targetX, blend)
+  self.aimY = lerp(self.aimY, targetY, blend)
+  self.aimZ = lerp(self.aimZ, targetZ, blend)
 
-  local x, y, z = self:worldPos()
-  cam.pos(x, y, z)
+  local posX, posY, posZ = self:worldPos()
+  cam.pos(posX, posY, posZ)
   cam.lookAt(self.aimX, self.aimY, self.aimZ)
-  if self.zoomFov then cam.fov(clamp(900 / math.max(dist, 1), 25, 70)) end
+  if self.zoomFov then cam.fov(clamp(900 / math.max(distance, 1), 25, 70)) end
 end
 
 return LookAtCamera

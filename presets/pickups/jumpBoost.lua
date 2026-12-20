@@ -12,19 +12,21 @@ local JumpBoost = {}
 JumpBoost.multiplier = 1.6
 JumpBoost.duration = 8   -- seconds
 
-local function isPlayer(o)
-  return o ~= nil and (o.name == "player" or o.tag == "player")
+local function isPlayer(other)
+  return other ~= nil and (other.name == "player" or other.tag == "player")
 end
 
 function JumpBoost:init()
   self.baseY = self.y
   self.t = 0
+  -- Make this a trigger zone so the player walks through it instead of bouncing off.
   self:body("static", { sensor = true })
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function JumpBoost:update(dt)
   if not self.player then
-    -- hop up and down while waiting to be picked up
+    -- Hop up and down while waiting to be picked up.
     self.t = self.t + dt
     self.y = self.baseY + math.abs(math.sin(self.t * 4)) * 0.4
     return
@@ -35,33 +37,34 @@ function JumpBoost:update(dt)
   end
 end
 
-function JumpBoost:onEnter(p)
-  if self.player or not isPlayer(p) then return end
-  self.player = p
+-- onEnter runs automatically when another object enters this trigger zone.
+function JumpBoost:onEnter(player)
+  if self.player or not isPlayer(player) then return end
+  self.player = player
   self.timeLeft = self.duration
   self.visible = false
-  p.jumpBoost = self.multiplier
-  if type(p.jumpPower) == "number" then
-    self.oldPower = p.jumpPower
-    p.jumpPower = p.jumpPower * self.multiplier
+  player.jumpBoost = self.multiplier
+  if type(player.jumpPower) == "number" then
+    self.oldPower = player.jumpPower
+    player.jumpPower = player.jumpPower * self.multiplier
   end
-  synth("powerup")
+  synth("powerup") -- plays a built-in sound effect
 end
 
 function JumpBoost:finish()
-  local p = self.player
-  if p.alive then
-    p.jumpBoost = 1
-    if self.oldPower then p.jumpPower = self.oldPower end
+  local player = self.player
+  if player.alive then
+    player.jumpBoost = 1
+    if self.oldPower then player.jumpPower = self.oldPower end
   end
   self:destroy()
 end
 
 function JumpBoost:draw()
   if not self.player then return end
-  local w = screen()
-  text("JUMP", w - 70, 46, 11)
-  bar(w - 70, 58, 60, 5, self.timeLeft / self.duration, 11, 1)
+  local screenWidth = screen()
+  text("JUMP", screenWidth - 70, 46, 11)
+  bar(screenWidth - 70, 58, 60, 5, self.timeLeft / self.duration, 11, 1)
 end
 
 return JumpBoost

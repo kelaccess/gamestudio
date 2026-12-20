@@ -18,6 +18,7 @@ Waves.pause = 3          -- seconds between waves
 Waves.waveBonus = 10
 
 function Waves:init()
+  -- score is a global number shared across all scripts.
   score = score or 0
   self.wave = 0
   self.enemies = {}
@@ -25,34 +26,36 @@ end
 
 function Waves:startWave()
   self.wave = self.wave + 1
-  local count = self.firstWave + (self.wave - 1) * self.extraPerWave
-  local cx, cy, cz = self:worldPos()
+  local enemyCount = self.firstWave + (self.wave - 1) * self.extraPerWave
+  local centerX, centerY, centerZ = self:worldPos()
   local template = self.templateName ~= "" and find(self.templateName) or nil
-  for i = 1, count do
-    local a = i / count * math.pi * 2
-    local x, z = cx + math.cos(a) * self.radius, cz + math.sin(a) * self.radius
-    local e
+  for index = 1, enemyCount do
+    local angle = index / enemyCount * math.pi * 2
+    local spawnX = centerX + math.cos(angle) * self.radius
+    local spawnZ = centerZ + math.sin(angle) * self.radius
+    local enemy
     if template then
-      -- move the template, copy it, put it back (the copy's init sees the right spot)
-      local tx, ty, tz = template:pos()
-      template:setPos(x, cy + 1, z)
-      e = template:clone()
-      template:setPos(tx, ty, tz)
-      e.visible = true
+      -- Move the template, copy it, and put it back so the copy's init sees the right spot.
+      local templateX, templateY, templateZ = template:pos()
+      template:setPos(spawnX, centerY + 1, spawnZ)
+      enemy = template:clone()
+      template:setPos(templateX, templateY, templateZ)
+      enemy.visible = true
     else
-      e = spawn("sphere", { x = x, y = cy + 1, z = z, color = 8, body = "dynamic", tag = "enemy" })
+      enemy = spawn("sphere", { x = spawnX, y = centerY + 1, z = spawnZ, color = 8, body = "dynamic", tag = "enemy" })
     end
-    table.insert(self.enemies, e)
+    table.insert(self.enemies, enemy)
   end
-  synth("laser")
+  synth("laser") -- plays a built-in sound effect
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Waves:update(dt)
-  for i = #self.enemies, 1, -1 do
-    if not self.enemies[i].alive then table.remove(self.enemies, i) end
+  for index = #self.enemies, 1, -1 do
+    if not self.enemies[index].alive then table.remove(self.enemies, index) end
   end
   if #self.enemies > 0 or self.finished then return end
-  -- everyone is gone: reward, then count down to the next wave
+  -- Every enemy is gone: award the bonus, then count down to the next wave.
   if self.wave > 0 and not self.rewarded then
     self.rewarded = true
     score = (score or 0) + self.waveBonus
@@ -71,16 +74,16 @@ function Waves:update(dt)
 end
 
 function Waves:draw()
-  local w, h = screen()
-  local msg
+  local screenWidth, screenHeight = screen()
+  local message
   if self.finished then
-    msg = "All waves cleared!"
+    message = "All waves cleared!"
   elseif #self.enemies == 0 then
-    msg = "Wave " .. (self.wave + 1) .. " in " .. math.ceil(self.timer or self.pause)
+    message = "Wave " .. (self.wave + 1) .. " in " .. math.ceil(self.timer or self.pause)
   else
-    msg = "Wave " .. self.wave .. "  enemies: " .. #self.enemies
+    message = "Wave " .. self.wave .. "  enemies: " .. #self.enemies
   end
-  text(msg, w / 2, h - 20, 7, nil, "center")
+  text(message, screenWidth / 2, screenHeight - 20, 7, nil, "center")
 end
 
 return Waves

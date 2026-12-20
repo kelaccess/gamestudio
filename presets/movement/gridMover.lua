@@ -22,30 +22,33 @@ function GridMover:init()
   self.stepT = 1
 end
 
+-- dt is the number of seconds since the last frame
 function GridMover:update(dt)
   if self.stepT < 1 then
     self.stepT = math.min(1, self.stepT + dt / self.stepTime)
+    -- lerp() blends smoothly from the starting tile to the target tile
     self.x = lerp(self.fromX, self.toX, self.stepT)
     self.z = lerp(self.fromZ, self.toZ, self.stepT)
     return
   end
 
-  -- pick one direction (no diagonals)
-  local dx, dz = 0, 0
-  if btn("left") then dx = -1 elseif btn("right") then dx = 1
-  elseif btn("up") then dz = -1 elseif btn("down") then dz = 1 end
-  if dx == 0 and dz == 0 then return end
+  -- pick one direction (no diagonals); btn() is true while the key is held
+  local stepX, stepZ = 0, 0
+  if btn("left") then stepX = -1 elseif btn("right") then stepX = 1
+  elseif btn("up") then stepZ = -1 elseif btn("down") then stepZ = 1 end
+  if stepX == 0 and stepZ == 0 then return end
 
-  if self.turnToFace then self.ry = math.deg(math.atan(-dx, -dz)) end
+  if self.turnToFace then self.ry = math.deg(math.atan(-stepX, -stepZ)) end
 
   -- look one tile ahead for walls (start the ray just outside our own body)
-  local x, y, z = self:worldPos()
+  local posX, posY, posZ = self:worldPos()
   local edge = math.max(self.sx, self.sz) / 2 + 0.02
-  local hit = raycast(x + dx * edge, y, z + dz * edge, dx, 0, dz, self.tileSize * 0.9)
+  -- raycast() shoots an invisible line to check for solid objects ahead
+  local hit = raycast(posX + stepX * edge, posY, posZ + stepZ * edge, stepX, 0, stepZ, self.tileSize * 0.9)
   if hit then return end
 
   self.fromX, self.fromZ = self.x, self.z
-  self.toX, self.toZ = self.x + dx * self.tileSize, self.z + dz * self.tileSize
+  self.toX, self.toZ = self.x + stepX * self.tileSize, self.z + stepZ * self.tileSize
   self.stepT = 0
   synth("step")
 end

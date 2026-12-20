@@ -24,23 +24,26 @@ function SlidingDoor:init()
 end
 
 function SlidingDoor:update(dt)
-  local who = find(self.target)
+  local targetObj = find(self.target)
   local wantOpen = false
-  if who and not self.locked then
-    -- measure from where the door sits when shut, so it doesn't close as it slides away
-    local ox, oy, oz = who:worldPos()
-    local dx, dy, dz = ox - self.shutX, oy - self.shutY, oz - self.shutZ
-    wantOpen = math.sqrt(dx * dx + dy * dy + dz * dz) < self.openRange
+  if targetObj and not self.locked then
+    -- Measure from where the door sits when shut, so it doesn't close as it slides away
+    local targetX, targetY, targetZ = targetObj:worldPos()
+    local offsetX, offsetY, offsetZ = targetX - self.shutX, targetY - self.shutY, targetZ - self.shutZ
+    local distance = math.sqrt(offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ)
+    wantOpen = distance < self.openRange
   end
   local goal = wantOpen and 1 or 0
   if goal ~= self.amount and (self.amount == 0 or self.amount == 1) then
     synth({ wave = "saw", freq = 90, slide = wantOpen and 60 or -40, dur = 0.3, vol = 0.15 })
   end
+  -- approach moves smoothly toward goal without overshooting; dt is seconds since last frame
   self.amount = approach(self.amount, goal, self.speed * dt)
-  local t = self.amount * self.amount * (3 - 2 * self.amount)
-  self.x = self.shutX + self.slideX * t
-  self.y = self.shutY + self.slideY * t
-  self.z = self.shutZ + self.slideZ * t
+  -- Smoothstep curve eases the start and end of the slide
+  local easedAmount = self.amount * self.amount * (3 - 2 * self.amount)
+  self.x = self.shutX + self.slideX * easedAmount
+  self.y = self.shutY + self.slideY * easedAmount
+  self.z = self.shutZ + self.slideZ * easedAmount
 end
 
 return SlidingDoor

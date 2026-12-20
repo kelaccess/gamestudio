@@ -20,14 +20,18 @@ function TankControls:init()
   end
 end
 
+-- dt is the number of seconds since the last frame
 function TankControls:update(dt)
+  -- move() returns left/right and forward/back input from -1 to 1
   local turn, drive = move()
   self.ry = self.ry - turn * self.turnSpeed * dt
 
   local speed = drive > 0 and self.speed or self.backSpeed
-  local fx, _, fz = self:forward()
-  self:setVel(fx * drive * speed, nil, fz * drive * speed)
+  local forwardX, _, forwardZ = self:forward()
+  -- nil in setVel keeps the current velocity on that axis (here, vertical gravity)
+  self:setVel(forwardX * drive * speed, nil, forwardZ * drive * speed)
 
+  -- btnp("a") is true on the single frame Space is pressed
   if self.jumpPower > 0 and btnp("a") and self:grounded() then
     self:setVel(nil, self.jumpPower, nil)
   end

@@ -25,17 +25,18 @@ function ParticleEmitter:init()
 end
 
 function ParticleEmitter:emit()
-  local x, y, z = self:worldPos()
+  local posX, posY, posZ = self:worldPos()
   table.insert(self.particles, {
-    obj = spawn("cube", { x = x, y = y, z = z, scale = self.size, color = self.particleColor, unlit = true }),
-    vx = (rnd(2) - 1) * self.spread,
-    vy = self.upSpeed * (0.7 + rnd(0.6)),
-    vz = (rnd(2) - 1) * self.spread,
+    obj = spawn("cube", { x = posX, y = posY, z = posZ, scale = self.size, color = self.particleColor, unlit = true }),
+    velX = (rnd(2) - 1) * self.spread,
+    velY = self.upSpeed * (0.7 + rnd(0.6)),
+    velZ = (rnd(2) - 1) * self.spread,
     age = 0,
   })
 end
 
 function ParticleEmitter:update(dt)
+  -- dt is the seconds since the last frame
   if self.emitting then
     self.spawnTimer = self.spawnTimer + dt * self.rate
     while self.spawnTimer >= 1 do
@@ -44,17 +45,18 @@ function ParticleEmitter:update(dt)
     end
   end
 
-  for i = #self.particles, 1, -1 do
-    local p = self.particles[i]
-    p.age = p.age + dt
-    if not p.obj.alive or p.age >= self.lifetime then
-      if p.obj.alive then p.obj:destroy() end
-      table.remove(self.particles, i)
+  -- Walk backwards so removing finished particles does not skip items
+  for index = #self.particles, 1, -1 do
+    local particle = self.particles[index]
+    particle.age = particle.age + dt
+    if not particle.obj.alive or particle.age >= self.lifetime then
+      if particle.obj.alive then particle.obj:destroy() end
+      table.remove(self.particles, index)
     else
-      p.vy = p.vy - self.fall * dt
-      p.obj:move(p.vx * dt, p.vy * dt, p.vz * dt)
-      p.obj.scale = self.size * (1 - p.age / self.lifetime)
-      p.obj.ry = p.obj.ry + 360 * dt
+      particle.velY = particle.velY - self.fall * dt
+      particle.obj:move(particle.velX * dt, particle.velY * dt, particle.velZ * dt)
+      particle.obj.scale = self.size * (1 - particle.age / self.lifetime)
+      particle.obj.ry = particle.obj.ry + 360 * dt
     end
   end
 end

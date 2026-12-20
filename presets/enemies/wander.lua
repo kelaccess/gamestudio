@@ -20,12 +20,13 @@ function Wander:init()
 end
 
 local function pickTarget(self)
-  local a = rnd(math.pi * 2)
-  local r = rnd(self.radius)
-  self.targetX = self.homeX + math.cos(a) * r
-  self.targetZ = self.homeZ + math.sin(a) * r
+  local randomAngle = rnd(math.pi * 2)
+  local randomDist = rnd(self.radius)
+  self.targetX = self.homeX + math.cos(randomAngle) * randomDist
+  self.targetZ = self.homeZ + math.sin(randomAngle) * randomDist
 end
 
+-- dt is the seconds passed since the last frame
 function Wander:update(dt)
   if self.wait > 0 then
     self.wait = self.wait - dt
@@ -33,28 +34,32 @@ function Wander:update(dt)
     return
   end
 
-  local dx, dz = self.targetX - self.x, self.targetZ - self.z
-  local d = math.sqrt(dx * dx + dz * dz)
-  if d < 0.1 then
+  local dirX, dirZ = self.targetX - self.x, self.targetZ - self.z
+  local distance = math.sqrt(dirX * dirX + dirZ * dirZ)
+  if distance < 0.1 then
     self.wait = rnd(self.maxWait)
     return
   end
-  dx, dz = dx / d, dz / d
+  dirX, dirZ = dirX / distance, dirZ / distance
 
   -- something in the way? stop and think again
-  local x, y, z = self:worldPos()
-  local hit = raycast(x, y, z, dx, 0, dz, 1)
+  -- worldPos() gives this object's actual position in the 3D scene
+  local posX, posY, posZ = self:worldPos()
+  -- raycast() checks if there is a wall within 1 metre ahead
+  local hit = raycast(posX, posY, posZ, dirX, 0, dirZ, 1)
   if hit and hit ~= self then
     self.wait = 0.3
     return
   end
 
-  local step = math.min(self.speed * dt, d)
-  self.x = self.x + dx * step
-  self.z = self.z + dz * step
-  self:lookAt(self.x + dx, self.y, self.z + dz)
+  local step = math.min(self.speed * dt, distance)
+  self.x = self.x + dirX * step
+  self.z = self.z + dirZ * step
+  -- lookAt() rotates this object to face the way it is walking
+  self:lookAt(self.x + dirX, self.y, self.z + dirZ)
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Wander:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then

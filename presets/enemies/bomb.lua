@@ -30,22 +30,28 @@ local function hurt(target, amount, from)
 end
 
 local function explode(self)
-  local x, y, z = self:worldPos()
+  local bombX, bombY, bombZ = self:worldPos()
   synth("explode")
-  for _, o in ipairs(findAll()) do
-    if o ~= self and o.alive then
-      local d = o:dist(x, y, z)
-      if d < self.radius then
-        local ox, oy, oz = o:worldPos()
-        local closeness = 1 - d / self.radius
-        local k = self.force * closeness / math.max(d, 0.1)
-        o:impulse((ox - x) * k, (oy - y) * k + self.force * closeness * 0.5, (oz - z) * k)
-        hurt(o, math.max(1, flr(self.power * closeness + 0.5)), self)
+  for _, other in ipairs(findAll()) do
+    if other ~= self and other.alive then
+      -- dist() measures straight-line distance in metres from this object to a point
+      local distance = other:dist(bombX, bombY, bombZ)
+      if distance < self.radius then
+        local otherX, otherY, otherZ = other:worldPos()
+        local closeness = 1 - distance / self.radius
+        local pushScale = self.force * closeness / math.max(distance, 0.1)
+        -- impulse() gives a physics body a sudden push
+        other:impulse(
+          (otherX - bombX) * pushScale,
+          (otherY - bombY) * pushScale + self.force * closeness * 0.5,
+          (otherZ - bombZ) * pushScale
+        )
+        hurt(other, math.max(1, flr(self.power * closeness + 0.5)), self)
       end
     end
   end
   -- a quick glowing ball shows the blast
-  self.blast = spawn("sphere", { x = x, y = y, z = z, scale = 0.5, color = self.flashColor, unlit = true, alpha = 0.7 })
+  self.blast = spawn("sphere", { x = bombX, y = bombY, z = bombZ, scale = 0.5, color = self.flashColor, unlit = true, alpha = 0.7 })
   self.blastTime = 0
   self.visible = false
 end
@@ -55,6 +61,7 @@ function Bomb:init()
   self.baseEmissive = self.emissive
 end
 
+-- dt is the seconds passed since the last frame
 function Bomb:update(dt)
   if self.blast then
     self.blastTime = self.blastTime + dt
@@ -70,8 +77,8 @@ function Bomb:update(dt)
 
   self.timer = self.timer - dt
   -- blink: slow at first, quick near the end
-  local rate = 2 + 12 * (1 - math.max(self.timer, 0) / self.fuse)
-  self.emissive = (math.sin(time() * rate * 6.28) > 0) and 1 or self.baseEmissive
+  local blinkRate = 2 + 12 * (1 - math.max(self.timer, 0) / self.fuse)
+  self.emissive = (math.sin(time() * blinkRate * 6.28) > 0) and 1 or self.baseEmissive
   if self.timer <= 0 then explode(self) end
 end
 

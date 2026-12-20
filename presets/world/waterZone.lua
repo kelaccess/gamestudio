@@ -16,6 +16,7 @@ WaterZone.see = 0.45          -- how see-through the water looks (0 invisible, 1
 WaterZone.splash = true
 
 function WaterZone:init()
+  -- sensor = true makes this a trigger zone that objects can pass through
   self:body("static", { sensor = true })
   self.color = self.waterColor
   self.alpha = self.see
@@ -23,19 +24,20 @@ function WaterZone:init()
 end
 
 function WaterZone:onEnter(other)
-  local _, vy = other:vel()
-  if self.splash and vy < -1 then synth({ wave = "noise", freq = 700, slide = -1200, dur = 0.25, vol = 0.25 }) end
+  local _, velY = other:vel()
+  if self.splash and velY < -1 then synth({ wave = "noise", freq = 700, slide = -1200, dur = 0.25, vol = 0.25 }) end
 end
 
 function WaterZone:update(dt)
-  local surface = self.y + self.sy / 2
-  local slow = math.max(0, 1 - self.drag * dt)
+  -- dt is the seconds since the last frame
+  local surfaceY = self.y + self.sy / 2
+  local dragFactor = math.max(0, 1 - self.drag * dt)
   for _, other in ipairs(self:touching()) do
-    local _, oy = other:worldPos()
-    local vx, vy, vz = other:vel()
-    -- lift fades out right at the surface so things bob instead of shooting out
-    local depth = clamp(surface - oy, 0, 1)
-    other:setVel(vx * slow, vy * slow + self.lift * depth * dt, vz * slow)
+    local _, otherY = other:worldPos()
+    local velX, velY, velZ = other:vel()
+    -- clamp keeps lift fading smoothly near the surface so objects bob instead of shooting out
+    local depth = clamp(surfaceY - otherY, 0, 1)
+    other:setVel(velX * dragFactor, velY * dragFactor + self.lift * depth * dt, velZ * dragFactor)
   end
 end
 

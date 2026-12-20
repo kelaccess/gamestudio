@@ -32,29 +32,32 @@ local function hurt(target, amount, from)
 end
 
 function Laser:init()
-  self.t = 0
+  self.elapsedTime = 0
   self.cooldown = 0
   self.on = true
 end
 
+-- dt is the seconds passed since the last frame
 function Laser:update(dt)
-  self.t = self.t + dt
+  self.elapsedTime = self.elapsedTime + dt
   self.cooldown = math.max(0, self.cooldown - dt)
   self.ry = self.ry + self.sweepSpeed * dt
   if self.onTime > 0 then
-    self.on = self.t % (self.onTime + self.offTime) < self.onTime
+    self.on = self.elapsedTime % (self.onTime + self.offTime) < self.onTime
   end
   self.beamEnd = nil
   if not self.on then return end
 
-  local x, y, z = self:worldPos()
-  local fx, fy, fz = self:forward()
-  x, y, z = x + fx * 0.6, y + fy * 0.6, z + fz * 0.6   -- start just outside the emitter
-  local hit, dist = raycast(x, y, z, fx, fy, fz, self.range)
-  if hit == self then hit, dist = nil, nil end
-  dist = dist or self.range
-  self.beamStart = { x, y, z }
-  self.beamEnd = { x + fx * dist, y + fy * dist, z + fz * dist }
+  local posX, posY, posZ = self:worldPos()
+  local dirX, dirY, dirZ = self:forward()
+  -- start just outside the emitter so the beam does not hit itself
+  posX, posY, posZ = posX + dirX * 0.6, posY + dirY * 0.6, posZ + dirZ * 0.6
+  -- raycast() checks what the beam hits first and how far away it is
+  local hit, hitDistance = raycast(posX, posY, posZ, dirX, dirY, dirZ, self.range)
+  if hit == self then hit, hitDistance = nil, nil end
+  hitDistance = hitDistance or self.range
+  self.beamStart = { posX, posY, posZ }
+  self.beamEnd = { posX + dirX * hitDistance, posY + dirY * hitDistance, posZ + dirZ * hitDistance }
 
   if hit and self.cooldown <= 0 and (hit.damage or hit == findPlayer()) then
     hurt(hit, self.power, self)
@@ -65,13 +68,14 @@ end
 
 function Laser:draw()
   if not self.beamEnd then return end
-  local s, e = self.beamStart, self.beamEnd
-  local x1, y1 = worldToScreen(s[1], s[2], s[3])
-  local x2, y2 = worldToScreen(e[1], e[2], e[3])
-  if not (x1 and x2) then return end
+  local beamStart, beamEnd = self.beamStart, self.beamEnd
+  -- worldToScreen() converts a 3D point into 2D screen pixel coordinates
+  local startX, startY = worldToScreen(beamStart[1], beamStart[2], beamStart[3])
+  local endX, endY = worldToScreen(beamEnd[1], beamEnd[2], beamEnd[3])
+  if not (startX and endX) then return end
   local flicker = self.beamWidth + math.sin(time() * 40) * 0.5
-  line(x1, y1, x2, y2, self.beamColor, flicker)
-  circfill(x2, y2, 2, 7)
+  line(startX, startY, endX, endY, self.beamColor, flicker)
+  circfill(endX, endY, 2, 7)
 end
 
 return Laser

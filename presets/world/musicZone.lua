@@ -17,6 +17,7 @@ MusicZone.target = "player"            -- who switches the music
 MusicZone.showZone = false             -- true = keep the box visible
 
 function MusicZone:init()
+  -- sensor = true turns this into a trigger zone that detects overlaps without blocking movement
   self:body("static", { sensor = true })
   self.visible = self.showZone
 end

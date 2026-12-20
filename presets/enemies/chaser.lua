@@ -31,15 +31,17 @@ local function hurt(target, amount, from)
 end
 
 -- Walks toward a point on the ground; returns the distance left.
-local function stepToward(self, tx, tz, dt)
-  local dx, dz = tx - self.x, tz - self.z
-  local d = math.sqrt(dx * dx + dz * dz)
-  if d < 0.05 then return d end
-  local step = math.min(self.speed * dt, d)
-  self.x = self.x + dx / d * step
-  self.z = self.z + dz / d * step
-  self:lookAt(tx, self.y, tz)
-  return d
+-- dt is the seconds passed since the last frame.
+local function stepToward(self, targetX, targetZ, dt)
+  local dirX, dirZ = targetX - self.x, targetZ - self.z
+  local distance = math.sqrt(dirX * dirX + dirZ * dirZ)
+  if distance < 0.05 then return distance end
+  local step = math.min(self.speed * dt, distance)
+  self.x = self.x + dirX / distance * step
+  self.z = self.z + dirZ / distance * step
+  -- lookAt() rotates this enemy to face the target point
+  self:lookAt(targetX, self.y, targetZ)
+  return distance
 end
 
 function Chaser:init()
@@ -50,20 +52,21 @@ end
 
 function Chaser:update(dt)
   self.cooldown = math.max(0, self.cooldown - dt)
-  local p = findPlayer()
-  local d = p and self:dist(p) or math.huge
-  if d < self.sightRange or self.alerted then
+  local player = findPlayer()
+  -- dist() measures straight-line distance in metres to another object
+  local distance = player and self:dist(player) or math.huge
+  if distance < self.sightRange or self.alerted then
     self.chasing = true
     self.alerted = false
-  elseif d > self.loseRange then
+  elseif distance > self.loseRange then
     self.chasing = false
   end
 
-  if self.chasing and p then
-    local px, _, pz = p:worldPos()
-    if d > self.touchRange * 0.8 then stepToward(self, px, pz, dt) end
-    if d < self.touchRange and self.cooldown <= 0 then
-      hurt(p, self.power, self)
+  if self.chasing and player then
+    local playerX, _, playerZ = player:worldPos()
+    if distance > self.touchRange * 0.8 then stepToward(self, playerX, playerZ, dt) end
+    if distance < self.touchRange and self.cooldown <= 0 then
+      hurt(player, self.power, self)
       synth("hit")
       self.cooldown = self.hitCooldown
     end
@@ -72,6 +75,7 @@ function Chaser:update(dt)
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Chaser:damage(amount, from)
   self.health = self.health - amount
   self.chasing = true

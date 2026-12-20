@@ -22,16 +22,17 @@ function SoundEmitter:init()
 end
 
 function SoundEmitter:update(dt)
+  -- dt is the seconds since the last frame
   self.soundTimer = self.soundTimer - dt
   if self.soundTimer > 0 then return end
   self.soundTimer = self.interval + rnd(self.randomGap)
 
-  local who = find(self.target)
-  if not who then return end
-  local d = self:dist(who)
-  if d >= self.hearRange then return end
+  local targetObj = find(self.target)
+  if not targetObj then return end
+  local distance = self:dist(targetObj)
+  if distance >= self.hearRange then return end
 
-  local loudness = self.volume * (1 - d / self.hearRange)
+  local loudness = self.volume * (1 - distance / self.hearRange)
   if self.soundFile ~= "" then
     sfx(self.soundFile, loudness)
   else

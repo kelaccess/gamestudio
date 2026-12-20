@@ -32,24 +32,28 @@ function SmoothZoomCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function SmoothZoomCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
 
   self.wantDistance = self.wantDistance - wheel() * self.zoomStep
+  -- key() is true while the key is held
   if key("=") then self.wantDistance = self.wantDistance - 10 * dt end
   if key("-") then self.wantDistance = self.wantDistance + 10 * dt end
   self.wantDistance = clamp(self.wantDistance, self.minDistance, self.maxDistance)
 
-  local t = 1 - math.exp(-self.smoothness * dt)
-  self.nowDistance = lerp(self.nowDistance, self.wantDistance, t)
-  self.nowFov = lerp(self.nowFov, mbtn(2) and self.aimFov or self.fov, t)
+  -- frame-rate-independent smoothing factor between 0 and 1
+  local blend = 1 - math.exp(-self.smoothness * dt)
+  self.nowDistance = lerp(self.nowDistance, self.wantDistance, blend)
+  -- mbtn(2) is true while the right mouse button is held
+  self.nowFov = lerp(self.nowFov, mbtn(2) and self.aimFov or self.fov, blend)
   cam.fov(self.nowFov)
 
-  local tx, ty, tz = target:worldPos()
-  local a = math.rad(self.angle)
-  cam.pos(tx, ty + math.sin(a) * self.nowDistance, tz + math.cos(a) * self.nowDistance)
-  cam.lookAt(tx, ty + 0.5, tz)
+  local targetX, targetY, targetZ = target:worldPos()
+  local angleRad = math.rad(self.angle)
+  cam.pos(targetX, targetY + math.sin(angleRad) * self.nowDistance, targetZ + math.cos(angleRad) * self.nowDistance)
+  cam.lookAt(targetX, targetY + 0.5, targetZ)
 end
 
 return SmoothZoomCamera

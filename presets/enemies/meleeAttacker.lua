@@ -39,19 +39,22 @@ function Melee:init()
   self.dirX, self.dirZ = 0, -1
 end
 
+-- dt is the seconds passed since the last frame
 function Melee:update(dt)
   self.timer = self.timer - dt
-  local p = findPlayer()
-  local x, y, z = self:worldPos()
+  local player = findPlayer()
+  local posX, posY, posZ = self:worldPos()
 
   if self.state == "walk" then
-    if not p or self:dist(p) > self.sightRange then return end
-    local px, _, pz = p:worldPos()
-    local dx, dz = px - x, pz - z
-    local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-    self.dirX, self.dirZ = dx / d, dz / d
-    self:lookAt(px, y, pz)
-    if d < self.lungeRange then
+    -- dist() measures straight-line distance in metres to another object
+    if not player or self:dist(player) > self.sightRange then return end
+    local playerX, _, playerZ = player:worldPos()
+    local dirX, dirZ = playerX - posX, playerZ - posZ
+    local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+    self.dirX, self.dirZ = dirX / distance, dirZ / distance
+    -- lookAt() rotates this enemy to face the player
+    self:lookAt(playerX, posY, playerZ)
+    if distance < self.lungeRange then
       self.state, self.timer = "windup", self.windupTime
     else
       self:move(self.dirX * self.speed * dt, 0, self.dirZ * self.speed * dt)
@@ -65,13 +68,14 @@ function Melee:update(dt)
     end
   elseif self.state == "lunge" then
     local step = self.lungeSpeed * dt
-    local hit = raycast(x, y, z, self.dirX, 0, self.dirZ, step + 0.6)
-    if hit and hit ~= self and hit ~= p then self.timer = 0 end   -- bumped a wall
+    -- raycast() checks if there is a wall right ahead
+    local hit = raycast(posX, posY, posZ, self.dirX, 0, self.dirZ, step + 0.6)
+    if hit and hit ~= self and hit ~= player then self.timer = 0 end   -- bumped a wall
     if self.timer > 0 then self:move(self.dirX * step, 0, self.dirZ * step) end
-    if p and not self.hitDone and self:dist(p) < 1.3 then
+    if player and not self.hitDone and self:dist(player) < 1.3 then
       self.hitDone = true
-      hurt(p, self.power, self)
-      p:impulse(self.dirX * self.knockback, self.knockback * 0.5, self.dirZ * self.knockback)
+      hurt(player, self.power, self)
+      player:impulse(self.dirX * self.knockback, self.knockback * 0.5, self.dirZ * self.knockback)
       synth("hit")
     end
     if self.timer <= 0 then self.state, self.timer = "rest", self.restTime end
@@ -80,6 +84,7 @@ function Melee:update(dt)
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Melee:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then

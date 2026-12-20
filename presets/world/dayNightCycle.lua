@@ -22,8 +22,13 @@ local looks = {
   { hour = 24, top = { 0.02, 0.02, 0.06 }, bottom = { 0.08, 0.1, 0.22 }, sun = { 0.45, 0.5, 0.8 }, sunPower = 0.15, amb = { 0.16, 0.19, 0.35 }, ambPower = 0.35 },
 }
 
-local function mix(a, b, t)
-  return { lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t) }
+-- lerp blends smoothly from colorA to colorB using progress (0 = start, 1 = end)
+local function mixColor(colorA, colorB, progress)
+  return {
+    lerp(colorA[1], colorB[1], progress),
+    lerp(colorA[2], colorB[2], progress),
+    lerp(colorA[3], colorB[3], progress),
+  }
 end
 
 function DayNightCycle:init()
@@ -31,24 +36,25 @@ function DayNightCycle:init()
 end
 
 function DayNightCycle:update(dt)
+  -- Advance clock using dt (seconds since last frame) and wrap at 24 hours
   self.hour = (self.hour + dt / self.dayLength * 24) % 24
-  local i = 1
-  while looks[i + 1].hour <= self.hour do i = i + 1 end
-  local a, b = looks[i], looks[i + 1]
-  local t = (self.hour - a.hour) / (b.hour - a.hour)
+  local index = 1
+  while looks[index + 1].hour <= self.hour do index = index + 1 end
+  local fromLook, toLook = looks[index], looks[index + 1]
+  local progress = (self.hour - fromLook.hour) / (toLook.hour - fromLook.hour)
 
-  local bottom = mix(a.bottom, b.bottom, t)
-  sky(mix(a.top, b.top, t), bottom)
-  ambient(mix(a.amb, b.amb, t), lerp(a.ambPower, b.ambPower, t))
+  local bottomColor = mixColor(fromLook.bottom, toLook.bottom, progress)
+  sky(mixColor(fromLook.top, toLook.top, progress), bottomColor)
+  ambient(mixColor(fromLook.amb, toLook.amb, progress), lerp(fromLook.ambPower, toLook.ambPower, progress))
 
-  -- sun rises in the east at 6, is overhead at 12, sets at 18; at night the
-  -- same light is a dim moon on the opposite side
+  -- Sun rises in the east at 6, is overhead at 12, sets at 18; at night the
+  -- same light becomes a dim moon on the opposite side of the sky
   local angle = (self.hour - 6) / 24 * math.pi * 2
-  local sx, sy = math.cos(angle), math.sin(angle)
-  if sy < 0 then sx, sy = -sx, -sy end
-  sun(sx, math.max(sy, 0.15), 0.3, mix(a.sun, b.sun, t), lerp(a.sunPower, b.sunPower, t))
+  local sunX, sunY = math.cos(angle), math.sin(angle)
+  if sunY < 0 then sunX, sunY = -sunX, -sunY end
+  sun(sunX, math.max(sunY, 0.15), 0.3, mixColor(fromLook.sun, toLook.sun, progress), lerp(fromLook.sunPower, toLook.sunPower, progress))
 
-  if self.useFog then fog(40, 140, bottom) end
+  if self.useFog then fog(40, 140, bottomColor) end
 end
 
 return DayNightCycle

@@ -23,6 +23,7 @@ function Iframes:init()
   self.safe = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Iframes:update(dt)
   if self.safe > 0 then
     self.safe = self.safe - dt
@@ -30,6 +31,7 @@ function Iframes:update(dt)
   end
 end
 
+-- damage() is the standard function other scripts call to hurt the player.
 -- Returns true when the hit landed.
 function Iframes:damage(amount, from)
   if self.safe > 0 or self.health <= 0 then return false end
@@ -38,11 +40,13 @@ function Iframes:damage(amount, from)
   synth("hit")
 
   if from and from.alive and self.knockback > 0 then
-    local x, _, z = self:worldPos()
-    local ax, _, az = from:worldPos()
-    local dx, dz = x - ax, z - az
-    local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-    self:impulse(dx / d * self.knockback, self.knockback * 0.5, dz / d * self.knockback)
+    -- worldPos() gives each object's actual position in the 3D scene
+    local selfX, _, selfZ = self:worldPos()
+    local attackerX, _, attackerZ = from:worldPos()
+    local dirX, dirZ = selfX - attackerX, selfZ - attackerZ
+    local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+    -- impulse() gives a physics body a sudden push
+    self:impulse(dirX / distance * self.knockback, self.knockback * 0.5, dirZ / distance * self.knockback)
   end
 
   if self.health <= 0 then
@@ -59,8 +63,8 @@ end
 
 function Iframes:draw()
   if not self.showHearts then return end
-  for i = 1, self.maxHealth do
-    circfill(8 + (i - 1) * 10, 8, 4, i <= self.health and 8 or 5)
+  for heartIndex = 1, self.maxHealth do
+    circfill(8 + (heartIndex - 1) * 10, 8, 4, heartIndex <= self.health and 8 or 5)
   end
 end
 

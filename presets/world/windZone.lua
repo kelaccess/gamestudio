@@ -17,27 +17,30 @@ WindZone.gusts = true        -- strength rises and falls a little
 WindZone.showZone = false    -- true = keep the box visible (handy while testing)
 
 function WindZone:init()
+  -- sensor = true makes this a trigger zone that objects can pass through
   self:body("static", { sensor = true })
   self.visible = self.showZone
   self.gustTime = 0
 end
 
--- speeds up v by a, but never past the limit in a's direction
-local function blow(v, a, limit)
-  if a > 0 then return math.max(v, math.min(v + a, limit)) end
-  if a < 0 then return math.min(v, math.max(v + a, -limit)) end
-  return v
+-- Speeds up currentVel by push, without going past maxSpeed in push's direction
+local function applyWind(currentVel, push, maxSpeed)
+  if push > 0 then return math.max(currentVel, math.min(currentVel + push, maxSpeed)) end
+  if push < 0 then return math.min(currentVel, math.max(currentVel + push, -maxSpeed)) end
+  return currentVel
 end
 
 function WindZone:update(dt)
+  -- dt is the seconds since the last frame
   self.gustTime = self.gustTime + dt
-  local k = dt
-  if self.gusts then k = k * (0.85 + 0.15 * math.sin(self.gustTime * 2.3)) end
+  local strengthStep = dt
+  -- math.sin makes the wind strength rise and fall gently like gusts
+  if self.gusts then strengthStep = strengthStep * (0.85 + 0.15 * math.sin(self.gustTime * 2.3)) end
   for _, other in ipairs(self:touching()) do
-    local vx, vy, vz = other:vel()
-    other:setVel(blow(vx, self.windX * k, self.maxSpeed),
-                 blow(vy, self.windY * k, self.maxSpeed),
-                 blow(vz, self.windZ * k, self.maxSpeed))
+    local velX, velY, velZ = other:vel()
+    other:setVel(applyWind(velX, self.windX * strengthStep, self.maxSpeed),
+                 applyWind(velY, self.windY * strengthStep, self.maxSpeed),
+                 applyWind(velZ, self.windZ * strengthStep, self.maxSpeed))
   end
 end
 

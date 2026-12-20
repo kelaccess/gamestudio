@@ -12,39 +12,41 @@ Lives.startLives = 3
 Lives.heartColor = 8       -- PICO-8 red
 Lives.restartDelay = 3     -- seconds of "Game over" before restarting
 
-local function heart(x, y, r, color)
-  circfill(x - r * 0.5, y, r * 0.6, color)
-  circfill(x + r * 0.5, y, r * 0.6, color)
-  for i = 0, r do
-    line(x - r + i, y + i * 0.3, x, y + r * 1.1, color, 1)
-    line(x + r - i, y + i * 0.3, x, y + r * 1.1, color, 1)
+local function drawHeart(centerX, centerY, radius, color)
+  circfill(centerX - radius * 0.5, centerY, radius * 0.6, color)
+  circfill(centerX + radius * 0.5, centerY, radius * 0.6, color)
+  for step = 0, radius do
+    line(centerX - radius + step, centerY + step * 0.3, centerX, centerY + radius * 1.1, color, 1)
+    line(centerX + radius - step, centerY + step * 0.3, centerX, centerY + radius * 1.1, color, 1)
   end
 end
 
 function Lives:init()
+  -- lives is a global number shared with Extra Life, Health, and Kill Zone.
   lives = lives or self.startLives
   self.timer = nil
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Lives:update(dt)
   lives = lives or self.startLives
   if lives <= 0 and not self.timer then
     self.timer = self.restartDelay
-    synth("lose")
+    synth("lose") -- plays a built-in sound effect
   end
   if self.timer then
     self.timer = self.timer - dt
-    if self.timer <= 0 then restart() end -- restart resets every global, lives too
+    if self.timer <= 0 then restart() end -- restart resets every global, including lives
   end
 end
 
 function Lives:draw()
-  local w, h = screen()
-  for i = 1, math.max(lives or 0, 0) do
-    heart(w - 10 - (i - 1) * 14, 10, 5, self.heartColor)
+  local screenWidth, screenHeight = screen()
+  for index = 1, math.max(lives or 0, 0) do
+    drawHeart(screenWidth - 10 - (index - 1) * 14, 10, 5, self.heartColor)
   end
   if self.timer then
-    text("Game over", w / 2, h / 2 - 10, 8, textSize() * 2, "center")
+    text("Game over", screenWidth / 2, screenHeight / 2 - 10, 8, textSize() * 2, "center")
   end
 end
 

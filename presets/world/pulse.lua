@@ -20,14 +20,16 @@ function Pulse:init()
 end
 
 function Pulse:update(dt)
+  -- dt is the seconds since the last frame; math.sin makes a smooth wave between -1 and 1
   self.wave = self.wave + dt * self.speed * 6.28
-  local s = math.sin(self.wave)
-  local k = 1 + s * self.amount
-  self.sx = self.baseX * k
-  self.sy = self.baseY * k
-  self.sz = self.baseZ * k
+  local waveValue = math.sin(self.wave)
+  local scaleFactor = 1 + waveValue * self.amount
+  self.sx = self.baseX * scaleFactor
+  self.sy = self.baseY * scaleFactor
+  self.sz = self.baseZ * scaleFactor
   if self.glow then
-    self.emissive = clamp(self.baseGlow + s * 0.3, 0, 1)
+    -- clamp keeps the glow value safely between 0 and 1
+    self.emissive = clamp(self.baseGlow + waveValue * 0.3, 0, 1)
   end
 end
 

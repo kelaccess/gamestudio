@@ -14,6 +14,7 @@ Spinner.spinY = 90   -- turn around like a coin on a table
 Spinner.spinZ = 0    -- roll sideways
 
 function Spinner:update(dt)
+  -- dt is the seconds since the last frame, so spin speed stays consistent
   self.rx = self.rx + self.spinX * dt
   self.ry = self.ry + self.spinY * dt
   self.rz = self.rz + self.spinZ * dt

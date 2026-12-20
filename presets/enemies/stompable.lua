@@ -35,6 +35,7 @@ function Stomp:init()
   self.squashed = nil
 end
 
+-- dt is the seconds passed since the last frame
 function Stomp:update(dt)
   if self.squashed then                       -- flat for a moment, then gone
     self.squashed = self.squashed - dt
@@ -43,33 +44,37 @@ function Stomp:update(dt)
   end
   self.cooldown = math.max(0, self.cooldown - dt)
 
-  local x, y, z = self:worldPos()
+  local posX, posY, posZ = self:worldPos()
   local step = self.speed * dt
-  local hit = raycast(x, y, z, self.heading, 0, 0, step + self.sx / 2 + 0.1)
+  -- raycast() checks if there is a wall right ahead
+  local hit = raycast(posX, posY, posZ, self.heading, 0, 0, step + self.sx / 2 + 0.1)
   self.walked = self.walked + step
   if (hit and hit ~= self) or self.walked > self.walkDistance then
     self.heading, self.walked = -self.heading, 0
   end
   self:move(self.heading * step, 0, 0)
-  self:lookAt(x + self.heading, y, z)
+  -- lookAt() rotates this enemy to face the direction it is walking
+  self:lookAt(posX + self.heading, posY, posZ)
 
-  local p = findPlayer()
-  if not p or self.cooldown > 0 then return end
-  local px, py, pz = p:worldPos()
-  local flat = math.sqrt((px - x) ^ 2 + (pz - z) ^ 2)
-  local _, vy = p:vel()
-  local top = y + self.sy / 2
-  if flat < self.sx / 2 + 0.5 and py > top + 0.2 and py < top + 1.4 and vy <= 1 then
-    p:setVel(nil, self.bounce, nil)
+  local player = findPlayer()
+  if not player or self.cooldown > 0 then return end
+  local playerX, playerY, playerZ = player:worldPos()
+  local flatDist = math.sqrt((playerX - posX) ^ 2 + (playerZ - posZ) ^ 2)
+  local _, velY = player:vel()
+  local topY = posY + self.sy / 2
+  if flatDist < self.sx / 2 + 0.5 and playerY > topY + 0.2 and playerY < topY + 1.4 and velY <= 1 then
+    -- nil leaves the player's horizontal (X and Z) velocity unchanged
+    player:setVel(nil, self.bounce, nil)
     self.cooldown = 0.3
-    self:damage(1, p)
-  elseif flat < self.sx / 2 + 0.6 and math.abs(py - y) < 1 then
-    hurt(p, self.power, self)
+    self:damage(1, player)
+  elseif flatDist < self.sx / 2 + 0.6 and math.abs(playerY - posY) < 1 then
+    hurt(player, self.power, self)
     synth("hit")
     self.cooldown = 1
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Stomp:damage(amount, from)
   if self.squashed then return end
   self.health = self.health - amount

@@ -13,13 +13,14 @@ Keeper.startLives = 3
 Keeper.resetKeysEachScene = true  -- keys only open doors in the level they were found in
 
 function Keeper:init()
-  -- only one keeper at a time: a copy placed in a later scene steps aside
+  -- Only one keeper at a time: a copy placed in a later scene removes itself.
   if scoreKeeper and scoreKeeper.alive and scoreKeeper ~= self then
     self:destroy()
     return
   end
   scoreKeeper = self
-  self.keep = true
+  self.keep = true -- keeps this object alive when switching scenes with go()
+  -- score, lives, and keys are globals shared across all scripts.
   score = score or 0
   lives = lives or self.startLives
   keys = keys or {}
@@ -27,19 +28,20 @@ function Keeper:init()
   self.levelStartScore = score
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Keeper:update(dt)
   if scene() ~= self.level then
-    -- a new scene was loaded
+    -- A new scene was loaded.
     self.level = scene()
     self.levelStartScore = score
     if self.resetKeysEachScene then keys = {} end
   end
 end
 
--- call scoreKeeper:restartLevel() to replay the current scene with the score it started with
+-- Call scoreKeeper:restartLevel() to replay the current scene with its starting score.
 function Keeper:restartLevel()
   score = self.levelStartScore
-  go(scene())
+  go(scene()) -- reloads the current scene by name
 end
 
 function Keeper:draw()

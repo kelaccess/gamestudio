@@ -35,30 +35,39 @@ local function hurt(target, amount, from)
   end
 end
 
--- Fires one bullet along the ground, turned `angle` degrees from the player direction.
-local function fire(self, px, pz, angle)
+-- Fires one bullet along the ground, turned `angleOffset` degrees from the player direction.
+local function fire(self, targetX, targetZ, angleOffset)
   if #self.bullets >= self.maxBullets then return end
-  local x, y, z = self:worldPos()
-  local a = math.atan(pz - z, px - x) + math.rad(angle)
-  local dx, dz = math.cos(a), math.sin(a)
-  local b = spawn("sphere", { x = x + dx * 1.5, y = y, z = z + dz * 1.5, scale = 0.35, color = self.bulletColor, unlit = true })
-  table.insert(self.bullets, { obj = b, dx = dx, dz = dz, life = 3 })
+  local bossX, bossY, bossZ = self:worldPos()
+  local aimAngle = math.atan(targetZ - bossZ, targetX - bossX) + math.rad(angleOffset)
+  local dirX, dirZ = math.cos(aimAngle), math.sin(aimAngle)
+  local bulletObj = spawn("sphere", {
+    x = bossX + dirX * 1.5,
+    y = bossY,
+    z = bossZ + dirZ * 1.5,
+    scale = 0.35,
+    color = self.bulletColor,
+    unlit = true,
+  })
+  table.insert(self.bullets, { obj = bulletObj, dirX = dirX, dirZ = dirZ, life = 3 })
 end
 
+-- Moves each active bullet forward; dt is the seconds passed since the last frame.
 local function moveBullets(self, dt)
-  for i = #self.bullets, 1, -1 do
-    local b = self.bullets[i]
+  for index = #self.bullets, 1, -1 do
+    local bullet = self.bullets[index]
     local step = self.bulletSpeed * dt
-    local x, y, z = b.obj:pos()
-    local hit = raycast(x, y, z, b.dx, 0, b.dz, step)
+    local bulletX, bulletY, bulletZ = bullet.obj:pos()
+    -- raycast() checks if a line ahead hits a physics body
+    local hit = raycast(bulletX, bulletY, bulletZ, bullet.dirX, 0, bullet.dirZ, step)
     if hit == self then hit = nil end
-    b.life = b.life - dt
-    if hit or b.life <= 0 or not b.obj.alive then
+    bullet.life = bullet.life - dt
+    if hit or bullet.life <= 0 or not bullet.obj.alive then
       hurt(hit, self.power, self)
-      b.obj:destroy()
-      table.remove(self.bullets, i)
+      bullet.obj:destroy()
+      table.remove(self.bullets, index)
     else
-      b.obj:setPos(x + b.dx * step, y, z + b.dz * step)
+      bullet.obj:setPos(bulletX + bullet.dirX * step, bulletY, bulletZ + bullet.dirZ * step)
     end
   end
 end
@@ -71,6 +80,7 @@ function Boss:init()
   self.baseColor = self.color
 end
 
+-- dt is the seconds passed since the last frame
 function Boss:update(dt)
   moveBullets(self, dt)
   self.reload = self.reload - dt
@@ -81,46 +91,49 @@ function Boss:update(dt)
     return
   end
 
-  local p = findPlayer()
-  local px, pz = self.homeX, self.homeZ
-  if p then
-    local py
-    px, py, pz = p:worldPos()
+  local player = findPlayer()
+  local targetX, targetZ = self.homeX, self.homeZ
+  if player then
+    local playerY
+    targetX, playerY, targetZ = player:worldPos()
   end
 
   if self.phase < 3 then
     self.angle = self.angle + dt * (self.phase == 1 and 0.5 or 0.9)
     self.x = self.homeX + math.cos(self.angle) * self.circleRadius
     self.z = self.homeZ + math.sin(self.angle) * self.circleRadius
-  elseif p and self:dist(p) > 2.5 then
-    local dx, dz = px - self.x, pz - self.z
-    local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-    self:move(dx / d * self.chaseSpeed * dt, 0, dz / d * self.chaseSpeed * dt)
+  -- dist() measures straight-line distance in metres to another object
+  elseif player and self:dist(player) > 2.5 then
+    local dirX, dirZ = targetX - self.x, targetZ - self.z
+    local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+    self:move(dirX / distance * self.chaseSpeed * dt, 0, dirZ / distance * self.chaseSpeed * dt)
   end
-  self:lookAt(px, self.y, pz)
+  -- lookAt() rotates the boss to face the target point
+  self:lookAt(targetX, self.y, targetZ)
 
-  if p and self.reload <= 0 then
+  if player and self.reload <= 0 then
     if self.phase == 1 then
-      fire(self, px, pz, 0)
+      fire(self, targetX, targetZ, 0)
       self.reload = 1.2
     elseif self.phase == 2 then
-      for a = -30, 30, 15 do fire(self, px, pz, a) end
+      for spreadAngle = -30, 30, 15 do fire(self, targetX, targetZ, spreadAngle) end
       self.reload = 1.4
     else
-      for a = 0, 315, 45 do fire(self, px, pz, a) end
+      for spreadAngle = 0, 315, 45 do fire(self, targetX, targetZ, spreadAngle) end
       self.reload = 2
     end
     synth("laser")
   end
 end
 
+-- damage() is the standard function other scripts call to hurt the boss
 function Boss:damage(amount, from)
   if self.pause > 0 then return end           -- can't be hurt while roaring
   self.health = self.health - amount
-  local frac = self.health / self.maxHealth
-  local newPhase = frac < self.phase3At and 3 or frac < self.phase2At and 2 or 1
+  local healthFraction = self.health / self.maxHealth
+  local newPhase = healthFraction < self.phase3At and 3 or healthFraction < self.phase2At and 2 or 1
   if self.health <= 0 then
-    for _, b in ipairs(self.bullets) do b.obj:destroy() end
+    for _, bullet in ipairs(self.bullets) do bullet.obj:destroy() end
     synth("explode")
     self:destroy()
   elseif newPhase > self.phase then
@@ -130,11 +143,11 @@ function Boss:damage(amount, from)
 end
 
 function Boss:draw()
-  local p = findPlayer()
-  if not p or self:dist(p) > self.barRange then return end
-  local w = screen()
-  text(self.title, w / 2, 4, 7, nil, "center")
-  bar(w * 0.2, 14, w * 0.6, 5, self.health / self.maxHealth, 8, 1)
+  local player = findPlayer()
+  if not player or self:dist(player) > self.barRange then return end
+  local screenWidth = screen()
+  text(self.title, screenWidth / 2, 4, 7, nil, "center")
+  bar(screenWidth * 0.2, 14, screenWidth * 0.6, 5, self.health / self.maxHealth, 8, 1)
 end
 
 return Boss

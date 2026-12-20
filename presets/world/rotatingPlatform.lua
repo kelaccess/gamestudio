@@ -17,19 +17,20 @@ function RotatingPlatform:init()
 end
 
 function RotatingPlatform:update(dt)
-  local step = self.spinSpeed * dt
-  self.ry = self.ry + step
+  -- dt is the seconds since the last frame
+  local turnDegrees = self.spinSpeed * dt
+  self.ry = self.ry + turnDegrees
 
-  -- swing every rider around the centre by the same angle
-  local a = math.rad(step)
-  local c, s = math.cos(a), math.sin(a)
-  local cx, cy, cz = self:worldPos()
+  -- Rotate every rider around the platform center by the same angle (cos/sin 2D rotation)
+  local turnRadians = math.rad(turnDegrees)
+  local cosAngle, sinAngle = math.cos(turnRadians), math.sin(turnRadians)
+  local centerX, centerY, centerZ = self:worldPos()
   for _, other in ipairs(self:touching()) do
-    local ox, oy, oz = other:worldPos()
-    if oy > cy then
-      local rx, rz = ox - cx, oz - cz
-      other:move(rx * c + rz * s - rx, 0, -rx * s + rz * c - rz)
-      if self.turnRiders then other.ry = other.ry + step end
+    local otherX, otherY, otherZ = other:worldPos()
+    if otherY > centerY then
+      local relX, relZ = otherX - centerX, otherZ - centerZ
+      other:move(relX * cosAngle + relZ * sinAngle - relX, 0, -relX * sinAngle + relZ * cosAngle - relZ)
+      if self.turnRiders then other.ry = other.ry + turnDegrees end
     end
   end
 end

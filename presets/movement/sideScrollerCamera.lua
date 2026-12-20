@@ -27,30 +27,33 @@ function SideScrollerCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function SideScrollerCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
-  local tx, ty, tz = target:worldPos()
+  local targetX, targetY, targetZ = target:worldPos()
 
-  if not self.focusX then self.focusX, self.focusY, self.ahead = tx, ty, 0 end
+  if not self.focusX then self.focusX, self.focusY, self.ahead = targetX, targetY, 0 end
 
   -- look ahead in the direction the player is running
-  local vx = target:vel()
-  if math.abs(vx) > 0.5 then
-    self.ahead = approach(self.ahead, sgn(vx) * self.lookAhead, self.lookAhead * dt)
+  local velX = target:vel()
+  if math.abs(velX) > 0.5 then
+    -- approach() moves self.ahead toward the target without overshooting
+    self.ahead = approach(self.ahead, sgn(velX) * self.lookAhead, self.lookAhead * dt)
   end
 
   -- only follow vertically when the player leaves the dead zone
   local wantY = self.focusY
-  if ty > self.focusY + self.deadZone then wantY = ty - self.deadZone end
-  if ty < self.focusY - self.deadZone then wantY = ty + self.deadZone end
+  if targetY > self.focusY + self.deadZone then wantY = targetY - self.deadZone end
+  if targetY < self.focusY - self.deadZone then wantY = targetY + self.deadZone end
 
-  local t = 1 - math.exp(-self.smoothness * dt)
-  self.focusX = lerp(self.focusX, tx + self.ahead, t)
-  self.focusY = lerp(self.focusY, wantY, t)
+  -- frame-rate-independent smoothing factor between 0 and 1
+  local blend = 1 - math.exp(-self.smoothness * dt)
+  self.focusX = lerp(self.focusX, targetX + self.ahead, blend)
+  self.focusY = lerp(self.focusY, wantY, blend)
 
-  cam.pos(self.focusX, self.focusY + self.height, tz + self.distance)
-  cam.lookAt(self.focusX, self.focusY + self.height * 0.5, tz)
+  cam.pos(self.focusX, self.focusY + self.height, targetZ + self.distance)
+  cam.lookAt(self.focusX, self.focusY + self.height * 0.5, targetZ)
 end
 
 return SideScrollerCamera

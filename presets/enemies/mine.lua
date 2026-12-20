@@ -31,11 +31,12 @@ local function hurt(target, amount, from)
 end
 
 local function somethingNear(self)
-  local p = findPlayer()
-  if p and self:dist(p) < self.triggerRange then return true end
+  local player = findPlayer()
+  -- dist() measures straight-line distance in metres to another object
+  if player and self:dist(player) < self.triggerRange then return true end
   if self.triggerTag ~= "" then
-    for _, o in ipairs(findAll(self.triggerTag)) do
-      if o ~= self and self:dist(o) < self.triggerRange then return true end
+    for _, candidate in ipairs(findAll(self.triggerTag)) do
+      if candidate ~= self and self:dist(candidate) < self.triggerRange then return true end
     end
   end
   return false
@@ -46,6 +47,7 @@ function Mine:init()
   self.countdown = nil
 end
 
+-- dt is the seconds passed since the last frame
 function Mine:update(dt)
   if self.armLeft > 0 then
     self.armLeft = self.armLeft - dt
@@ -63,17 +65,18 @@ function Mine:update(dt)
 
   self.countdown = self.countdown - dt
   if self.countdown > 0 then return end
-  local x, y, z = self:worldPos()
+  local mineX, mineY, mineZ = self:worldPos()
   synth("explode")
-  for _, o in ipairs(findAll()) do
-    if o ~= self and o.alive then
-      local d = o:dist(x, y, z)
-      if d < self.radius then
-        local ox, _, oz = o:worldPos()
-        local closeness = 1 - d / self.radius
-        local k = self.force * closeness / math.max(d, 0.1)
-        o:impulse((ox - x) * k, self.force * closeness, (oz - z) * k)
-        hurt(o, self.power, self)
+  for _, other in ipairs(findAll()) do
+    if other ~= self and other.alive then
+      local distance = other:dist(mineX, mineY, mineZ)
+      if distance < self.radius then
+        local otherX, _, otherZ = other:worldPos()
+        local closeness = 1 - distance / self.radius
+        local pushScale = self.force * closeness / math.max(distance, 0.1)
+        -- impulse() gives a physics body a sudden push
+        other:impulse((otherX - mineX) * pushScale, self.force * closeness, (otherZ - mineZ) * pushScale)
+        hurt(other, self.power, self)
       end
     end
   end

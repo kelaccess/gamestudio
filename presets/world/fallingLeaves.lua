@@ -25,14 +25,15 @@ function FallingLeaves:init()
 end
 
 function FallingLeaves:update(dt)
+  -- dt is the seconds since the last frame
   self.spawnTimer = self.spawnTimer + dt * self.rate
   while self.spawnTimer >= 1 do
     self.spawnTimer = self.spawnTimer - 1
     if #self.leaves < self.maxLeaves then
-      local x, y, z = self:worldPos()
-      local half = self.spreadSize / 2
+      local posX, posY, posZ = self:worldPos()
+      local halfSpread = self.spreadSize / 2
       table.insert(self.leaves, {
-        obj = spawn("cube", { x = x + rnd(self.spreadSize) - half, y = y, z = z + rnd(self.spreadSize) - half,
+        obj = spawn("cube", { x = posX + rnd(self.spreadSize) - halfSpread, y = posY, z = posZ + rnd(self.spreadSize) - halfSpread,
                               sx = 0.25, sy = 0.03, sz = 0.18, color = rnd(leafColors), ry = rnd(360) }),
         swing = rnd(6.28),
         rest = 0,
@@ -40,23 +41,25 @@ function FallingLeaves:update(dt)
     end
   end
 
-  for i = #self.leaves, 1, -1 do
-    local l = self.leaves[i]
-    local o = l.obj
-    if not o.alive then
-      table.remove(self.leaves, i)
-    elseif o.y > self.groundY + 0.02 then
-      l.swing = l.swing + dt * 2
-      local side = math.cos(l.swing) * self.sway
-      o:move(side * dt, -self.fallSpeed * dt, side * 0.5 * dt)
-      o.rz = math.sin(l.swing) * 35
-      o.ry = o.ry + 40 * dt
+  -- Walk backwards so removing finished leaves does not skip items
+  for index = #self.leaves, 1, -1 do
+    local leaf = self.leaves[index]
+    local leafObj = leaf.obj
+    if not leafObj.alive then
+      table.remove(self.leaves, index)
+    elseif leafObj.y > self.groundY + 0.02 then
+      leaf.swing = leaf.swing + dt * 2
+      -- cos/sin swing between -1 and 1 to sway and tilt the leaf smoothly
+      local swaySpeed = math.cos(leaf.swing) * self.sway
+      leafObj:move(swaySpeed * dt, -self.fallSpeed * dt, swaySpeed * 0.5 * dt)
+      leafObj.rz = math.sin(leaf.swing) * 35
+      leafObj.ry = leafObj.ry + 40 * dt
     else
-      l.rest = l.rest + dt
-      o.rz = 0
-      if l.rest >= self.restTime then
-        o:destroy()
-        table.remove(self.leaves, i)
+      leaf.rest = leaf.rest + dt
+      leafObj.rz = 0
+      if leaf.rest >= self.restTime then
+        leafObj:destroy()
+        table.remove(self.leaves, index)
       end
     end
   end

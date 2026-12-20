@@ -20,29 +20,32 @@ function TwinStickPlayer:init()
   self.aimX, self.aimZ = 0, -1
 end
 
+-- dt is the number of seconds since the last frame
 function TwinStickPlayer:update(dt)
-  local mx, my = move()
-  local len = math.sqrt(mx * mx + my * my)
-  if len > 1 then mx, my = mx / len, my / len end
-  self:setVel(mx * self.speed, nil, -my * self.speed)
+  -- move() returns left/right and forward/back input from -1 to 1
+  local moveX, moveY = move()
+  local length = math.sqrt(moveX * moveX + moveY * moveY)
+  if length > 1 then moveX, moveY = moveX / length, moveY / length end
+  -- nil in setVel keeps the current vertical velocity (gravity)
+  self:setVel(moveX * self.speed, nil, -moveY * self.speed)
 
   -- aim with the right stick if it is pushed, otherwise with the mouse
-  local rx, ry = padAxis("rx"), padAxis("ry")
-  if rx * rx + ry * ry > self.stickDeadzone * self.stickDeadzone then
-    self.aimX, self.aimZ = rx, ry
+  local stickX, stickY = padAxis("rx"), padAxis("ry")
+  if stickX * stickX + stickY * stickY > self.stickDeadzone * self.stickDeadzone then
+    self.aimX, self.aimZ = stickX, stickY
   else
-    local x, y, z = self:worldPos()
-    local sx, sy = worldToScreen(x, y, z)
-    if sx then
+    local posX, posY, posZ = self:worldPos()
+    local screenX, screenY = worldToScreen(posX, posY, posZ)
+    if screenX then
       local mouseX, mouseY = mouse()
-      local dx, dy = mouseX - sx, mouseY - sy
-      if dx * dx + dy * dy > 4 then self.aimX, self.aimZ = dx, dy end
+      local deltaX, deltaY = mouseX - screenX, mouseY - screenY
+      if deltaX * deltaX + deltaY * deltaY > 4 then self.aimX, self.aimZ = deltaX, deltaY end
     end
   end
 
-  local aimLen = math.sqrt(self.aimX * self.aimX + self.aimZ * self.aimZ)
-  if aimLen > 0 then
-    self.aimX, self.aimZ = self.aimX / aimLen, self.aimZ / aimLen
+  local aimLength = math.sqrt(self.aimX * self.aimX + self.aimZ * self.aimZ)
+  if aimLength > 0 then
+    self.aimX, self.aimZ = self.aimX / aimLength, self.aimZ / aimLength
     self.ry = math.deg(math.atan(-self.aimX, -self.aimZ))
   end
 end

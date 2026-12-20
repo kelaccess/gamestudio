@@ -19,6 +19,7 @@ function Bobber:init()
 end
 
 function Bobber:update(dt)
+  -- dt is the seconds since the last frame; math.sin makes a smooth wave between -1 and 1
   self.wave = self.wave + dt * self.speed * 3.14
   self.y = self.baseY + math.sin(self.wave) * self.height
 end

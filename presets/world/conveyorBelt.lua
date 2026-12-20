@@ -21,11 +21,13 @@ function ConveyorBelt:init()
 end
 
 function ConveyorBelt:update(dt)
-  local fx, _, fz = self:forward()
+  -- forward() returns the unit direction vector this object is facing
+  local forwardX, _, forwardZ = self:forward()
+  -- Multiply by dt (seconds since last frame) so belt speed stays constant
   local step = self.speed * dt
   for _, other in ipairs(self:touching()) do
-    local _, oy = other:worldPos()
-    if oy > self.y then other:move(fx * step, 0, fz * step) end
+    local _, otherY = other:worldPos()
+    if otherY > self.y then other:move(forwardX * step, 0, forwardZ * step) end
   end
 end
 

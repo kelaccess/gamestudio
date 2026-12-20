@@ -23,28 +23,33 @@ function FollowCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function FollowCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
 
-  local tx, ty, tz = target:worldPos()
+  local targetX, targetY, targetZ = target:worldPos()
   local yawRad = math.rad(target.ry)
   local backX, backZ = math.sin(yawRad), math.cos(yawRad)
 
-  local dist = self.distance
+  local distance = self.distance
   if self.avoidWalls then
-    local hit, hitDist = raycast(tx, ty + self.height, tz, backX, 0, backZ, dist)
-    if hit and hit ~= target then dist = math.max(1, hitDist - 0.3) end
+    -- raycast() shoots an invisible line to check if a wall sits between target and camera
+    local hit, hitDistance = raycast(targetX, targetY + self.height, targetZ, backX, 0, backZ, distance)
+    if hit and hit ~= target then distance = math.max(1, hitDistance - 0.3) end
   end
-  local wantX, wantY, wantZ = tx + backX * dist, ty + self.height, tz + backZ * dist
+  local wantX = targetX + backX * distance
+  local wantY = targetY + self.height
+  local wantZ = targetZ + backZ * distance
 
-  local cx, cy, cz = cam.pos()
+  local camX, camY, camZ = cam.pos()
   if not self.started then
-    cx, cy, cz, self.started = wantX, wantY, wantZ, true
+    camX, camY, camZ, self.started = wantX, wantY, wantZ, true
   end
-  local t = 1 - math.exp(-self.smoothness * dt)
-  cam.pos(lerp(cx, wantX, t), lerp(cy, wantY, t), lerp(cz, wantZ, t))
-  cam.lookAt(tx, ty + self.lookHeight, tz)
+  -- frame-rate-independent smoothing factor between 0 and 1
+  local blend = 1 - math.exp(-self.smoothness * dt)
+  cam.pos(lerp(camX, wantX, blend), lerp(camY, wantY, blend), lerp(camZ, wantZ, blend))
+  cam.lookAt(targetX, targetY + self.lookHeight, targetZ)
 end
 
 return FollowCamera

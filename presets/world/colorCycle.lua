@@ -15,19 +15,21 @@ ColorCycle.brightness = 1     -- 0 = black, 1 = full brightness
 ColorCycle.glow = 0.3         -- how much it glows on its own (0 = not at all)
 ColorCycle.tintLight = false  -- true = it also lights up its surroundings
 
--- hue, saturation, value (all 0..1) to a 0xRRGGBB colour
-local function hsv(h, s, v)
-  local i = math.floor(h * 6) % 6
-  local f = h * 6 - math.floor(h * 6)
-  local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
-  local r, g, b
-  if i == 0 then r, g, b = v, t, p
-  elseif i == 1 then r, g, b = q, v, p
-  elseif i == 2 then r, g, b = p, v, t
-  elseif i == 3 then r, g, b = p, q, v
-  elseif i == 4 then r, g, b = t, p, v
-  else r, g, b = v, p, q end
-  return flr(r * 255) * 65536 + flr(g * 255) * 256 + flr(b * 255)
+-- Converts hue, saturation, and brightness (all 0..1) to a 0xRRGGBB color
+local function hsvToHex(hue, saturation, brightness)
+  local sector = math.floor(hue * 6) % 6
+  local fraction = hue * 6 - math.floor(hue * 6)
+  local low = brightness * (1 - saturation)
+  local falling = brightness * (1 - fraction * saturation)
+  local rising = brightness * (1 - (1 - fraction) * saturation)
+  local red, green, blue
+  if sector == 0 then red, green, blue = brightness, rising, low
+  elseif sector == 1 then red, green, blue = falling, brightness, low
+  elseif sector == 2 then red, green, blue = low, brightness, rising
+  elseif sector == 3 then red, green, blue = low, falling, brightness
+  elseif sector == 4 then red, green, blue = rising, low, brightness
+  else red, green, blue = brightness, low, falling end
+  return flr(red * 255) * 65536 + flr(green * 255) * 256 + flr(blue * 255)
 end
 
 function ColorCycle:init()
@@ -36,10 +38,11 @@ function ColorCycle:init()
 end
 
 function ColorCycle:update(dt)
+  -- Wrap hue from 0 back to 1 using % so the rainbow loops seamlessly
   self.hue = (self.hue + dt * self.speed) % 1
-  local c = hsv(self.hue, self.saturation, self.brightness)
-  self.color = c
-  if self.tintLight then self:light(c, 8, 1.2) end
+  local currentColor = hsvToHex(self.hue, self.saturation, self.brightness)
+  self.color = currentColor
+  if self.tintLight then self:light(currentColor, 8, 1.2) end
 end
 
 return ColorCycle

@@ -37,43 +37,48 @@ function Slime:init()
   self.cooldown = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Slime:update(dt)
   self.timer = self.timer - dt
   self.cooldown = math.max(0, self.cooldown - dt)
   local grounded = self:grounded()
-  local p = findPlayer()
+  local player = findPlayer()
 
   if grounded and self.airborne then        -- just landed: stop sliding
     self.airborne = false
+    -- nil keeps the current vertical (Y) velocity unchanged
     self:setVel(0, nil, 0)
   elseif not grounded then
     self.airborne = true
   end
 
   if grounded and self.timer <= 0 then
-    local dx, dz
-    if p and self:dist(p) < self.sightRange then
-      local x, _, z = self:worldPos()
-      local px, _, pz = p:worldPos()
-      dx, dz = px - x, pz - z
+    local dirX, dirZ
+    -- dist() measures straight-line distance in metres to another object
+    if player and self:dist(player) < self.sightRange then
+      local slimeX, _, slimeZ = self:worldPos()
+      local playerX, _, playerZ = player:worldPos()
+      dirX, dirZ = playerX - slimeX, playerZ - slimeZ
     else
-      local a = rnd(math.pi * 2)
-      dx, dz = math.cos(a), math.sin(a)
+      local randomAngle = rnd(math.pi * 2)
+      dirX, dirZ = math.cos(randomAngle), math.sin(randomAngle)
     end
-    local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-    self:setVel(dx / d * self.hopSpeed, self.jumpSpeed, dz / d * self.hopSpeed)
-    self:lookAt(self.x + dx, self.y, self.z + dz)
+    local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+    self:setVel(dirX / distance * self.hopSpeed, self.jumpSpeed, dirZ / distance * self.hopSpeed)
+    -- lookAt() rotates the slime to face the direction of the hop
+    self:lookAt(self.x + dirX, self.y, self.z + dirZ)
     synth{ wave = "sine", freq = 220, slide = 600, dur = 0.12, vol = 0.2 }
     self.timer = self.hopEvery + rnd(0.4)
   end
 
-  if p and self.cooldown <= 0 and (self:touching(p) or self:dist(p) < 1.1) then
-    hurt(p, self.power, self)
+  if player and self.cooldown <= 0 and (self:touching(player) or self:dist(player) < 1.1) then
+    hurt(player, self.power, self)
     synth("hit")
     self.cooldown = 1
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Slime:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then

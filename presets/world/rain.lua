@@ -29,34 +29,36 @@ function Rain:init()
 end
 
 function Rain:update(dt)
-  local cx, _, cz = self:worldPos()
+  local centerX, _, centerZ = self:worldPos()
   if self.followTarget ~= "" then
-    local who = find(self.followTarget)
-    if who then cx, _, cz = who:worldPos() end
+    local targetObj = find(self.followTarget)
+    if targetObj then centerX, _, centerZ = targetObj:worldPos() end
   end
 
+  -- dt is the seconds since the last frame
   self.spawnTimer = self.spawnTimer + dt * self.rate
   while self.spawnTimer >= 1 do
     self.spawnTimer = self.spawnTimer - 1
     if #self.drops < self.maxDrops then
-      local half = self.areaSize / 2
+      local halfArea = self.areaSize / 2
       table.insert(self.drops, spawn("cube", {
-        x = cx + rnd(self.areaSize) - half, y = self.groundY + self.dropHeight * (0.6 + rnd(0.4)), z = cz + rnd(self.areaSize) - half,
+        x = centerX + rnd(self.areaSize) - halfArea, y = self.groundY + self.dropHeight * (0.6 + rnd(0.4)), z = centerZ + rnd(self.areaSize) - halfArea,
         sx = 0.04, sy = 0.5, sz = 0.04, color = self.dropColor, unlit = true, alpha = 0.7,
       }))
     end
   end
 
   local fallStep = self.dropSpeed * dt
-  for i = #self.drops, 1, -1 do
-    local d = self.drops[i]
-    if not d.alive then
-      table.remove(self.drops, i)
-    elseif d.y < self.groundY then
-      d:destroy()
-      table.remove(self.drops, i)
+  -- Walk backwards so removing finished drops does not skip items
+  for index = #self.drops, 1, -1 do
+    local drop = self.drops[index]
+    if not drop.alive then
+      table.remove(self.drops, index)
+    elseif drop.y < self.groundY then
+      drop:destroy()
+      table.remove(self.drops, index)
     else
-      d.y = d.y - fallStep
+      drop.y = drop.y - fallStep
     end
   end
 end

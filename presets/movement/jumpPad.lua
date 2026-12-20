@@ -18,8 +18,9 @@ function JumpPad:init()
 end
 
 function JumpPad:launch(other)
-  local fx, _, fz = self:forward()
-  other:setVel(fx * self.forwardPower, self.launchPower, fz * self.forwardPower)
+  -- forward() returns the direction the pad faces (-Z)
+  local forwardX, _, forwardZ = self:forward()
+  other:setVel(forwardX * self.forwardPower, self.launchPower, forwardZ * self.forwardPower)
   synth("jump", { freq = 200 })
 end
 
@@ -28,13 +29,13 @@ function JumpPad:onEnter(other)
   self:launch(other)
 end
 
--- solid pads use touching instead
+-- solid pads use touching instead; dt is seconds since the last frame
 function JumpPad:update(dt)
   self.ready = self.ready - dt
   if self.ready > 0 then return end
   for _, other in ipairs(self:touching()) do
-    local _, vy = other:vel()
-    if vy <= 0.5 then
+    local _, velY = other:vel()
+    if velY <= 0.5 then
       self:launch(other)
       self.ready = self.cooldown
     end

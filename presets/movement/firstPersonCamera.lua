@@ -27,27 +27,30 @@ function FirstPersonCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function FirstPersonCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
 
+  -- mbtnp(1) is true on the single frame the left mouse button is clicked
   if mbtnp(1) and not mouseLocked() then lockMouse(true) end
   if mouseLocked() or pads() > 0 then
-    local dx, dy = look()
-    if self.invertY then dy = -dy end
-    self.yaw = self.yaw - dx * self.mouseSpeed
-    self.pitch = clamp(self.pitch - dy * self.mouseSpeed, -85, 85)
+    -- look() returns mouse or right-stick movement since the last frame
+    local lookX, lookY = look()
+    if self.invertY then lookY = -lookY end
+    self.yaw = self.yaw - lookX * self.mouseSpeed
+    self.pitch = clamp(self.pitch - lookY * self.mouseSpeed, -85, 85)
   end
   target.ry = self.yaw
 
   -- a gentle bob while the player is moving on the ground
-  local vx, _, vz = target:vel()
-  local moving = math.sqrt(vx * vx + vz * vz)
+  local velX, _, velZ = target:vel()
+  local moveSpeed = math.sqrt(velX * velX + velZ * velZ)
   local bob = 0
-  if moving > 0.5 and target:grounded() then bob = math.sin(time() * 12) * self.headBob end
+  if moveSpeed > 0.5 and target:grounded() then bob = math.sin(time() * 12) * self.headBob end
 
-  local x, y, z = target:worldPos()
-  cam.pos(x, y + self.eyeHeight + bob, z)
+  local targetX, targetY, targetZ = target:worldPos()
+  cam.pos(targetX, targetY + self.eyeHeight + bob, targetZ)
   cam.angles(self.yaw, self.pitch)
 end
 

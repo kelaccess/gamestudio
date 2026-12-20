@@ -31,14 +31,16 @@ function WaypointPatrol:currentPoint()
   return nil
 end
 
-function WaypointPatrol:walk(vx, vz, dt)
+function WaypointPatrol:walk(velX, velZ, dt)
   if self.hasBody then
-    self:setVel(vx, nil, vz)
+    -- nil in setVel keeps the current vertical velocity (gravity)
+    self:setVel(velX, nil, velZ)
   else
-    self:move(vx * dt, 0, vz * dt)
+    self:move(velX * dt, 0, velZ * dt)
   end
 end
 
+-- dt is the number of seconds since the last frame
 function WaypointPatrol:update(dt)
   local point = #self.waypoints > 0 and self:currentPoint()
   if not point or self.wait > 0 then
@@ -47,22 +49,22 @@ function WaypointPatrol:update(dt)
     return
   end
 
-  local x, _, z = self:worldPos()
-  local px, _, pz = point:worldPos()
-  local dx, dz = px - x, pz - z
-  local dist = math.sqrt(dx * dx + dz * dz)
+  local posX, _, posZ = self:worldPos()
+  local pointX, _, pointZ = point:worldPos()
+  local deltaX, deltaZ = pointX - posX, pointZ - posZ
+  local distance = math.sqrt(deltaX * deltaX + deltaZ * deltaZ)
 
-  if dist < self.reachDistance then
+  if distance < self.reachDistance then
     self.index = self.index % #self.waypoints + 1
     self.wait = self.waitTime
     self:walk(0, 0, dt)
     return
   end
 
-  self:walk(dx / dist * self.speed, dz / dist * self.speed, dt)
-  local want = math.deg(math.atan(-dx, -dz))
-  local diff = (want - self.ry + 540) % 360 - 180
-  self.ry = self.ry + diff * math.min(1, dt * self.turnSpeed)
+  self:walk(deltaX / distance * self.speed, deltaZ / distance * self.speed, dt)
+  local targetAngle = math.deg(math.atan(-deltaX, -deltaZ))
+  local angleDiff = (targetAngle - self.ry + 540) % 360 - 180
+  self.ry = self.ry + angleDiff * math.min(1, dt * self.turnSpeed)
 end
 
 return WaypointPatrol

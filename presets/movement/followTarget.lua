@@ -22,30 +22,32 @@ function FollowTarget:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function FollowTarget:update(dt)
   local target = self:findTarget()
-  local vx, vz = 0, 0
+  local velX, velZ = 0, 0
   if target and target ~= self then
-    local x, _, z = self:worldPos()
-    local tx, _, tz = target:worldPos()
-    local dx, dz = tx - x, tz - z
-    local dist = math.sqrt(dx * dx + dz * dz)
-    if dist > self.stopDistance and dist < self.giveUpDistance then
+    local posX, _, posZ = self:worldPos()
+    local targetX, _, targetZ = target:worldPos()
+    local deltaX, deltaZ = targetX - posX, targetZ - posZ
+    local distance = math.sqrt(deltaX * deltaX + deltaZ * deltaZ)
+    if distance > self.stopDistance and distance < self.giveUpDistance then
       -- slow down gently as it gets close
-      local speed = self.speed * math.min(1, (dist - self.stopDistance) / 1.5)
-      vx, vz = dx / dist * speed, dz / dist * speed
+      local speed = self.speed * math.min(1, (distance - self.stopDistance) / 1.5)
+      velX, velZ = deltaX / distance * speed, deltaZ / distance * speed
     end
-    if dist > 0.01 and dist < self.giveUpDistance then
-      local want = math.deg(math.atan(-dx, -dz))
-      local diff = (want - self.ry + 540) % 360 - 180
-      self.ry = self.ry + diff * math.min(1, dt * self.turnSpeed)
+    if distance > 0.01 and distance < self.giveUpDistance then
+      local targetAngle = math.deg(math.atan(-deltaX, -deltaZ))
+      local angleDiff = (targetAngle - self.ry + 540) % 360 - 180
+      self.ry = self.ry + angleDiff * math.min(1, dt * self.turnSpeed)
     end
   end
 
   if self.hasBody then
-    self:setVel(vx, nil, vz)
+    -- nil in setVel keeps the current vertical velocity (gravity)
+    self:setVel(velX, nil, velZ)
   else
-    self:move(vx * dt, 0, vz * dt)
+    self:move(velX * dt, 0, velZ * dt)
   end
 end
 

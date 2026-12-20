@@ -26,10 +26,13 @@ function FlyingController:init()
   self.flySpeed = self.startSpeed
 end
 
+-- dt is the number of seconds since the last frame
 function FlyingController:update(dt)
+  -- move() returns left/right and forward/back input from -1 to 1
   local turn, climb = move()
   if self.invertPitch then climb = -climb end
 
+  -- btn("a") is Space (speed up), btn("b") is Shift (slow down)
   if btn("a") then self.flySpeed = self.flySpeed + self.throttle * dt end
   if btn("b") then self.flySpeed = self.flySpeed - self.throttle * dt end
   self.flySpeed = clamp(self.flySpeed, self.minSpeed, self.maxSpeed)
@@ -42,10 +45,10 @@ function FlyingController:update(dt)
 
   -- fly toward where the nose points
   local yawRad, pitchRad = math.rad(self.yaw), math.rad(self.pitch)
-  local dx = -math.sin(yawRad) * math.cos(pitchRad)
-  local dy = math.sin(pitchRad)
-  local dz = -math.cos(yawRad) * math.cos(pitchRad)
-  self:move(dx * self.flySpeed * dt, dy * self.flySpeed * dt, dz * self.flySpeed * dt)
+  local dirX = -math.sin(yawRad) * math.cos(pitchRad)
+  local dirY = math.sin(pitchRad)
+  local dirZ = -math.cos(yawRad) * math.cos(pitchRad)
+  self:move(dirX * self.flySpeed * dt, dirY * self.flySpeed * dt, dirZ * self.flySpeed * dt)
 
   if self.y < self.minHeight then
     self.y = self.minHeight

@@ -20,15 +20,17 @@ function Orbiter:init()
 end
 
 function Orbiter:update(dt)
+  -- dt is the seconds since the last frame
   self.angle = self.angle + self.speed * dt
-  local cx, cy, cz = self.homeX, self.homeY, self.homeZ
+  local centerX, centerY, centerZ = self.homeX, self.homeY, self.homeZ
   if self.centerOn ~= "" then
-    local c = find(self.centerOn)
-    if c then cx, cy, cz = c:worldPos() end
+    local centerObj = find(self.centerOn)
+    if centerObj then centerX, centerY, centerZ = centerObj:worldPos() end
   end
-  self.x = cx + math.cos(self.angle) * self.radius
-  self.z = cz + math.sin(self.angle) * self.radius
-  self.y = cy + math.sin(self.angle * 2) * self.wobble
+  -- cos and sin trace a smooth circle on X and Z; sin * 2 adds an up-and-down wobble
+  self.x = centerX + math.cos(self.angle) * self.radius
+  self.z = centerZ + math.sin(self.angle) * self.radius
+  self.y = centerY + math.sin(self.angle * 2) * self.wobble
 end
 
 return Orbiter

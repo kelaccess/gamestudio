@@ -21,6 +21,7 @@ function HitFlash:init()
   self.flashLeft = 0
 end
 
+-- dt is the seconds passed since the last frame
 function HitFlash:update(dt)
   if self.flashLeft > 0 then
     self.flashLeft = self.flashLeft - dt
@@ -31,6 +32,7 @@ function HitFlash:update(dt)
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this object
 function HitFlash:damage(amount, from)
   if self.health <= 0 then return end
   self.health = self.health - amount
@@ -40,11 +42,13 @@ function HitFlash:damage(amount, from)
   synth("hit")
 
   if from and from.alive and self.knockback > 0 then
-    local x, _, z = self:worldPos()
-    local ax, _, az = from:worldPos()
-    local dx, dz = x - ax, z - az
-    local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-    self:impulse(dx / d * self.knockback, self.knockback * 0.5, dz / d * self.knockback)
+    -- worldPos() gives each object's actual position in the 3D scene
+    local selfX, _, selfZ = self:worldPos()
+    local attackerX, _, attackerZ = from:worldPos()
+    local dirX, dirZ = selfX - attackerX, selfZ - attackerZ
+    local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+    -- impulse() gives a physics body a sudden push
+    self:impulse(dirX / distance * self.knockback, self.knockback * 0.5, dirZ / distance * self.knockback)
   end
 
   if self.health <= 0 then

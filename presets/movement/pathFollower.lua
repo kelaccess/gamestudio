@@ -27,19 +27,22 @@ function PathFollower:init()
   self.wait = 0
 end
 
+-- dt is the number of seconds since the last frame
 function PathFollower:update(dt)
   local count = #self.points
   if count < 2 then return end
   if self.wait > 0 then self.wait = self.wait - dt return end
 
-  local p = self.points[self.target]
-  local tx, ty, tz = self.startX + p[1], self.startY + p[2], self.startZ + p[3]
-  local dx, dy, dz = tx - self.x, ty - self.y, tz - self.z
-  local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+  local point = self.points[self.target]
+  local targetX = self.startX + point[1]
+  local targetY = self.startY + point[2]
+  local targetZ = self.startZ + point[3]
+  local deltaX, deltaY, deltaZ = targetX - self.x, targetY - self.y, targetZ - self.z
+  local distance = math.sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ)
   local step = self.speed * dt
 
-  if dist <= step then
-    self:setPos(tx, ty, tz)
+  if distance <= step then
+    self:setPos(targetX, targetY, targetZ)
     self.wait = self.waitTime
     -- choose the next point
     if self.mode == "pingpong" then
@@ -53,9 +56,9 @@ function PathFollower:update(dt)
     return
   end
 
-  self:move(dx / dist * step, dy / dist * step, dz / dist * step)
-  if self.faceForward and (dx * dx + dz * dz) > 0.0001 then
-    self.ry = math.deg(math.atan(-dx, -dz))
+  self:move(deltaX / distance * step, deltaY / distance * step, deltaZ / distance * step)
+  if self.faceForward and (deltaX * deltaX + deltaZ * deltaZ) > 0.0001 then
+    self.ry = math.deg(math.atan(-deltaX, -deltaZ))
   end
 end
 

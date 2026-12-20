@@ -28,36 +28,40 @@ local function hurt(target, amount, from)
 end
 
 -- Is the object standing on or pushing into the spike box?
-local function isTouching(self, o)
-  if self:touching(o) then return true end
-  local x, y, z = self:worldPos()
-  local ox, oy, oz = o:worldPos()
-  return math.abs(ox - x) < self.sx / 2 + 0.4
-    and math.abs(oz - z) < self.sz / 2 + 0.4
-    and oy > y - 0.5 and oy < y + self.sy / 2 + 1.1
+local function isTouching(self, target)
+  if self:touching(target) then return true end
+  -- worldPos() gives each object's actual position in the 3D scene
+  local spikeX, spikeY, spikeZ = self:worldPos()
+  local targetX, targetY, targetZ = target:worldPos()
+  return math.abs(targetX - spikeX) < self.sx / 2 + 0.4
+    and math.abs(targetZ - spikeZ) < self.sz / 2 + 0.4
+    and targetY > spikeY - 0.5 and targetY < spikeY + self.sy / 2 + 1.1
 end
 
 function Spikes:init()
   self.recent = {}   -- victim id -> time left before it can be hurt again
 end
 
+-- dt is the seconds passed since the last frame
 function Spikes:update(dt)
-  for id, t in pairs(self.recent) do
-    self.recent[id] = t > dt and t - dt or nil
+  for id, waitTime in pairs(self.recent) do
+    self.recent[id] = waitTime > dt and waitTime - dt or nil
   end
 
   local victims = {}
-  local p = findPlayer()
-  if p then victims[1] = p end
+  local player = findPlayer()
+  if player then victims[1] = player end
   if self.hurtsEnemies then
-    for _, o in ipairs(findAll("enemy")) do table.insert(victims, o) end
+    for _, enemy in ipairs(findAll("enemy")) do table.insert(victims, enemy) end
   end
 
-  for _, o in ipairs(victims) do
-    if o.alive and not self.recent[o.id] and isTouching(self, o) then
-      self.recent[o.id] = self.cooldown
-      hurt(o, self.power, self)
-      if o.alive and self.bounce > 0 then o:setVel(nil, self.bounce, nil) end
+  for _, victim in ipairs(victims) do
+    if victim.alive and not self.recent[victim.id] and isTouching(self, victim) then
+      self.recent[victim.id] = self.cooldown
+      -- hurt() calls victim:damage() if it exists
+      hurt(victim, self.power, self)
+      -- nil leaves the current horizontal (X and Z) velocity unchanged
+      if victim.alive and self.bounce > 0 then victim:setVel(nil, self.bounce, nil) end
       synth("hit")
     end
   end

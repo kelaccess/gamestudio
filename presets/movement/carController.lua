@@ -26,7 +26,9 @@ function CarController:init()
   self.slideX, self.slideZ = 0, 0
 end
 
+-- dt is the number of seconds since the last frame
 function CarController:update(dt)
+  -- move() returns left/right and forward/back input from -1 to 1
   local steer, pedal = move()
 
   if pedal > 0 then
@@ -35,20 +37,23 @@ function CarController:update(dt)
     local rate = self.speed > 0 and self.brakePower or self.acceleration
     self.speed = math.max(-self.reverseSpeed, self.speed + rate * pedal * dt)
   else
+    -- approach() moves speed toward 0 without overshooting
     self.speed = approach(self.speed, 0, self.drag * dt)
   end
+  -- btn("a") is true while Space is held
   if btn("a") then self.speed = approach(self.speed, 0, self.brakePower * dt) end
 
   -- turning depends on speed (and flips when reversing)
-  local amount = clamp(self.speed / 6, -1, 1)
-  self.ry = self.ry - steer * self.steering * amount * dt
+  local turnAmount = clamp(self.speed / 6, -1, 1)
+  self.ry = self.ry - steer * self.steering * turnAmount * dt
 
   -- velocity slowly catches up with the facing direction, so fast turns drift a little
-  local fx, _, fz = self:forward()
+  local forwardX, _, forwardZ = self:forward()
   local grip = btn("a") and self.grip * 0.25 or self.grip
-  local t = math.min(1, grip * dt)
-  self.slideX = lerp(self.slideX, fx * self.speed, t)
-  self.slideZ = lerp(self.slideZ, fz * self.speed, t)
+  local blend = math.min(1, grip * dt)
+  self.slideX = lerp(self.slideX, forwardX * self.speed, blend)
+  self.slideZ = lerp(self.slideZ, forwardZ * self.speed, blend)
+  -- nil in setVel keeps the current velocity on that axis (here, vertical gravity)
   self:setVel(self.slideX, nil, self.slideZ)
 end
 

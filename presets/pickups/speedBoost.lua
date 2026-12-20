@@ -12,14 +12,16 @@ local SpeedBoost = {}
 SpeedBoost.multiplier = 1.8
 SpeedBoost.duration = 5   -- seconds
 
-local function isPlayer(o)
-  return o ~= nil and (o.name == "player" or o.tag == "player")
+local function isPlayer(other)
+  return other ~= nil and (other.name == "player" or other.tag == "player")
 end
 
 function SpeedBoost:init()
+  -- Make this a trigger zone so the player walks through it instead of bouncing off.
   self:body("static", { sensor = true })
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function SpeedBoost:update(dt)
   if not self.player then
     self.ry = self.ry + 90 * dt
@@ -31,33 +33,34 @@ function SpeedBoost:update(dt)
   end
 end
 
-function SpeedBoost:onEnter(p)
-  if self.player or not isPlayer(p) then return end
-  self.player = p
+-- onEnter runs automatically when another object enters this trigger zone.
+function SpeedBoost:onEnter(player)
+  if self.player or not isPlayer(player) then return end
+  self.player = player
   self.timeLeft = self.duration
   self.visible = false
-  p.speedBoost = self.multiplier
-  if type(p.speed) == "number" then
-    self.oldSpeed = p.speed
-    p.speed = p.speed * self.multiplier
+  player.speedBoost = self.multiplier
+  if type(player.speed) == "number" then
+    self.oldSpeed = player.speed
+    player.speed = player.speed * self.multiplier
   end
-  synth("powerup")
+  synth("powerup") -- plays a built-in sound effect
 end
 
 function SpeedBoost:finish()
-  local p = self.player
-  if p.alive then
-    p.speedBoost = 1
-    if self.oldSpeed then p.speed = self.oldSpeed end
+  local player = self.player
+  if player.alive then
+    player.speedBoost = 1
+    if self.oldSpeed then player.speed = self.oldSpeed end
   end
   self:destroy()
 end
 
 function SpeedBoost:draw()
   if not self.player then return end
-  local w = screen()
-  text("SPEED", w - 70, 26, 12)
-  bar(w - 70, 38, 60, 5, self.timeLeft / self.duration, 12, 1)
+  local screenWidth = screen()
+  text("SPEED", screenWidth - 70, 26, 12)
+  bar(screenWidth - 70, 38, 60, 5, self.timeLeft / self.duration, 12, 1)
 end
 
 return SpeedBoost

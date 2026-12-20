@@ -32,55 +32,70 @@ local function hurt(target, amount, from)
 end
 
 local function watched(self)
-  local cx, cy, cz = cam.pos()
-  local fx, fy, fz = cam.forward()
-  local x, y, z = self:worldPos()
-  local dx, dy, dz = x - cx, y - cy, z - cz
-  local d = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.01)
-  return (dx * fx + dy * fy + dz * fz) / d > math.cos(math.rad(self.shyAngle))
+  local camX, camY, camZ = cam.pos()
+  local camDirX, camDirY, camDirZ = cam.forward()
+  -- worldPos() gives this ghost's actual position in the 3D scene
+  local ghostX, ghostY, ghostZ = self:worldPos()
+  local dirX, dirY, dirZ = ghostX - camX, ghostY - camY, ghostZ - camZ
+  local distance = math.max(math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ), 0.01)
+  local alignment = (dirX * camDirX + dirY * camDirY + dirZ * camDirZ) / distance
+  return alignment > math.cos(math.rad(self.shyAngle))
 end
 
 function Ghost:init()
-  self.t = rnd(6)
+  self.elapsedTime = rnd(6)
   self.hidden = 0
   self.alpha = 0.6
 end
 
+-- dt is the seconds passed since the last frame
 function Ghost:update(dt)
-  self.t = self.t + dt
-  local p = findPlayer()
-  if not p then return end
-  local px, py, pz = p:worldPos()
+  self.elapsedTime = self.elapsedTime + dt
+  local player = findPlayer()
+  if not player then return end
+  local playerX, playerY, playerZ = player:worldPos()
 
   if self.hidden > 0 then                    -- gone for a while, then pops up elsewhere
     self.hidden = self.hidden - dt
     if self.hidden <= 0 then
-      local a = rnd(math.pi * 2)
-      self:setPos(px + math.cos(a) * self.respawnDistance, py + self.hoverHeight, pz + math.sin(a) * self.respawnDistance)
+      local angle = rnd(math.pi * 2)
+      self:setPos(
+        playerX + math.cos(angle) * self.respawnDistance,
+        playerY + self.hoverHeight,
+        playerZ + math.sin(angle) * self.respawnDistance
+      )
       self.visible = true
     end
     return
   end
 
-  local shy = self.shy and watched(self)
-  self.alpha = approach(self.alpha, shy and 0.2 or 0.6, dt * 2)
-  if not shy then
-    local x, y, z = self:worldPos()
-    local dx, dy, dz = px - x, py + 0.3 - y, pz - z
-    local d = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.01)
+  local isWatched = self.shy and watched(self)
+  -- approach() smoothly moves a value toward a target by at most the step amount
+  self.alpha = approach(self.alpha, isWatched and 0.2 or 0.6, dt * 2)
+  if not isWatched then
+    local ghostX, ghostY, ghostZ = self:worldPos()
+    local dirX, dirY, dirZ = playerX - ghostX, playerY + 0.3 - ghostY, playerZ - ghostZ
+    local distance = math.max(math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ), 0.01)
     local step = self.speed * dt
-    self:move(dx / d * step, dy / d * step + math.sin(self.t * 3) * 0.3 * dt, dz / d * step)
-    self:lookAt(px, y, pz)
+    self:move(
+      dirX / distance * step,
+      dirY / distance * step + math.sin(self.elapsedTime * 3) * 0.3 * dt,
+      dirZ / distance * step
+    )
+    -- lookAt() rotates the ghost to face the player
+    self:lookAt(playerX, ghostY, playerZ)
   end
 
-  if self:dist(p) < 1 then
-    hurt(p, self.power, self)
+  -- dist() measures straight-line distance in metres to another object
+  if self:dist(player) < 1 then
+    hurt(player, self.power, self)
     synth{ wave = "sine", freq = 600, slide = -900, dur = 0.4, vol = 0.3, vibrato = 8 }
     self.visible = false
     self.hidden = self.respawnTime
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Ghost:damage(amount, from)
   if self.hidden > 0 then return end
   self.health = self.health - amount

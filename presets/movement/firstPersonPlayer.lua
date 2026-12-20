@@ -26,33 +26,39 @@ function FirstPersonPlayer:init()
   self.visible = false -- hide our own body so it does not block the view
 end
 
+-- dt is the number of seconds since the last frame
 function FirstPersonPlayer:update(dt)
+  -- mbtnp(1) is true on the single frame the left mouse button is clicked
   if mbtnp(1) and not mouseLocked() then lockMouse(true) end
 
   -- look around
   if mouseLocked() or pads() > 0 then
-    local dx, dy = look()
-    if self.invertY then dy = -dy end
-    self.yaw = self.yaw - dx * self.mouseSpeed
-    self.pitch = clamp(self.pitch - dy * self.mouseSpeed, -85, 85)
+    -- look() returns mouse or right-stick movement since the last frame
+    local lookX, lookY = look()
+    if self.invertY then lookY = -lookY end
+    self.yaw = self.yaw - lookX * self.mouseSpeed
+    self.pitch = clamp(self.pitch - lookY * self.mouseSpeed, -85, 85)
   end
   self.ry = self.yaw
 
-  -- walk relative to where we look
-  local mx, my = move()
+  -- walk relative to where we look; move() returns input from -1 to 1
+  local moveX, moveY = move()
   local yawRad = math.rad(self.yaw)
-  local fx, fz = -math.sin(yawRad), -math.cos(yawRad)
-  local rx, rz = math.cos(yawRad), -math.sin(yawRad)
+  local forwardX, forwardZ = -math.sin(yawRad), -math.cos(yawRad)
+  local rightX, rightZ = math.cos(yawRad), -math.sin(yawRad)
+  -- btn("b") is true while Shift is held
   local speed = btn("b") and self.runSpeed or self.speed
-  self:setVel((fx * my + rx * mx) * speed, nil, (fz * my + rz * mx) * speed)
+  -- nil in setVel keeps the current velocity on that axis
+  self:setVel((forwardX * moveY + rightX * moveX) * speed, nil, (forwardZ * moveY + rightZ * moveX) * speed)
 
+  -- btnp("a") is true on the single frame Space is pressed
   if btnp("a") and self:grounded() then
     self:setVel(nil, self.jumpPower, nil)
   end
 
   -- put the camera in our head
-  local x, y, z = self:worldPos()
-  cam.pos(x, y + self.eyeHeight, z)
+  local posX, posY, posZ = self:worldPos()
+  cam.pos(posX, posY + self.eyeHeight, posZ)
   cam.angles(self.yaw, self.pitch)
 end
 

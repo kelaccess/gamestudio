@@ -12,15 +12,17 @@ local Billboard = {}
 Billboard.uprightOnly = true   -- false = also tilts up and down toward the camera
 
 function Billboard:update(dt)
-  local cx, cy, cz = cam.pos()
+  local camX, camY, camZ = cam.pos()
   if self.uprightOnly then
-    local x, _, z = self:worldPos()
-    local dx, dz = cx - x, cz - z
-    if dx * dx + dz * dz > 0.0001 then
-      self.ry = math.deg(math.atan(-dx, -dz))
+    local posX, _, posZ = self:worldPos()
+    local offsetX, offsetZ = camX - posX, camZ - posZ
+    -- Skip turning when right on top of the camera to avoid jitter
+    if offsetX * offsetX + offsetZ * offsetZ > 0.0001 then
+      -- Convert the direction to the camera into a Y rotation angle (front faces -Z)
+      self.ry = math.deg(math.atan(-offsetX, -offsetZ))
     end
   else
-    self:lookAt(cx, cy, cz)
+    self:lookAt(camX, camY, camZ)
   end
 end
 

@@ -25,13 +25,14 @@ function SmokePuffs:init()
 end
 
 function SmokePuffs:update(dt)
+  -- dt is the seconds since the last frame
   self.spawnTimer = self.spawnTimer + dt * self.rate
   while self.spawnTimer >= 1 do
     self.spawnTimer = self.spawnTimer - 1
     if #self.puffs < self.maxPuffs then
-      local x, y, z = self:worldPos()
+      local posX, posY, posZ = self:worldPos()
       table.insert(self.puffs, {
-        obj = spawn("sphere", { x = x + rnd(0.3) - 0.15, y = y, z = z + rnd(0.3) - 0.15,
+        obj = spawn("sphere", { x = posX + rnd(0.3) - 0.15, y = posY, z = posZ + rnd(0.3) - 0.15,
                                 scale = self.startSize, color = self.smokeColor, alpha = 0.7 }),
         age = 0,
         drift = rnd(6.28),
@@ -39,18 +40,21 @@ function SmokePuffs:update(dt)
     end
   end
 
-  for i = #self.puffs, 1, -1 do
-    local p = self.puffs[i]
-    p.age = p.age + dt
-    local t = p.age / self.lifetime
-    if not p.obj.alive or t >= 1 then
-      if p.obj.alive then p.obj:destroy() end
-      table.remove(self.puffs, i)
+  -- Walk backwards so removing faded puffs does not skip items
+  for index = #self.puffs, 1, -1 do
+    local puff = self.puffs[index]
+    puff.age = puff.age + dt
+    local progress = puff.age / self.lifetime
+    if not puff.obj.alive or progress >= 1 then
+      if puff.obj.alive then puff.obj:destroy() end
+      table.remove(self.puffs, index)
     else
-      local wobble = math.sin(p.age * 2 + p.drift) * 0.3
-      p.obj:move((self.windX + wobble) * dt, self.riseSpeed * (1 - t * 0.5) * dt, self.windZ * dt)
-      p.obj.scale = lerp(self.startSize, self.endSize, t)
-      p.obj.alpha = 0.7 * (1 - t)
+      -- math.sin adds a gentle side-to-side sway between -0.3 and 0.3
+      local wobble = math.sin(puff.age * 2 + puff.drift) * 0.3
+      puff.obj:move((self.windX + wobble) * dt, self.riseSpeed * (1 - progress * 0.5) * dt, self.windZ * dt)
+      -- lerp grows the puff smoothly from startSize to endSize as it ages
+      puff.obj.scale = lerp(self.startSize, self.endSize, progress)
+      puff.obj.alpha = 0.7 * (1 - progress)
     end
   end
 end

@@ -35,33 +35,38 @@ end
 
 function Saw:init()
   self.startX, self.startZ = self.x, self.z
-  self.t = 0
+  self.elapsedTime = 0
   self.recent = {}
 end
 
+-- dt is the seconds passed since the last frame
 function Saw:update(dt)
-  self.t = self.t + dt
-  local spin = "r" .. self.spinAxis
-  self[spin] = (self[spin] + self.spinSpeed * dt) % 360
+  self.elapsedTime = self.elapsedTime + dt
+  local spinProp = "r" .. self.spinAxis
+  self[spinProp] = (self[spinProp] + self.spinSpeed * dt) % 360
 
-  local offset = (math.sin(self.t * self.travelSpeed * 2) * 0.5 + 0.5) * self.travel
+  local offset = (math.sin(self.elapsedTime * self.travelSpeed * 2) * 0.5 + 0.5) * self.travel
   if self.travelAxis == "z" then self.z = self.startZ + offset else self.x = self.startX + offset end
 
-  for id, t in pairs(self.recent) do
-    self.recent[id] = t > dt and t - dt or nil
+  for id, waitTime in pairs(self.recent) do
+    self.recent[id] = waitTime > dt and waitTime - dt or nil
   end
   local victims = findAll("enemy")
-  local p = findPlayer()
-  if p then table.insert(victims, p) end
-  local x, _, z = self:worldPos()
-  for _, o in ipairs(victims) do
-    if o ~= self and o.alive and not self.recent[o.id] and self:dist(o) < self.radius + 0.5 then
-      self.recent[o.id] = self.cooldown
-      local ox, _, oz = o:worldPos()
-      local dx, dz = ox - x, oz - z
-      local d = math.max(math.sqrt(dx * dx + dz * dz), 0.01)
-      hurt(o, self.power, self)
-      if o.alive then o:impulse(dx / d * self.knockback, self.knockback * 0.5, dz / d * self.knockback) end
+  local player = findPlayer()
+  if player then table.insert(victims, player) end
+  local sawX, _, sawZ = self:worldPos()
+  for _, victim in ipairs(victims) do
+    -- dist() measures straight-line distance in metres to another object
+    if victim ~= self and victim.alive and not self.recent[victim.id] and self:dist(victim) < self.radius + 0.5 then
+      self.recent[victim.id] = self.cooldown
+      local victimX, _, victimZ = victim:worldPos()
+      local dirX, dirZ = victimX - sawX, victimZ - sawZ
+      local distance = math.max(math.sqrt(dirX * dirX + dirZ * dirZ), 0.01)
+      hurt(victim, self.power, self)
+      -- impulse() gives a physics body a sudden push
+      if victim.alive then
+        victim:impulse(dirX / distance * self.knockback, self.knockback * 0.5, dirZ / distance * self.knockback)
+      end
       synth("hit")
     end
   end

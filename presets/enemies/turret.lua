@@ -33,20 +33,22 @@ local function hurt(target, amount, from)
   end
 end
 
+-- Moves each active bullet forward; dt is the seconds passed since the last frame.
 local function moveBullets(self, dt)
-  for i = #self.bullets, 1, -1 do
-    local b = self.bullets[i]
+  for index = #self.bullets, 1, -1 do
+    local bullet = self.bullets[index]
     local step = self.bulletSpeed * dt
-    local x, y, z = b.obj:pos()
-    local hit = raycast(x, y, z, b.dx, b.dy, b.dz, step)
+    local bulletX, bulletY, bulletZ = bullet.obj:pos()
+    -- raycast() checks if the line ahead hits a physics body
+    local hit = raycast(bulletX, bulletY, bulletZ, bullet.dirX, bullet.dirY, bullet.dirZ, step)
     if hit == self then hit = nil end
-    b.life = b.life - dt
-    if hit or b.life <= 0 or not b.obj.alive then
+    bullet.life = bullet.life - dt
+    if hit or bullet.life <= 0 or not bullet.obj.alive then
       hurt(hit, self.power, self)
-      b.obj:destroy()
-      table.remove(self.bullets, i)
+      bullet.obj:destroy()
+      table.remove(self.bullets, index)
     else
-      b.obj:setPos(x + b.dx * step, y + b.dy * step, z + b.dz * step)
+      bullet.obj:setPos(bulletX + bullet.dirX * step, bulletY + bullet.dirY * step, bulletZ + bullet.dirZ * step)
     end
   end
 end
@@ -56,34 +58,50 @@ function Turret:init()
   self.reload = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Turret:update(dt)
   self.reload = math.max(0, self.reload - dt)
-  local p = findPlayer()
-  if p and self:dist(p) < self.range then
-    local x, y, z = self:worldPos()
-    local px, py, pz = p:worldPos()
-    local want = math.deg(math.atan(x - px, z - pz))  -- the angle that faces the player
-    local diff = (want - self.ry + 180) % 360 - 180
-    self.ry = self.ry + clamp(diff, -self.turnSpeed * dt, self.turnSpeed * dt)
+  local player = findPlayer()
+  -- dist() measures straight-line distance in metres to another object
+  if player and self:dist(player) < self.range then
+    local turretX, turretY, turretZ = self:worldPos()
+    local playerX, playerY, playerZ = player:worldPos()
+    local targetYaw = math.deg(math.atan(turretX - playerX, turretZ - playerZ))  -- the angle that faces the player
+    local yawDiff = (targetYaw - self.ry + 180) % 360 - 180
+    self.ry = self.ry + clamp(yawDiff, -self.turnSpeed * dt, self.turnSpeed * dt)
 
-    if math.abs(diff) < self.aimAngle and self.reload <= 0 and #self.bullets < self.maxBullets then
+    if math.abs(yawDiff) < self.aimAngle and self.reload <= 0 and #self.bullets < self.maxBullets then
       self.reload = 1 / self.fireRate
-      local fx, _, fz = self:forward()
-      local mx, my, mz = x + fx, y, z + fz          -- muzzle just in front of the turret
-      local dx, dy, dz = px - mx, py - my, pz - mz
-      local len = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.01)
-      local b = spawn("sphere", { x = mx, y = my, z = mz, scale = 0.25, color = self.bulletColor, unlit = true })
-      table.insert(self.bullets, { obj = b, dx = dx / len, dy = dy / len, dz = dz / len, life = self.bulletLife })
+      local forwardX, _, forwardZ = self:forward()
+      local muzzleX, muzzleY, muzzleZ = turretX + forwardX, turretY, turretZ + forwardZ   -- muzzle just in front of the turret
+      local dirX, dirY, dirZ = playerX - muzzleX, playerY - muzzleY, playerZ - muzzleZ
+      local length = math.max(math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ), 0.01)
+      local bulletObj = spawn("sphere", {
+        x = muzzleX,
+        y = muzzleY,
+        z = muzzleZ,
+        scale = 0.25,
+        color = self.bulletColor,
+        unlit = true,
+      })
+      table.insert(self.bullets, {
+        obj = bulletObj,
+        dirX = dirX / length,
+        dirY = dirY / length,
+        dirZ = dirZ / length,
+        life = self.bulletLife,
+      })
       synth("laser")
     end
   end
   moveBullets(self, dt)
 end
 
+-- damage() is the standard function other scripts call to hurt this turret
 function Turret:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then
-    for _, b in ipairs(self.bullets) do b.obj:destroy() end
+    for _, bullet in ipairs(self.bullets) do bullet.obj:destroy() end
     synth("explode")
     self:destroy()
   end

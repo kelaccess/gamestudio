@@ -21,12 +21,14 @@ function FlickeringLight:init()
 end
 
 function FlickeringLight:update(dt)
+  -- dt is the seconds since the last frame
   self.flame = self.flame + dt * self.flickerSpeed
-  -- two wobbles at different speeds plus a little noise looks like fire
-  local f = math.sin(self.flame) * 0.5 + math.sin(self.flame * 2.7 + 1.3) * 0.35 + (rnd(0.3) - 0.15)
-  local power = math.max(0.05, self.brightness * (1 + f * self.flicker))
+  -- Two sine waves at different speeds plus a little noise mimics firelight
+  local wobble = math.sin(self.flame) * 0.5 + math.sin(self.flame * 2.7 + 1.3) * 0.35 + (rnd(0.3) - 0.15)
+  local power = math.max(0.05, self.brightness * (1 + wobble * self.flicker))
   self:light(self.lightColor, self.range, power)
-  self.emissive = clamp(0.6 + f * self.flicker, 0, 1)
+  -- clamp keeps the glow value safely between 0 and 1
+  self.emissive = clamp(0.6 + wobble * self.flicker, 0, 1)
 end
 
 return FlickeringLight

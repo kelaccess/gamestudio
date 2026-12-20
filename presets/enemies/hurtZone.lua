@@ -41,17 +41,19 @@ function HurtZone:onExit(other)
   self.inside[other.id] = nil
 end
 
+-- dt is the seconds passed since the last frame
 function HurtZone:update(dt)
   if self.glow then self.emissive = 0.4 + math.sin(time() * 4) * 0.3 end
-  for id, e in pairs(self.inside) do
-    if not e.obj.alive then
+  for id, entry in pairs(self.inside) do
+    if not entry.obj.alive then
       self.inside[id] = nil
     else
-      e.wait = e.wait - dt
-      if e.wait <= 0 then
-        e.wait = self.tick
-        if e.obj.damage or e.obj == findPlayer() then
-          hurt(e.obj, self.power, self)
+      entry.wait = entry.wait - dt
+      if entry.wait <= 0 then
+        entry.wait = self.tick
+        if entry.obj.damage or entry.obj == findPlayer() then
+          -- hurt() calls entry.obj:damage() if it exists
+          hurt(entry.obj, self.power, self)
           synth{ wave = "noise", freq = 200, dur = 0.1, vol = 0.2 }
         end
       end

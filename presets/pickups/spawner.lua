@@ -20,29 +20,30 @@ function Spawner:init()
 end
 
 function Spawner:makeOne()
-  local x, y, z = self:worldPos()
-  x = x + rnd(self.spread * 2) - self.spread
-  z = z + rnd(self.spread * 2) - self.spread
+  local spawnX, spawnY, spawnZ = self:worldPos()
+  spawnX = spawnX + rnd(self.spread * 2) - self.spread
+  spawnZ = spawnZ + rnd(self.spread * 2) - self.spread
   local template = self.templateName ~= "" and find(self.templateName) or nil
-  local o
+  local copy
   if template then
-    -- move the template to the spot, copy it, and put it back
-    -- (the copy's script init runs right away, so it sees the right position)
-    local tx, ty, tz = template:pos()
-    template:setPos(x, y, z)
-    o = template:clone()
-    template:setPos(tx, ty, tz)
-    o.visible = true
+    -- Move the template to the spawn spot, copy it, and put it back.
+    -- The copy's init runs immediately, so it sees the right starting position.
+    local templateX, templateY, templateZ = template:pos()
+    template:setPos(spawnX, spawnY, spawnZ)
+    copy = template:clone()
+    template:setPos(templateX, templateY, templateZ)
+    copy.visible = true
   else
-    o = spawn("sphere", { x = x, y = y, z = z, scale = 0.6, color = rnd(15) // 1 + 1, body = "dynamic" })
+    copy = spawn("sphere", { x = spawnX, y = spawnY, z = spawnZ, scale = 0.6, color = rnd(15) // 1 + 1, body = "dynamic" })
   end
-  table.insert(self.made, o)
+  table.insert(self.made, copy)
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Spawner:update(dt)
-  -- forget copies that were destroyed (collected, killed, fell in a kill zone ...)
-  for i = #self.made, 1, -1 do
-    if not self.made[i].alive then table.remove(self.made, i) end
+  -- Forget copies that were destroyed (collected, killed, fell in a kill zone, etc.).
+  for index = #self.made, 1, -1 do
+    if not self.made[index].alive then table.remove(self.made, index) end
   end
   self.timer = (self.timer or self.every) - dt
   if self.timer <= 0 then

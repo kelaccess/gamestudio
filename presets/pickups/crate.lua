@@ -17,52 +17,56 @@ Crate.pieceLife = 2     -- seconds before the pieces vanish
 Crate.dropScore = 0
 
 function Crate:init()
+  -- A dynamic body falls with gravity and can be pushed or slammed into.
   self:body("dynamic", { mass = 2 })
 end
 
-function Crate:damage(n)
+function Crate:damage(amount)
   if self.broken then return end
-  self.hp = (self.hp or self.hits) - (n or 1)
-  synth("hit")
+  self.hp = (self.hp or self.hits) - (amount or 1)
+  synth("hit") -- plays a built-in sound effect
   if self.hp <= 0 then self:shatter() end
 end
 
 function Crate:shatter()
   self.broken = true
   self.bits = {}
-  local x, y, z = self:worldPos()
-  local size = self.sx * 0.35
-  for i = 1, self.pieces do
-    local bit = spawn("cube", {
-      x = x + rnd(self.sx) - self.sx / 2, y = y + rnd(self.sy) - self.sy / 2, z = z + rnd(self.sz) - self.sz / 2,
-      scale = size, color = self.color, texture = self.texture, body = "dynamic",
+  local posX, posY, posZ = self:worldPos()
+  local pieceSize = self.sx * 0.35
+  for index = 1, self.pieces do
+    local piece = spawn("cube", {
+      x = posX + rnd(self.sx) - self.sx / 2, y = posY + rnd(self.sy) - self.sy / 2, z = posZ + rnd(self.sz) - self.sz / 2,
+      scale = pieceSize, color = self.color, texture = self.texture, body = "dynamic",
     })
-    bit:impulse(rnd(6) - 3, 3 + rnd(4), rnd(6) - 3)
-    self.bits[i] = bit
+    piece:impulse(rnd(6) - 3, 3 + rnd(4), rnd(6) - 3)
+    self.bits[index] = piece
   end
+  -- score is a global number shared across all scripts.
   if self.dropScore > 0 then score = (score or 0) + self.dropScore end
   synth("explode")
-  -- hide the crate and stop it colliding; it stays around to clean up the pieces
+  -- Hide the crate and turn it into a sensor so it stops colliding while waiting to clean up pieces.
   self.visible = false
   self:body("static", { sensor = true })
   self.timer = self.pieceLife
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Crate:update(dt)
   if self.broken then
     self.timer = self.timer - dt
     if self.timer <= 0 then
-      for _, bit in ipairs(self.bits) do
-        if bit.alive then bit:destroy() end
+      for _, piece in ipairs(self.bits) do
+        if piece.alive then piece:destroy() end
       end
       self:destroy()
     end
     return
   end
-  -- break when something fast slams into it (the crate falling on its own does not count)
+  -- Break when something fast slams into it (the crate falling on its own does not count).
   for _, other in ipairs(self:touching()) do
-    local vx, vy, vz = other:vel()
-    if math.sqrt(vx * vx + vy * vy + vz * vz) > self.breakSpeed then
+    local velX, velY, velZ = other:vel()
+    local impactSpeed = math.sqrt(velX * velX + velY * velY + velZ * velZ)
+    if impactSpeed > self.breakSpeed then
       self:shatter()
       return
     end

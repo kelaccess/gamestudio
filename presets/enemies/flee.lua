@@ -22,29 +22,33 @@ function Flee:init()
   self.homeX, self.homeZ = self.x, self.z
 end
 
+-- dt is the seconds passed since the last frame
 function Flee:update(dt)
-  local p = findPlayer()
-  if not p or self:dist(p) > self.scareRange then return end
+  local player = findPlayer()
+  -- dist() measures straight-line distance in metres to another object
+  if not player or self:dist(player) > self.scareRange then return end
 
-  local px, _, pz = p:worldPos()
-  local dx, dz = self.x - px, self.z - pz
-  local d = math.sqrt(dx * dx + dz * dz)
-  if d < 0.01 then dx, dz, d = 1, 0, 1 end
-  local nx = self.x + dx / d * self.speed * dt
-  local nz = self.z + dz / d * self.speed * dt
+  local playerX, _, playerZ = player:worldPos()
+  local dirX, dirZ = self.x - playerX, self.z - playerZ
+  local distance = math.sqrt(dirX * dirX + dirZ * dirZ)
+  if distance < 0.01 then dirX, dirZ, distance = 1, 0, 1 end
+  local nextX = self.x + dirX / distance * self.speed * dt
+  local nextZ = self.z + dirZ / distance * self.speed * dt
 
   -- keep inside the home circle (it slides along the edge when cornered)
-  local hx, hz = nx - self.homeX, nz - self.homeZ
-  local hd = math.sqrt(hx * hx + hz * hz)
-  if hd > self.homeRadius then
-    nx = self.homeX + hx / hd * self.homeRadius
-    nz = self.homeZ + hz / hd * self.homeRadius
+  local fromHomeX, fromHomeZ = nextX - self.homeX, nextZ - self.homeZ
+  local homeDistance = math.sqrt(fromHomeX * fromHomeX + fromHomeZ * fromHomeZ)
+  if homeDistance > self.homeRadius then
+    nextX = self.homeX + fromHomeX / homeDistance * self.homeRadius
+    nextZ = self.homeZ + fromHomeZ / homeDistance * self.homeRadius
   end
 
-  self:lookAt(nx + dx, self.y, nz + dz)
-  self.x, self.z = nx, nz
+  -- lookAt() rotates this object to face the way it is running
+  self:lookAt(nextX + dirX, self.y, nextZ + dirZ)
+  self.x, self.z = nextX, nextZ
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Flee:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then

@@ -15,8 +15,8 @@ Health.maxHealth = 100
 Health.hurtTime = 0.5   -- seconds of safety after a hit
 Health.showBar = true
 
-local function isPlayer(o)
-  return o.name == "player" or o.tag == "player"
+local function isPlayer(other)
+  return other.name == "player" or other.tag == "player"
 end
 
 function Health:init()
@@ -25,25 +25,26 @@ function Health:init()
   self.baseColor = self.color
 end
 
-function Health:damage(n)
+function Health:damage(amount)
   if self.safeTimer > 0 or self.health <= 0 then return end
-  self.health = math.max(self.health - (n or 1), 0)
+  self.health = math.max(self.health - (amount or 1), 0)
   self.safeTimer = self.hurtTime
   self.color = 0xff3030
-  synth("hit")
+  synth("hit") -- plays a built-in sound effect
   if self.health <= 0 then self:die() end
 end
 
-function Health:heal(n)
-  self.health = math.min(self.health + (n or 1), self.maxHealth)
+function Health:heal(amount)
+  self.health = math.min(self.health + (amount or 1), self.maxHealth)
 end
 
 function Health:die()
   if isPlayer(self) then
+    -- lives and respawnPoint are globals shared with Lives Counter and Checkpoint.
     if lives then lives = lives - 1 end
-    local r = respawnPoint
-    if r then
-      self:setPos(r.x, r.y, r.z)
+    local savedSpot = respawnPoint
+    if savedSpot then
+      self:setPos(savedSpot.x, savedSpot.y, savedSpot.z)
       self:setVel(0, 0, 0)
     end
     self.health = self.maxHealth
@@ -54,6 +55,7 @@ function Health:die()
   end
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Health:update(dt)
   if self.safeTimer > 0 then
     self.safeTimer = self.safeTimer - dt
@@ -63,9 +65,10 @@ end
 
 function Health:draw()
   if not self.showBar or self.health >= self.maxHealth then return end
-  local x, y, z = self:worldPos()
-  local sx, sy = worldToScreen(x, y + self.sy * 0.5 + 0.6, z)
-  if sx then bar(sx - 15, sy, 30, 4, self.health / self.maxHealth, 11, 8) end
+  local posX, posY, posZ = self:worldPos()
+  -- worldToScreen converts a 3D world point into 2D screen coordinates (nil if off-screen).
+  local screenX, screenY = worldToScreen(posX, posY + self.sy * 0.5 + 0.6, posZ)
+  if screenX then bar(screenX - 15, screenY, 30, 4, self.health / self.maxHealth, 11, 8) end
 end
 
 return Health

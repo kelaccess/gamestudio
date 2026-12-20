@@ -26,15 +26,18 @@ function FollowLamp:init()
 end
 
 function FollowLamp:update(dt)
+  -- dt is the seconds since the last frame
   self.floatTime = self.floatTime + dt
-  local who = find(self.target)
-  if not who then return end
-  local tx, ty, tz = who:worldPos()
-  ty = ty + self.offsetY + math.sin(self.floatTime * 2) * 0.15
-  local k = math.min(1, self.smooth * dt)
-  self.x = lerp(self.x, tx + self.offsetX, k)
-  self.y = lerp(self.y, ty, k)
-  self.z = lerp(self.z, tz + self.offsetZ, k)
+  local targetObj = find(self.target)
+  if not targetObj then return end
+  local targetX, targetY, targetZ = targetObj:worldPos()
+  -- math.sin makes a gentle floating wave between -1 and 1
+  targetY = targetY + self.offsetY + math.sin(self.floatTime * 2) * 0.15
+  -- lerp blends smoothly toward the target position each frame
+  local blend = math.min(1, self.smooth * dt)
+  self.x = lerp(self.x, targetX + self.offsetX, blend)
+  self.y = lerp(self.y, targetY, blend)
+  self.z = lerp(self.z, targetZ + self.offsetZ, blend)
 end
 
 return FollowLamp

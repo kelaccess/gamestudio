@@ -32,20 +32,22 @@ local function hurt(target, amount, from)
   end
 end
 
+-- Moves each active bullet forward; dt is the seconds passed since the last frame.
 local function moveBullets(self, dt)
-  for i = #self.bullets, 1, -1 do
-    local b = self.bullets[i]
+  for index = #self.bullets, 1, -1 do
+    local bullet = self.bullets[index]
     local step = self.bulletSpeed * dt
-    local x, y, z = b.obj:pos()
-    local hit = raycast(x, y, z, b.dx, b.dy, b.dz, step)
+    local bulletX, bulletY, bulletZ = bullet.obj:pos()
+    -- raycast() checks if the line ahead hits a physics body
+    local hit = raycast(bulletX, bulletY, bulletZ, bullet.dirX, bullet.dirY, bullet.dirZ, step)
     if hit == self then hit = nil end
-    b.life = b.life - dt
-    if hit or b.life <= 0 or not b.obj.alive then
+    bullet.life = bullet.life - dt
+    if hit or bullet.life <= 0 or not bullet.obj.alive then
       hurt(hit, self.power, self)
-      b.obj:destroy()
-      table.remove(self.bullets, i)
+      bullet.obj:destroy()
+      table.remove(self.bullets, index)
     else
-      b.obj:setPos(x + b.dx * step, y + b.dy * step, z + b.dz * step)
+      bullet.obj:setPos(bulletX + bullet.dirX * step, bulletY + bullet.dirY * step, bulletZ + bullet.dirZ * step)
     end
   end
 end
@@ -53,51 +55,71 @@ end
 function Shooter:init()
   self.bullets = {}
   self.reload = 1
-  self.vx, self.vy, self.vz = 0, 0, 0     -- the player's measured velocity
+  self.velX, self.velY, self.velZ = 0, 0, 0     -- the player's measured velocity
 end
 
+-- dt is the seconds passed since the last frame
 function Shooter:update(dt)
   moveBullets(self, dt)
   self.reload = self.reload - dt
-  local p = findPlayer()
-  if not p or dt <= 0 then return end
+  local player = findPlayer()
+  if not player or dt <= 0 then return end
 
   -- measure how fast the player moves (works with or without a physics body)
-  local px, py, pz = p:worldPos()
+  -- worldPos() gives the player's actual position in the 3D scene
+  local playerX, playerY, playerZ = player:worldPos()
   if self.lastX then
-    local k = math.min(1, dt * 8)
-    self.vx = lerp(self.vx, (px - self.lastX) / dt, k)
-    self.vy = lerp(self.vy, (py - self.lastY) / dt, k)
-    self.vz = lerp(self.vz, (pz - self.lastZ) / dt, k)
+    local blend = math.min(1, dt * 8)
+    self.velX = lerp(self.velX, (playerX - self.lastX) / dt, blend)
+    self.velY = lerp(self.velY, (playerY - self.lastY) / dt, blend)
+    self.velZ = lerp(self.velZ, (playerZ - self.lastZ) / dt, blend)
   end
-  self.lastX, self.lastY, self.lastZ = px, py, pz
-  if self:dist(p) > self.range then return end
+  self.lastX, self.lastY, self.lastZ = playerX, playerY, playerZ
+  -- dist() measures straight-line distance in metres to another object
+  if self:dist(player) > self.range then return end
 
   -- guess the flight time, then where the player will be by then (twice, to refine it)
-  local x, y, z = self:worldPos()
-  local ax, ay, az = px, py, pz
+  local shooterX, shooterY, shooterZ = self:worldPos()
+  local aimX, aimY, aimZ = playerX, playerY, playerZ
   for _ = 1, 2 do
-    local t = math.sqrt((ax - x) ^ 2 + (ay - y) ^ 2 + (az - z) ^ 2) / self.bulletSpeed * self.lead
-    ax, ay, az = px + self.vx * t, py + math.max(self.vy, 0) * t, pz + self.vz * t
+    local flightTime = math.sqrt((aimX - shooterX) ^ 2 + (aimY - shooterY) ^ 2 + (aimZ - shooterZ) ^ 2) / self.bulletSpeed * self.lead
+    aimX = playerX + self.velX * flightTime
+    aimY = playerY + math.max(self.velY, 0) * flightTime
+    aimZ = playerZ + self.velZ * flightTime
   end
-  self:lookAt(ax, y, az)
+  -- lookAt() rotates the shooter to face the predicted aim point
+  self:lookAt(aimX, shooterY, aimZ)
 
   if self.reload <= 0 and #self.bullets < self.maxBullets then
     self.reload = 1 / self.fireRate
-    local fx, _, fz = self:forward()
-    local mx, my, mz = x + fx, y, z + fz
-    local dx, dy, dz = ax - mx, ay - my, az - mz
-    local len = math.max(math.sqrt(dx * dx + dy * dy + dz * dz), 0.01)
-    local b = spawn("sphere", { x = mx, y = my, z = mz, scale = 0.2, color = self.bulletColor, unlit = true })
-    table.insert(self.bullets, { obj = b, dx = dx / len, dy = dy / len, dz = dz / len, life = self.bulletLife })
+    local forwardX, _, forwardZ = self:forward()
+    local muzzleX, muzzleY, muzzleZ = shooterX + forwardX, shooterY, shooterZ + forwardZ
+    local dirX, dirY, dirZ = aimX - muzzleX, aimY - muzzleY, aimZ - muzzleZ
+    local length = math.max(math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ), 0.01)
+    local bulletObj = spawn("sphere", {
+      x = muzzleX,
+      y = muzzleY,
+      z = muzzleZ,
+      scale = 0.2,
+      color = self.bulletColor,
+      unlit = true,
+    })
+    table.insert(self.bullets, {
+      obj = bulletObj,
+      dirX = dirX / length,
+      dirY = dirY / length,
+      dirZ = dirZ / length,
+      life = self.bulletLife,
+    })
     synth("laser", { freq = 900 })
   end
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Shooter:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then
-    for _, b in ipairs(self.bullets) do b.obj:destroy() end
+    for _, bullet in ipairs(self.bullets) do bullet.obj:destroy() end
     synth("explode")
     self:destroy()
   end

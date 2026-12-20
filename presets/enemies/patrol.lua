@@ -29,11 +29,18 @@ function Patrol:init()
   self.hitCooldown = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Patrol:update(dt)
   self.hitCooldown = math.max(0, self.hitCooldown - dt)
-  local p = findPlayer()
-  if p and self.hitCooldown <= 0 and self:dist(p) < 1.2 then
-    if p.damage then p:damage(self.power, self) else p.health = (p.health or 3) - self.power end
+  local player = findPlayer()
+  -- dist() measures straight-line distance in metres to another object
+  if player and self.hitCooldown <= 0 and self:dist(player) < 1.2 then
+    -- damage() is the standard function used to hurt an object with health
+    if player.damage then
+      player:damage(self.power, self)
+    else
+      player.health = (player.health or 3) - self.power
+    end
     self.hitCooldown = 1
   end
 
@@ -49,13 +56,19 @@ function Patrol:update(dt)
   end
 
   local offset = self.progress * self.distance
-  local nx, nz = self.startX, self.startZ
-  local fx, fz = 0, 0
-  if self.axis == "z" then nz, fz = nz + offset, self.heading else nx, fx = nx + offset, self.heading end
-  self.x, self.z = nx, nz
-  self:lookAt(nx + fx, self.y, nz + fz)
+  local nextX, nextZ = self.startX, self.startZ
+  local dirX, dirZ = 0, 0
+  if self.axis == "z" then
+    nextZ, dirZ = nextZ + offset, self.heading
+  else
+    nextX, dirX = nextX + offset, self.heading
+  end
+  self.x, self.z = nextX, nextZ
+  -- lookAt() rotates this enemy to face the direction it is walking
+  self:lookAt(nextX + dirX, self.y, nextZ + dirZ)
 end
 
+-- damage() is the standard function other scripts call to hurt this enemy
 function Patrol:damage(amount, from)
   self.health = self.health - amount
   if self.health <= 0 then

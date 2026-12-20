@@ -25,75 +25,96 @@ local function findPlayer()
   return find("player") or findAll("player")[1]
 end
 
-local function canSee(self, p)
-  local x, y, z = self:worldPos()
-  y = y + self.eyeHeight
-  local px, py, pz = p:worldPos()
-  local dx, dy, dz = px - x, py - y, pz - z
-  local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-  if d > self.viewRange or d < 0.01 then return false end
-  local fx, _, fz = self:forward()
-  local fl, hl = math.sqrt(fx * fx + fz * fz), math.sqrt(dx * dx + dz * dz)
-  if fl > 0.01 and hl > 0.01 and (fx * dx + fz * dz) / (fl * hl) < math.cos(math.rad(self.viewAngle / 2)) then
-    return false
+local function canSee(self, player)
+  local eyeX, eyeY, eyeZ = self:worldPos()
+  eyeY = eyeY + self.eyeHeight
+  local playerX, playerY, playerZ = player:worldPos()
+  local dirX, dirY, dirZ = playerX - eyeX, playerY - eyeY, playerZ - eyeZ
+  local distance = math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ)
+  if distance > self.viewRange or distance < 0.01 then return false end
+  local forwardX, _, forwardZ = self:forward()
+  local forwardLen = math.sqrt(forwardX * forwardX + forwardZ * forwardZ)
+  local flatDist = math.sqrt(dirX * dirX + dirZ * dirZ)
+  if forwardLen > 0.01 and flatDist > 0.01 then
+    local alignment = (forwardX * dirX + forwardZ * dirZ) / (forwardLen * flatDist)
+    if alignment < math.cos(math.rad(self.viewAngle / 2)) then
+      return false
+    end
   end
-  local s = 0.7   -- start the ray outside our own body
-  local hit = raycast(x + dx / d * s, y + dy / d * s, z + dz / d * s, dx / d, dy / d, dz / d, d)
-  return hit == nil or hit == p
+  local startOffset = 0.7   -- start the ray outside our own body
+  -- raycast() checks if a wall blocks the line of sight to the player
+  local hit = raycast(
+    eyeX + dirX / distance * startOffset,
+    eyeY + dirY / distance * startOffset,
+    eyeZ + dirZ / distance * startOffset,
+    dirX / distance,
+    dirY / distance,
+    dirZ / distance,
+    distance
+  )
+  return hit == nil or hit == player
 end
 
 function Sentry:init()
   self.baseRy = self.ry
   self.baseColor = self.color
-  self.t = 0
+  self.elapsedTime = 0
   self.alarm = 0          -- time left before it calms down
 end
 
+-- dt is the seconds passed since the last frame
 function Sentry:update(dt)
-  self.t = self.t + dt
-  local p = findPlayer()
-  local sees = p and canSee(self, p)
+  self.elapsedTime = self.elapsedTime + dt
+  local player = findPlayer()
+  local sees = player and canSee(self, player)
 
   if sees then
     if self.alarm <= 0 then
       synth("blip", { freq = 1400 })
-      for _, o in ipairs(findAll("enemy")) do
-        if o ~= self and self:dist(o) < self.alertRadius then
-          o.alerted = true
-          if o.alert then o:alert(self) end
+      for _, ally in ipairs(findAll("enemy")) do
+        -- dist() measures straight-line distance in metres to another object
+        if ally ~= self and self:dist(ally) < self.alertRadius then
+          ally.alerted = true
+          if ally.alert then ally:alert(self) end
         end
       end
     end
     self.alarm = self.forgetTime
-    local px, _, pz = p:worldPos()
-    self:lookAt(px, self.y, pz)
+    local playerX, _, playerZ = player:worldPos()
+    -- lookAt() rotates the sentry to face the player
+    self:lookAt(playerX, self.y, playerZ)
     self.color = self.alarmColor
   elseif self.alarm > 0 then
     self.alarm = self.alarm - dt
     if self.alarm <= 0 then
       self.color = self.baseColor
-      self.t = 0
+      self.elapsedTime = 0
     end
   else
-    self.ry = self.baseRy + math.sin(self.t * self.scanSpeed) * self.scanAngle
+    self.ry = self.baseRy + math.sin(self.elapsedTime * self.scanSpeed) * self.scanAngle
   end
   self.seesPlayer = sees or false
 end
 
 function Sentry:draw()
-  local x, y, z = self:worldPos()
-  local sx, sy = worldToScreen(x, y + 1.2, z)
-  if sx and self.alarm > 0 then
-    text(self.seesPlayer and "!" or "?", sx, sy, self.seesPlayer and 8 or 10, nil, "center")
+  local posX, posY, posZ = self:worldPos()
+  -- worldToScreen() converts a 3D point into 2D screen pixel coordinates
+  local iconX, iconY = worldToScreen(posX, posY + 1.2, posZ)
+  if iconX and self.alarm > 0 then
+    text(self.seesPlayer and "!" or "?", iconX, iconY, self.seesPlayer and 8 or 10, nil, "center")
   end
-  if not (self.showCone and sx) then return end
-  local fx, _, fz = self:forward()
-  local a = math.atan(fz, fx)
-  local half = math.rad(self.viewAngle / 2)
-  local ex, ey = worldToScreen(x, y, z)
-  for _, side in ipairs({ -half, half }) do
-    local cx, cy = worldToScreen(x + math.cos(a + side) * self.viewRange, y, z + math.sin(a + side) * self.viewRange)
-    if ex and cx then line(ex, ey, cx, cy, 10, 1) end
+  if not (self.showCone and iconX) then return end
+  local forwardX, _, forwardZ = self:forward()
+  local baseAngle = math.atan(forwardZ, forwardX)
+  local halfCone = math.rad(self.viewAngle / 2)
+  local originX, originY = worldToScreen(posX, posY, posZ)
+  for _, sideOffset in ipairs({ -halfCone, halfCone }) do
+    local edgeX, edgeY = worldToScreen(
+      posX + math.cos(baseAngle + sideOffset) * self.viewRange,
+      posY,
+      posZ + math.sin(baseAngle + sideOffset) * self.viewRange
+    )
+    if originX and edgeX then line(originX, originY, edgeX, edgeY, 10, 1) end
   end
 end
 

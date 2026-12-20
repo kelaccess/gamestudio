@@ -33,16 +33,22 @@ local function hurt(target, amount, from)
 end
 
 local function explode(self)
-  local x, y, z = self:worldPos()
+  local missileX, missileY, missileZ = self:worldPos()
   synth("explode")
-  for _, o in ipairs(findAll()) do
-    if o ~= self and o ~= self.owner and o.alive then
-      local d = o:dist(x, y, z)
-      if d < self.blastRadius then
-        local ox, oy, oz = o:worldPos()
-        local k = self.blastForce * (1 - d / self.blastRadius) / math.max(d, 0.1)
-        o:impulse((ox - x) * k, (oy - y) * k + self.blastForce * 0.5, (oz - z) * k)
-        hurt(o, self.power, self)
+  for _, other in ipairs(findAll()) do
+    if other ~= self and other ~= self.owner and other.alive then
+      -- dist() measures straight-line distance in metres from the object to a point
+      local distance = other:dist(missileX, missileY, missileZ)
+      if distance < self.blastRadius then
+        local otherX, otherY, otherZ = other:worldPos()
+        local pushScale = self.blastForce * (1 - distance / self.blastRadius) / math.max(distance, 0.1)
+        -- impulse() gives a physics body a sudden push
+        other:impulse(
+          (otherX - missileX) * pushScale,
+          (otherY - missileY) * pushScale + self.blastForce * 0.5,
+          (otherZ - missileZ) * pushScale
+        )
+        hurt(other, self.power, self)
       end
     end
   end
@@ -54,30 +60,35 @@ function Missile:init()
   self.emissive = 0.5
 end
 
+-- dt is the seconds passed since the last frame
 function Missile:update(dt)
   self.age = self.age + dt
   if self.age > self.lifetime then return explode(self) end
 
-  local x, y, z = self:worldPos()
-  local fx, fy, fz = self:forward()
-  local t = self.target
-  if not (t and t.alive) then t = findPlayer() end
-  if t then
-    local tx, ty, tz = t:worldPos()
-    local dx, dy, dz = tx - x, ty - y, tz - z
-    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-    if d < 0.7 then return explode(self) end
+  local posX, posY, posZ = self:worldPos()
+  local dirX, dirY, dirZ = self:forward()
+  local target = self.target
+  if not (target and target.alive) then target = findPlayer() end
+  if target then
+    local targetX, targetY, targetZ = target:worldPos()
+    local toTargetX, toTargetY, toTargetZ = targetX - posX, targetY - posY, targetZ - posZ
+    local distance = math.sqrt(toTargetX * toTargetX + toTargetY * toTargetY + toTargetZ * toTargetZ)
+    if distance < 0.7 then return explode(self) end
     -- bend the flight direction a little toward the target each frame
-    local k = math.min(1, self.turnRate * dt)
-    fx, fy, fz = fx + (dx / d - fx) * k, fy + (dy / d - fy) * k, fz + (dz / d - fz) * k
-    self:lookAt(x + fx, y + fy, z + fz)
-    fx, fy, fz = self:forward()
+    local turnAmount = math.min(1, self.turnRate * dt)
+    dirX = dirX + (toTargetX / distance - dirX) * turnAmount
+    dirY = dirY + (toTargetY / distance - dirY) * turnAmount
+    dirZ = dirZ + (toTargetZ / distance - dirZ) * turnAmount
+    -- lookAt() rotates the missile to face the new flight direction
+    self:lookAt(posX + dirX, posY + dirY, posZ + dirZ)
+    dirX, dirY, dirZ = self:forward()
   end
 
   local step = self.speed * dt
-  local hit = raycast(x, y, z, fx, fy, fz, step)
+  -- raycast() checks if the line ahead hits a physics body
+  local hit = raycast(posX, posY, posZ, dirX, dirY, dirZ, step)
   if hit and hit ~= self and hit ~= self.owner then return explode(self) end
-  self:move(fx * step, fy * step, fz * step)
+  self:move(dirX * step, dirY * step, dirZ * step)
 end
 
 return Missile

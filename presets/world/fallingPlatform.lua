@@ -23,14 +23,15 @@ end
 
 function FallingPlatform:somethingOnTop()
   for _, other in ipairs(self:touching()) do
-    local _, oy = other:worldPos()
-    local match = self.onlyFor == "" or other.name == self.onlyFor or other.tag == self.onlyFor
-    if match and oy > self.y then return true end
+    local _, otherY = other:worldPos()
+    local matchesFilter = self.onlyFor == "" or other.name == self.onlyFor or other.tag == self.onlyFor
+    if matchesFilter and otherY > self.y then return true end
   end
   return false
 end
 
 function FallingPlatform:update(dt)
+  -- dt is the seconds since the last frame
   self.timer = self.timer + dt
   if self.state == "idle" then
     if self:somethingOnTop() then

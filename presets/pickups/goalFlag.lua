@@ -12,49 +12,52 @@ Goal.nextScene = ""     -- "" = the scene after this one in the list
 Goal.delay = 1.5        -- seconds to celebrate before switching
 Goal.winText = "You win!"
 
-local function isPlayer(o)
-  return o ~= nil and (o.name == "player" or o.tag == "player")
+local function isPlayer(other)
+  return other ~= nil and (other.name == "player" or other.tag == "player")
 end
 
-local function sceneAfter(current)
-  local list = scenes()
-  for i, name in ipairs(list) do
-    if name == current then return list[i + 1] end
+local function sceneAfter(currentScene)
+  local sceneList = scenes()
+  for index, sceneName in ipairs(sceneList) do
+    if sceneName == currentScene then return sceneList[index + 1] end
   end
   return nil
 end
 
 function Goal:init()
+  -- Make this a trigger zone so the player walks through it instead of bouncing off.
   self:body("static", { sensor = true })
 end
 
-function Goal:onEnter(p)
-  if self.reached or not isPlayer(p) then return end
+-- onEnter runs automatically when another object enters this trigger zone.
+function Goal:onEnter(player)
+  if self.reached or not isPlayer(player) then return end
   self.reached = true
   self.timer = self.delay
-  local wanted = self.nextScene ~= "" and self.nextScene or sceneAfter(scene())
-  -- only use it if that scene really exists
-  for _, name in ipairs(scenes()) do
-    if name == wanted then self.target = wanted end
+  local nextSceneName = self.nextScene ~= "" and self.nextScene or sceneAfter(scene())
+  -- Only use the target scene if it actually exists in the project.
+  for _, sceneName in ipairs(scenes()) do
+    if sceneName == nextSceneName then self.target = nextSceneName end
   end
-  synth("powerup")
+  synth("powerup") -- plays a built-in sound effect
 end
 
+-- dt (delta time) is the seconds since the last frame.
 function Goal:update(dt)
   self.ry = self.ry + 30 * dt
   if not self.reached or not self.target then return end
   self.timer = self.timer - dt
   if self.timer <= 0 then
     self.reached = false
-    go(self.target)
+    go(self.target) -- loads the next scene by name
   end
 end
 
 function Goal:draw()
   if not self.reached then return end
-  local w, h = screen()
-  local msg = self.target and "Level complete!" or self.winText
-  text(msg, w / 2, h / 2 - 10, 10, textSize() * 2, "center")
+  local screenWidth, screenHeight = screen()
+  local message = self.target and "Level complete!" or self.winText
+  text(message, screenWidth / 2, screenHeight / 2 - 10, 10, textSize() * 2, "center")
 end
 
 return Goal

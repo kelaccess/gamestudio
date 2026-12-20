@@ -27,13 +27,14 @@ function Fire:init()
 end
 
 function Fire:update(dt)
-  local x, y, z = self:worldPos()
+  local posX, posY, posZ = self:worldPos()
+  -- dt is the seconds since the last frame
   self.spawnTimer = self.spawnTimer + dt * self.rate
   while self.spawnTimer >= 1 do
     self.spawnTimer = self.spawnTimer - 1
     if #self.flames < self.maxFlames then
       table.insert(self.flames, {
-        obj = spawn("cube", { x = x + rnd(self.width) - self.width / 2, y = y, z = z + rnd(self.width) - self.width / 2,
+        obj = spawn("cube", { x = posX + rnd(self.width) - self.width / 2, y = posY, z = posZ + rnd(self.width) - self.width / 2,
                               scale = self.size, color = flameColors[1], unlit = true, emissive = 1, ry = rnd(90) }),
         age = 0,
         life = self.lifetime * (0.6 + rnd(0.6)),
@@ -41,23 +42,25 @@ function Fire:update(dt)
     end
   end
 
-  for i = #self.flames, 1, -1 do
-    local f = self.flames[i]
-    f.age = f.age + dt
-    local t = f.age / f.life
-    if not f.obj.alive or t >= 1 then
-      if f.obj.alive then f.obj:destroy() end
-      table.remove(self.flames, i)
+  -- Walk backwards so removing expired flames does not skip items
+  for index = #self.flames, 1, -1 do
+    local flame = self.flames[index]
+    flame.age = flame.age + dt
+    local progress = flame.age / flame.life
+    if not flame.obj.alive or progress >= 1 then
+      if flame.obj.alive then flame.obj:destroy() end
+      table.remove(self.flames, index)
     else
-      -- pull flames toward the middle as they rise, like a real flame tip
-      local fx, _, fz = f.obj:pos()
-      f.obj:move((x - fx) * 2 * dt, self.riseSpeed * dt, (z - fz) * 2 * dt)
-      f.obj.scale = self.size * (1 - t)
-      f.obj.color = flameColors[math.min(#flameColors, 1 + flr(t * #flameColors))]
+      -- Pull flames toward the center as they rise, like a real flame tip
+      local flameX, _, flameZ = flame.obj:pos()
+      flame.obj:move((posX - flameX) * 2 * dt, self.riseSpeed * dt, (posZ - flameZ) * 2 * dt)
+      flame.obj.scale = self.size * (1 - progress)
+      flame.obj.color = flameColors[math.min(#flameColors, 1 + flr(progress * #flameColors))]
     end
   end
 
   if self.giveLight then
+    -- time() returns total seconds since the game started; math.sin creates a smooth flicker wave
     self:light(0xff8a30, 10, 1.3 + math.sin(time() * 13) * 0.2 + rnd(0.3))
   end
   if self.crackle then

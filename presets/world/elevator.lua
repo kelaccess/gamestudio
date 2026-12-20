@@ -22,28 +22,30 @@ end
 
 function Elevator:hasRider()
   for _, other in ipairs(self:touching()) do
-    local _, oy = other:worldPos()
-    local match = self.onlyFor == "" or other.name == self.onlyFor or other.tag == self.onlyFor
-    if match and oy > self.y then return true end
+    local _, otherY = other:worldPos()
+    local matchesFilter = self.onlyFor == "" or other.name == self.onlyFor or other.tag == self.onlyFor
+    if matchesFilter and otherY > self.y then return true end
   end
   return false
 end
 
 function Elevator:update(dt)
-  local target = self.bottomY
+  local targetY = self.bottomY
   if self:hasRider() then
     self.emptyTimer = 0
-    target = self.bottomY + self.height
+    targetY = self.bottomY + self.height
   else
+    -- dt is the seconds since the last frame
     self.emptyTimer = self.emptyTimer + dt
     if self.emptyTimer < self.waitAtTop and self.y > self.bottomY then
-      target = self.y   -- hold still for a moment
+      targetY = self.y   -- hold still for a moment before going back down
     end
   end
-  local newY = approach(self.y, target, self.speed * dt)
-  local moving = newY ~= self.y
-  if moving and not self.wasMoving then synth({ wave = "tri", freq = 180, dur = 0.12, vol = 0.2 }) end
-  self.wasMoving = moving
+  -- approach moves smoothly toward targetY without overshooting it
+  local newY = approach(self.y, targetY, self.speed * dt)
+  local isMoving = newY ~= self.y
+  if isMoving and not self.wasMoving then synth({ wave = "tri", freq = 180, dur = 0.12, vol = 0.2 }) end
+  self.wasMoving = isMoving
   self.y = newY
 end
 

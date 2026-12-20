@@ -27,6 +27,7 @@ function TopDownCamera:findTarget()
   return self.target
 end
 
+-- dt is the number of seconds since the last frame
 function TopDownCamera:update(dt)
   local target = self:findTarget()
   if not target then return end
@@ -37,10 +38,13 @@ function TopDownCamera:update(dt)
   end
 
   -- slide the point we look at toward the player, then hang the camera above it
-  local tx, ty, tz = target:worldPos()
-  if not self.lookX then self.lookX, self.lookY, self.lookZ = tx, ty, tz end
-  local t = 1 - math.exp(-self.smoothness * dt)
-  self.lookX, self.lookY, self.lookZ = lerp(self.lookX, tx, t), lerp(self.lookY, ty, t), lerp(self.lookZ, tz, t)
+  local targetX, targetY, targetZ = target:worldPos()
+  if not self.lookX then self.lookX, self.lookY, self.lookZ = targetX, targetY, targetZ end
+  -- frame-rate-independent smoothing factor between 0 and 1
+  local blend = 1 - math.exp(-self.smoothness * dt)
+  self.lookX = lerp(self.lookX, targetX, blend)
+  self.lookY = lerp(self.lookY, targetY, blend)
+  self.lookZ = lerp(self.lookZ, targetZ, blend)
 
   -- a tiny tilt is always kept so the camera knows which way is "up the screen"
   local back = math.max(self.tilt, 0.01) * self.zoom

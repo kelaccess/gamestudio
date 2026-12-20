@@ -30,30 +30,38 @@ function Spawner:init()
   self.count = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Spawner:update(dt)
-  for i = #self.spawned, 1, -1 do
-    if not self.spawned[i].alive then table.remove(self.spawned, i) end
+  for index = #self.spawned, 1, -1 do
+    if not self.spawned[index].alive then table.remove(self.spawned, index) end
   end
   if self.totalLimit > 0 and self.count >= self.totalLimit then return end
   if #self.spawned >= self.maxAlive then return end
   if self.activeRange > 0 then
-    local p = findPlayer()
-    if not p or self:dist(p) > self.activeRange then return end
+    local player = findPlayer()
+    -- dist() measures straight-line distance in metres to another object
+    if not player or self:dist(player) > self.activeRange then return end
   end
 
   self.timer = self.timer - dt
   if self.timer > 0 then return end
   self.timer = self.every
 
-  local x, y, z = self:worldPos()
-  local a, r = rnd(math.pi * 2), rnd(self.spawnRadius)
-  local e = spawn(self.enemyShape, {
-    x = x + math.cos(a) * r, y = y + self.enemySize / 2, z = z + math.sin(a) * r,
-    scale = self.enemySize, color = self.enemyColor, tag = "enemy",
+  -- worldPos() gives the spawner's actual position in the 3D scene
+  local spawnerX, spawnerY, spawnerZ = self:worldPos()
+  local randomAngle = rnd(math.pi * 2)
+  local randomDist = rnd(self.spawnRadius)
+  local enemy = spawn(self.enemyShape, {
+    x = spawnerX + math.cos(randomAngle) * randomDist,
+    y = spawnerY + self.enemySize / 2,
+    z = spawnerZ + math.sin(randomAngle) * randomDist,
+    scale = self.enemySize,
+    color = self.enemyColor,
+    tag = "enemy",
     script = self.enemyScript ~= "" and self.enemyScript or nil,
     body = self.enemyBody,
   })
-  table.insert(self.spawned, e)
+  table.insert(self.spawned, enemy)
   self.count = self.count + 1
   synth("powerup", { vol = 0.3 })
 end

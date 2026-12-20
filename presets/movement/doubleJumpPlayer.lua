@@ -23,22 +23,27 @@ function DoubleJumpPlayer:init()
   self.flip = 0
 end
 
+-- dt is the number of seconds since the last frame
 function DoubleJumpPlayer:update(dt)
-  local mx, my = move()
-  local fx, _, fz = cam.forward()
-  local flat = math.sqrt(fx * fx + fz * fz)
-  if flat < 0.001 then fx, fz, flat = 0, -1, 1 end
-  fx, fz = fx / flat, fz / flat
-  local wantX, wantZ = fx * my - fz * mx, fz * my + fx * mx
+  -- move() returns left/right and forward/back input from -1 to 1
+  local moveX, moveY = move()
+  local forwardX, _, forwardZ = cam.forward()
+  local flatLength = math.sqrt(forwardX * forwardX + forwardZ * forwardZ)
+  if flatLength < 0.001 then forwardX, forwardZ, flatLength = 0, -1, 1 end
+  forwardX, forwardZ = forwardX / flatLength, forwardZ / flatLength
+  local wantX = forwardX * moveY - forwardZ * moveX
+  local wantZ = forwardZ * moveY + forwardX * moveX
 
+  -- nil in setVel keeps the current velocity on that axis
   self:setVel(wantX * self.speed, nil, wantZ * self.speed)
-  if math.abs(mx) + math.abs(my) > 0.1 then
+  if math.abs(moveX) + math.abs(moveY) > 0.1 then
     self.ry = math.deg(math.atan(-wantX, -wantZ))
   end
 
   local onGround = self:grounded()
   if onGround then self.jumpsLeft = self.airJumps end
 
+  -- btnp("a") is true on the single frame Space is pressed
   if btnp("a") then
     if onGround then
       self:setVel(nil, self.jumpPower, nil)

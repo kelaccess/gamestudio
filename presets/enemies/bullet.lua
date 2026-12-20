@@ -33,11 +33,14 @@ end
 
 -- Objects without a physics body are invisible to raycasts, so check them by distance.
 local function nearTarget(self)
-  local list = findAll(self.hitTag)
-  local p = findPlayer()
-  if p then table.insert(list, p) end
-  for _, o in ipairs(list) do
-    if o ~= self and o ~= self.owner and self:dist(o) < self.hitRadius then return o end
+  local targets = findAll(self.hitTag)
+  local player = findPlayer()
+  if player then table.insert(targets, player) end
+  for _, candidate in ipairs(targets) do
+    -- dist() measures straight-line distance in metres to another object
+    if candidate ~= self and candidate ~= self.owner and self:dist(candidate) < self.hitRadius then
+      return candidate
+    end
   end
 end
 
@@ -45,6 +48,7 @@ function Bullet:init()
   self.age = 0
 end
 
+-- dt is the seconds passed since the last frame
 function Bullet:update(dt)
   self.age = self.age + dt
   if self.age > self.lifetime then
@@ -52,10 +56,11 @@ function Bullet:update(dt)
     return
   end
 
-  local fx, fy, fz = self:forward()
+  local dirX, dirY, dirZ = self:forward()
   local step = self.speed * dt
-  local x, y, z = self:worldPos()
-  local hit = raycast(x, y, z, fx, fy, fz, step)
+  local bulletX, bulletY, bulletZ = self:worldPos()
+  -- raycast() checks if the line ahead hits a physics body
+  local hit = raycast(bulletX, bulletY, bulletZ, dirX, dirY, dirZ, step)
   if hit == self or (hit and hit == self.owner) then hit = nil end
   hit = hit or nearTarget(self)
   if hit then
@@ -63,7 +68,7 @@ function Bullet:update(dt)
     self:destroy()
     return
   end
-  self:move(fx * step, fy * step, fz * step)
+  self:move(dirX * step, dirY * step, dirZ * step)
 end
 
 return Bullet

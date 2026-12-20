@@ -19,12 +19,14 @@ function BouncePad:init()
 end
 
 function BouncePad:update(dt)
+  -- dt is the seconds since the last frame
   self.wait = self.wait - dt
   if self.wait <= 0 then
     local launched = false
     for _, other in ipairs(self:touching()) do
-      local _, oy = other:worldPos()
-      if oy > self.y then
+      local _, otherY = other:worldPos()
+      if otherY > self.y then
+        -- Passing nil keeps the object's X and Z velocity unchanged
         other:setVel(nil, self.power, nil)
         launched = true
       end
@@ -35,7 +37,7 @@ function BouncePad:update(dt)
       if self.sound then synth("jump", { freq = 180 }) end
     end
   end
-  -- a quick glow so you can see it fire
+  -- Fade out the flash glow smoothly
   self.flash = math.max(0, self.flash - dt * 5)
   self.emissive = self.flash * 0.6
 end

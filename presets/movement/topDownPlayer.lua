@@ -21,22 +21,26 @@ function TopDownPlayer:init()
   self.moveX, self.moveZ = 0, 0
 end
 
+-- dt is the number of seconds since the last frame
 function TopDownPlayer:update(dt)
-  local mx, my = move()
-  local len = math.sqrt(mx * mx + my * my)
-  if len > 1 then mx, my = mx / len, my / len end
+  -- move() returns left/right and forward/back input from -1 to 1
+  local moveX, moveY = move()
+  local length = math.sqrt(moveX * moveX + moveY * moveY)
+  if length > 1 then moveX, moveY = moveX / length, moveY / length end
 
-  local top = btn("b") and self.runSpeed or self.speed
+  -- btn("b") is true while Shift is held
+  local topSpeed = btn("b") and self.runSpeed or self.speed
   local step = self.acceleration * dt
-  self.moveX = approach(self.moveX, mx * top, step)
-  self.moveZ = approach(self.moveZ, -my * top, step)
+  self.moveX = approach(self.moveX, moveX * topSpeed, step)
+  self.moveZ = approach(self.moveZ, -moveY * topSpeed, step)
+  -- nil in setVel keeps the current vertical velocity (gravity)
   self:setVel(self.moveX, nil, self.moveZ)
 
   -- turn smoothly toward the direction we are moving
-  if len > 0.1 then
-    local want = math.deg(math.atan(-mx, my))
-    local diff = (want - self.ry + 540) % 360 - 180
-    self.ry = self.ry + diff * math.min(1, dt * self.turnSpeed)
+  if length > 0.1 then
+    local targetAngle = math.deg(math.atan(-moveX, moveY))
+    local angleDiff = (targetAngle - self.ry + 540) % 360 - 180
+    self.ry = self.ry + angleDiff * math.min(1, dt * self.turnSpeed)
   end
 end
 

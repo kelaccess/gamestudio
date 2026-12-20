@@ -18,13 +18,14 @@ TeleporterPad.keepSpeed = false     -- false = stop the traveller on arrival
 
 function TeleporterPad:onEnter(other)
   if self.onlyTag ~= "" and other.tag ~= self.onlyTag then return end
+  -- time() returns total elapsed play time in seconds
   if (other.teleportReady or 0) > time() then return end
 
   local goal = find(self.destination)
   if not goal or goal == self then return end
 
-  local x, y, z = goal:worldPos()
-  other:setPos(x, y + self.heightAbove, z)
+  local goalX, goalY, goalZ = goal:worldPos()
+  other:setPos(goalX, goalY + self.heightAbove, goalZ)
   if not self.keepSpeed then other:setVel(0, 0, 0) end
   other.teleportReady = time() + self.cooldown
   synth("powerup")
