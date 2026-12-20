@@ -563,6 +563,11 @@ impl Engine {
         self.lua.as_ref().map(|l| l.used_memory()).unwrap_or(0)
     }
 
+    /// Refreshes the cached copy of a model file the editor just re-saved (mesh and its texture).
+    pub fn reload_model_assets(&mut self, path: &Path) {
+        self.shared.borrow_mut().assets.reload_file(path);
+    }
+
     pub fn rescan(&mut self) {
         self.watch.clear();
         scan(&self.root, &mut self.watch, 0);

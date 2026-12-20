@@ -95,44 +95,43 @@ impl Assets {
         }
     }
 
+    /// Finds the model file behind a mesh name (`name`, `assets/name.obj`, ...) and its extension.
+    fn find_mesh_file(&self, name: &str) -> Result<(PathBuf, String), String> {
+        let ext = ext_of(name);
+        if !ext.is_empty() {
+            return Ok((self.resolve(name), ext));
+        }
+        let candidates = [
+            format!("assets/{name}.obj"),
+            format!("assets/{name}.glb"),
+            format!("assets/{name}.gltf"),
+            format!("{name}.obj"),
+        ];
+        for cand in &candidates {
+            let p = self.resolve(cand);
+            if p.exists() {
+                return Ok((p, ext_of(cand)));
+            }
+        }
+        Err(format!(
+            "unknown mesh '{name}' (use a primitive like \"cube\", a model name in assets/, or an .obj/.gltf/.glb file)"
+        ))
+    }
+
+    fn load_mesh_file(path: &Path, ext: &str, name: &str) -> Result<(MeshData, Option<RgbaImage>), String> {
+        match ext {
+            "obj" => mesh::load_obj(path).map_err(|e| format!("can't load mesh '{name}': {e}")),
+            "gltf" | "glb" => mesh::load_gltf(path).map_err(|e| format!("can't load mesh '{name}': {e}")),
+            _ => Err(format!("unknown mesh '{name}' (use a primitive like \"cube\" or an .obj/.gltf/.glb file)")),
+        }
+    }
+
     pub fn mesh(&mut self, name: &str) -> Result<MeshId, String> {
         if let Some(&id) = self.mesh_names.get(name) {
             return Ok(id);
         }
-        let ctx = |e: String| format!("can't load mesh '{name}': {e}");
-        let mut ext = ext_of(name);
-        let path = if ext.is_empty() {
-            let candidates = [
-                format!("assets/{name}.obj"),
-                format!("assets/{name}.glb"),
-                format!("assets/{name}.gltf"),
-                format!("{name}.obj"),
-            ];
-            let mut found = None;
-            for cand in &candidates {
-                let p = self.resolve(cand);
-                if p.exists() {
-                    ext = ext_of(cand);
-                    found = Some(p);
-                    break;
-                }
-            }
-            match found {
-                Some(p) => p,
-                None => {
-                    return Err(format!(
-                        "unknown mesh '{name}' (use a primitive like \"cube\", a model name in assets/, or an .obj/.gltf/.glb file)"
-                    ));
-                }
-            }
-        } else {
-            self.resolve(name)
-        };
-        let (data, tex) = match ext.as_str() {
-            "obj" => (mesh::load_obj(&path).map_err(ctx)?, None),
-            "gltf" | "glb" => mesh::load_gltf(&path).map_err(ctx)?,
-            _ => return Err(format!("unknown mesh '{name}' (use a primitive like \"cube\" or an .obj/.gltf/.glb file)")),
-        };
+        let (path, ext) = self.find_mesh_file(name)?;
+        let (data, tex) = Self::load_mesh_file(&path, &ext, name)?;
         let id = self.meshes.len();
         self.meshes.push(Arc::new(data));
         self.mesh_names.insert(name.to_string(), id);
@@ -142,6 +141,40 @@ impl Assets {
             self.mesh_textures.insert(id, tid);
         }
         Ok(id)
+    }
+
+    /// Re-reads an already cached model file in place (same mesh id) so a re-saved model shows up
+    /// without rebuilding the world. Does nothing for models that were never loaded.
+    pub fn reload_file(&mut self, path: &Path) {
+        let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let cached: Vec<(String, MeshId)> = self.mesh_names.iter().map(|(n, &i)| (n.clone(), i)).collect();
+        let mut changed = false;
+        for (name, id) in cached {
+            if id < mesh::PRIMITIVES.len() {
+                continue;
+            }
+            let Ok((p, ext)) = self.find_mesh_file(&name) else { continue };
+            if p.canonicalize().unwrap_or(p.clone()) != target {
+                continue;
+            }
+            let Ok((data, tex)) = Self::load_mesh_file(&p, &ext, &name) else { continue };
+            self.meshes[id] = Arc::new(data);
+            match (tex, self.mesh_textures.get(&id).copied()) {
+                (Some(img), Some(tid)) => self.textures[tid] = Arc::new(img),
+                (Some(img), None) => {
+                    self.mesh_textures.insert(id, self.textures.len());
+                    self.textures.push(Arc::new(img));
+                }
+                (None, Some(_)) => {
+                    self.mesh_textures.remove(&id);
+                }
+                (None, None) => {}
+            }
+            changed = true;
+        }
+        if changed {
+            self.generation += 1;
+        }
     }
 
     pub fn texture(&mut self, name: &str) -> Result<TexId, String> {

@@ -246,9 +246,20 @@ pub fn ramp() -> MeshData {
 }
 
 /// Loads a Wavefront OBJ file, merging all of its models into one mesh.
-pub fn load_obj(path: &Path) -> Result<MeshData, String> {
+/// Returns the first material's diffuse texture (`map_Kd`, relative to the OBJ), if it loads.
+pub fn load_obj(path: &Path) -> Result<(MeshData, Option<image::RgbaImage>), String> {
     let (models, materials) = tobj::load_obj(path, &tobj::GPU_LOAD_OPTIONS).map_err(|e| e.to_string())?;
     let materials = materials.unwrap_or_default();
+    let used_tex = models
+        .iter()
+        .filter_map(|m| m.mesh.material_id)
+        .filter_map(|id| materials.get(id))
+        .find_map(|mat| mat.diffuse_texture.clone().filter(|t| !t.is_empty()))
+        .or_else(|| materials.iter().find_map(|mat| mat.diffuse_texture.clone().filter(|t| !t.is_empty())));
+    let tex = used_tex.and_then(|name| {
+        let p = path.parent().unwrap_or(Path::new("")).join(name.replace('\\', "/"));
+        image::open(p).ok().map(|i| i.to_rgba8())
+    });
     let mut v = Vec::new();
     let mut idx = Vec::new();
     for m in models {
@@ -287,7 +298,7 @@ pub fn load_obj(path: &Path) -> Result<MeshData, String> {
     if v.is_empty() {
         return Err("OBJ file contains no geometry".into());
     }
-    Ok(MeshData::new(v, idx))
+    Ok((MeshData::new(v, idx), tex))
 }
 
 fn compute_normals(v: &mut [Vertex], indices: &[u32]) {

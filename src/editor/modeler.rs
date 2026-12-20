@@ -7,6 +7,9 @@ use glam::{vec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
+mod paint;
+use paint::{FaceTile, PaintState, PaintTool};
+
 const MAX_UNDO: usize = 32;
 const DEFAULT_MODEL_NAME: &str = "my_model";
 const SNAP_STEP: f32 = 0.25_f32;
@@ -17,6 +20,7 @@ enum EditMode {
     Vertex,
     Object,
     Sculpt,
+    Paint,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +92,11 @@ struct EditMesh {
     verts: Vec<Vec3>,
     /// Polygons (tris, quads, or n-gons) with CCW outward winding.
     faces: Vec<Vec<usize>>,
+    /// Per-face paint tile, parallel to `faces`. Never push/remove faces directly: use
+    /// `push_face_from`, `remove_face_at`, `retain_valid_faces` or `replace_faces_from` (see paint.rs).
+    face_paint: Vec<FaceTile>,
+    /// Edge length in texels of every face tile (8, 16 or 32).
+    tile_res: usize,
 }
 
 impl EditMesh {
@@ -115,7 +124,7 @@ impl EditMesh {
             vec![7, 6, 2, 3], // +Y top
             vec![0, 1, 5, 4], // -Y bottom
         ];
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn pyramid() -> Self {
@@ -133,7 +142,7 @@ impl EditMesh {
             vec![1, 0, 4],    // -Z back
             vec![0, 3, 4],    // -X left
         ];
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn cylinder(segments: usize) -> Self {
@@ -164,7 +173,7 @@ impl EditMesh {
         bottom.reverse();
         faces.push(top);
         faces.push(bottom);
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn sphere(segments: usize, rings: usize) -> Self {
@@ -219,7 +228,7 @@ impl EditMesh {
             faces.push(vec![rl + si, bot_pole, rl + n]);
         }
 
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn plane() -> Self {
@@ -231,7 +240,7 @@ impl EditMesh {
             vec3(-h, 0.0, -h),
         ];
         let faces = vec![vec![0, 1, 2, 3]];
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn cone(segments: usize) -> Self {
@@ -254,7 +263,7 @@ impl EditMesh {
         }
         bottom.reverse();
         faces.push(bottom);
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn capsule(segments: usize, half_rings: usize) -> Self {
@@ -314,7 +323,7 @@ impl EditMesh {
             let n = (si + 1) % segs;
             faces.push(vec![last_ring + si, bot_pole, last_ring + n]);
         }
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn ramp() -> Self {
@@ -333,7 +342,7 @@ impl EditMesh {
             vec![2, 1, 5],    // +X right
             vec![0, 3, 4],    // -X left
         ];
-        Self { verts, faces }
+        Self::from_parts(verts, faces)
     }
 
     fn primitive_by_kind(kind: &str) -> Option<(Self, &'static str)> {
@@ -351,14 +360,15 @@ impl EditMesh {
     }
 
     fn append_mesh(&mut self, mut other: EditMesh, offset: Vec3) -> usize {
+        other.sync_face_attrs();
         for v in &mut other.verts {
             *v += offset;
         }
         let v_base = self.verts.len();
         let f_base = self.faces.len();
         self.verts.extend(other.verts);
-        for f in other.faces {
-            self.faces.push(f.into_iter().map(|idx| idx + v_base).collect());
+        for (f, tile) in other.faces.into_iter().zip(other.face_paint) {
+            self.push_face_tile(f.into_iter().map(|idx| idx + v_base).collect(), tile);
         }
         f_base
     }
@@ -504,7 +514,7 @@ impl EditMesh {
         }
         for i in 0..n {
             let j = (i + 1) % n;
-            self.faces.push(vec![old[i], old[j], new_indices[j], new_indices[i]]);
+            self.push_face_from(vec![old[i], old[j], new_indices[j], new_indices[i]], Some(fi));
         }
         self.faces[fi] = new_indices;
         Some(fi)
@@ -526,7 +536,7 @@ impl EditMesh {
         }
         for i in 0..n {
             let j = (i + 1) % n;
-            self.faces.push(vec![old[i], old[j], new_indices[j], new_indices[i]]);
+            self.push_face_from(vec![old[i], old[j], new_indices[j], new_indices[i]], Some(fi));
         }
         self.faces[fi] = new_indices;
         Some(fi)
@@ -574,7 +584,7 @@ impl EditMesh {
             }
             *f = dedup;
         }
-        self.faces.retain(|f| f.len() >= 3);
+        self.retain_valid_faces();
         self.prune_unused_verts();
     }
 
@@ -585,12 +595,13 @@ impl EditMesh {
         let center = self.face_center(fi);
         let center_vi = self.verts.len();
         self.verts.push(center);
-        let old = self.faces.remove(fi);
+        let old = self.faces[fi].clone();
         let n = old.len();
         for i in 0..n {
             let j = (i + 1) % n;
-            self.faces.push(vec![old[i], old[j], center_vi]);
+            self.push_face_from(vec![old[i], old[j], center_vi], Some(fi));
         }
+        self.remove_face_at(fi);
     }
 
     fn subdivide_all(&mut self) {
@@ -598,10 +609,10 @@ impl EditMesh {
             return;
         }
         let mut edge_mid: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut new_faces: Vec<Vec<usize>> = Vec::with_capacity(self.faces.len() * 4);
+        let mut new_faces: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(self.faces.len() * 4);
 
         let old_faces = std::mem::take(&mut self.faces);
-        for f in old_faces {
+        for (fi, f) in old_faces.into_iter().enumerate() {
             let n = f.len();
             if n < 3 {
                 continue;
@@ -627,10 +638,10 @@ impl EditMesh {
             for i in 0..n {
                 let prev_mid = mids[(i + n - 1) % n];
                 let curr_mid = mids[i];
-                new_faces.push(vec![f[i], curr_mid, center_vi, prev_mid]);
+                new_faces.push((vec![f[i], curr_mid, center_vi, prev_mid], Some(fi)));
             }
         }
-        self.faces = new_faces;
+        self.replace_faces_from(new_faces);
     }
 
     fn move_face(&mut self, fi: usize, delta: Vec3) {
@@ -647,7 +658,7 @@ impl EditMesh {
         if fi >= self.faces.len() {
             return;
         }
-        self.faces.remove(fi);
+        self.remove_face_at(fi);
         self.prune_unused_verts();
     }
 
@@ -667,7 +678,7 @@ impl EditMesh {
         let new_seed = self.faces.len();
         for fi in part_faces {
             let nf: Vec<usize> = self.faces[fi].iter().map(|vi| remap[vi]).collect();
-            self.faces.push(nf);
+            self.push_face_from(nf, Some(fi));
         }
         Some(new_seed)
     }
@@ -677,13 +688,13 @@ impl EditMesh {
         if to_remove.is_empty() {
             return;
         }
-        let mut kept = Vec::with_capacity(self.faces.len() - to_remove.len());
-        for (fi, f) in self.faces.drain(..).enumerate() {
-            if !to_remove.contains(&fi) {
-                kept.push(f);
-            }
-        }
-        self.faces = kept;
+        let kept: Vec<(Vec<usize>, Option<usize>)> = std::mem::take(&mut self.faces)
+            .into_iter()
+            .enumerate()
+            .filter(|(fi, _)| !to_remove.contains(fi))
+            .map(|(fi, f)| (f, Some(fi)))
+            .collect();
+        self.replace_faces_from(kept);
         self.prune_unused_verts();
     }
 
@@ -733,7 +744,7 @@ impl EditMesh {
             }
             *f = dedup;
         }
-        self.faces.retain(|f| f.len() >= 3);
+        self.retain_valid_faces();
         self.prune_unused_verts();
         merged
     }
@@ -1062,7 +1073,7 @@ impl EditMesh {
         }
         for &(a, b, fi) in &border {
             let r = region[&fi];
-            self.faces.push(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b]);
+            self.push_face_from(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b], Some(fi));
         }
         true
     }
@@ -1100,8 +1111,9 @@ impl EditMesh {
         };
         let mut verts = self.verts.clone();
         let mut cap_edges: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-        let mut new_faces: Vec<Vec<usize>> = Vec::with_capacity(self.faces.len() + sel.len());
-        for f in &self.faces {
+        let mut cap_parent: HashMap<usize, usize> = HashMap::new();
+        let mut new_faces: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(self.faces.len() + sel.len());
+        for (fi, f) in self.faces.iter().enumerate() {
             let n = f.len();
             let mut nf = Vec::with_capacity(n + 2);
             for i in 0..n {
@@ -1114,13 +1126,14 @@ impl EditMesh {
                     nf.push(ep);
                     nf.push(eq);
                     cap_edges.entry(v).or_default().push((eq, ep));
+                    cap_parent.entry(v).or_insert(fi);
                 } else {
                     nf.push(v);
                 }
             }
-            new_faces.push(nf);
+            new_faces.push((nf, Some(fi)));
         }
-        for edges in cap_edges.values() {
+        for (cap_v, edges) in &cap_edges {
             let next: HashMap<usize, usize> = edges.iter().copied().collect();
             if next.len() != edges.len() {
                 continue;
@@ -1136,12 +1149,12 @@ impl EditMesh {
                 }
             }
             if cur == start && ring.len() == edges.len() && ring.len() >= 3 {
-                new_faces.push(ring);
+                new_faces.push((ring, cap_parent.get(cap_v).copied()));
             }
         }
         let created: Vec<usize> = cut.values().copied().collect();
         self.verts = verts;
-        self.faces = new_faces;
+        self.replace_faces_from(new_faces);
         let remap = self.prune_unused_verts_map();
         let mut out: Vec<usize> = created.iter().filter_map(|vi| remap.get(vi).copied()).collect();
         out.sort_unstable();
@@ -1153,12 +1166,12 @@ impl EditMesh {
         let orig_verts: Vec<Vec3> = self.verts.iter().map(|v| vec3(-v.x, v.y, v.z)).collect();
         self.verts.extend(orig_verts);
         let orig_faces = self.faces.clone();
-        for mut f in orig_faces {
+        for (fi, mut f) in orig_faces.into_iter().enumerate() {
             f.reverse();
             for vi in &mut f {
                 *vi += v_base;
             }
-            self.faces.push(f);
+            self.push_face_from(f, Some(fi));
         }
     }
 
@@ -1195,8 +1208,8 @@ impl EditMesh {
     }
 
     fn flip_normals(&mut self) {
-        for f in &mut self.faces {
-            f.reverse();
+        for fi in 0..self.faces.len() {
+            self.flip_face_winding(fi);
         }
     }
 
@@ -1255,12 +1268,12 @@ impl EditMesh {
     }
 
     fn auto_mirror_x(&mut self) {
-        let kept: Vec<Vec<usize>> = (0..self.faces.len())
+        let kept: Vec<(Vec<usize>, Option<usize>)> = (0..self.faces.len())
             .filter(|&fi| self.face_center(fi).x >= -0.001)
-            .map(|fi| self.faces[fi].clone())
+            .map(|fi| (self.faces[fi].clone(), Some(fi)))
             .collect();
         if !kept.is_empty() {
-            self.faces = kept;
+            self.replace_faces_from(kept);
         }
         self.prune_unused_verts();
         for v in &mut self.verts {
@@ -1280,12 +1293,12 @@ impl EditMesh {
             }
         }
         let orig_faces = self.faces.clone();
-        for mut f in orig_faces {
+        for (fi, mut f) in orig_faces.into_iter().enumerate() {
             f.reverse();
             for vi in &mut f {
                 *vi = map[*vi];
             }
-            self.faces.push(f);
+            self.push_face_from(f, Some(fi));
         }
     }
 
@@ -1318,7 +1331,7 @@ impl EditMesh {
                 }
                 *f = dedup;
             }
-            self.faces.retain(|f| f.len() >= 3);
+            self.retain_valid_faces();
             self.prune_unused_verts();
         }
         merged
@@ -1333,7 +1346,7 @@ impl EditMesh {
             let n = self.face_normal(fi);
             let c = self.face_center(fi);
             if n.dot(c - centroid) < 0.0 {
-                self.faces[fi].reverse();
+                self.flip_face_winding(fi);
             }
         }
     }
@@ -1365,9 +1378,12 @@ impl EditMesh {
         }
     }
 
-    fn from_obj(text: &str) -> Result<Self, String> {
+    /// Parses the geometry plus the per-face `vt` corners and `mtllib` name needed to restore paint.
+    fn from_obj_full(text: &str) -> Result<(Self, paint::ObjExtras), String> {
         let mut verts = Vec::new();
         let mut faces = Vec::new();
+        let mut extras = paint::ObjExtras::default();
+        let mut vts: Vec<[f32; 2]> = Vec::new();
 
         for line in text.lines() {
             let trimmed = line.trim();
@@ -1379,6 +1395,16 @@ impl EditMesh {
                 continue;
             };
             match tag {
+                "mtllib" => {
+                    if extras.mtllib.is_none() {
+                        extras.mtllib = parts.next().map(|s| s.to_string());
+                    }
+                }
+                "vt" => {
+                    let u: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                    let v: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                    vts.push([u, v]);
+                }
                 "v" => {
                     let x: f32 = parts
                         .next()
@@ -1396,8 +1422,11 @@ impl EditMesh {
                 }
                 "f" => {
                     let mut indices = Vec::new();
+                    let mut corner_vts = Vec::new();
                     for tok in parts {
-                        let v_str = tok.split('/').next().unwrap_or("");
+                        let mut fields = tok.split('/');
+                        let v_str = fields.next().unwrap_or("");
+                        let vt_str = fields.next().unwrap_or("");
                         if let Ok(raw) = v_str.parse::<isize>() {
                             let idx = if raw > 0 {
                                 raw - 1
@@ -1408,11 +1437,17 @@ impl EditMesh {
                             };
                             if idx >= 0 && (idx as usize) < verts.len() {
                                 indices.push(idx as usize);
+                                let vt = vt_str.parse::<isize>().ok().and_then(|r| {
+                                    let i = if r > 0 { r - 1 } else { vts.len() as isize + r };
+                                    if i >= 0 { vts.get(i as usize).copied() } else { None }
+                                });
+                                corner_vts.push(vt);
                             }
                         }
                     }
                     if indices.len() >= 3 {
                         faces.push(indices);
+                        extras.face_vts.push(corner_vts);
                     }
                 }
                 _ => {}
@@ -1422,12 +1457,21 @@ impl EditMesh {
         if verts.is_empty() || faces.is_empty() {
             return Err("OBJ has no geometry (missing v/f data)".into());
         }
-        Ok(Self { verts, faces })
+        Ok((Self::from_parts(verts, faces), extras))
     }
 
     fn to_obj(&self, name: &str) -> String {
+        self.to_obj_with(name, None)
+    }
+
+    /// With an `atlas`, every face's `vt` points into its own atlas cell (painted model); without,
+    /// faces get plain planar UVs.
+    fn to_obj_with(&self, name: &str, atlas: Option<&paint::Atlas>) -> String {
         let mut out = String::new();
         out.push_str("# Exported by GameStudio Modeler\n");
+        if atlas.is_some() {
+            out.push_str(&format!("mtllib {name}.mtl\n"));
+        }
         out.push_str(&format!("o {name}\n"));
 
         for v in &self.verts {
@@ -1452,11 +1496,18 @@ impl EditMesh {
             let center = self.face_center(fi);
 
             let mut corners = Vec::with_capacity(f.len());
+            let frame = atlas.and_then(|_| self.face_frame(fi));
             for &vi in f {
                 let d = self.verts[vi] - center;
                 let u = d.dot(tangent) + 0.5;
                 let v = d.dot(bitangent) + 0.5;
-                vt_list.push([u, v]);
+                match (atlas, &frame) {
+                    (Some(at), Some(fr)) => {
+                        let (pu, pv) = fr.uv(self.verts[vi]);
+                        vt_list.push(at.vt(fi, pu, pv));
+                    }
+                    _ => vt_list.push([u, v]),
+                }
                 corners.push((vi + 1, vt_list.len(), vn_idx));
             }
             face_defs.push(corners);
@@ -1467,6 +1518,9 @@ impl EditMesh {
         }
         for n in &vn_list {
             out.push_str(&format!("vn {:.5} {:.5} {:.5}\n", n.x, n.y, n.z));
+        }
+        if atlas.is_some() {
+            out.push_str("usemtl gs_paint\n");
         }
         for corners in &face_defs {
             out.push('f');
@@ -1498,6 +1552,7 @@ pub struct Modeler {
     sculpt_radius: f32,
     sculpt_strength: f32,
     sculpt_stroke: Option<SculptStroke>,
+    paint: PaintState,
     gizmo_mirror_pairs: Vec<(usize, usize, usize)>,
     last_hover_pos: Option<Pos2>,
     pub sensitivity: f32,
@@ -1545,6 +1600,7 @@ impl Default for Modeler {
             sculpt_radius: 48.0,
             sculpt_strength: 0.35,
             sculpt_stroke: None,
+            paint: PaintState::default(),
             gizmo_mirror_pairs: Vec::new(),
             last_hover_pos: None,
             sensitivity: 1.0,
@@ -1634,6 +1690,7 @@ impl Modeler {
             }
             self.redo_stack.push(self.mesh.clone());
             self.mesh = prev;
+            self.mesh.sync_face_attrs();
             self.clamp_selection();
             self.status = "undid last edit".into();
         }
@@ -1649,6 +1706,7 @@ impl Modeler {
             }
             self.undo.push(self.mesh.clone());
             self.mesh = next;
+            self.mesh.sync_face_attrs();
             self.clamp_selection();
             self.status = "redid edit".into();
         }
@@ -2041,6 +2099,8 @@ impl Modeler {
             self.mode = EditMode::Face;
             self.sel_faces = BTreeSet::from([4]);
             self.sel_face = Some(4);
+        } else if which == "paint" {
+            self.debug_paint_scene();
         } else {
             self.mesh = EditMesh::sphere(16, 10);
             self.mode = EditMode::Face;
@@ -2175,7 +2235,7 @@ impl Modeler {
         }
         let path = engine.root.join("assets").join(filename);
         match std::fs::read_to_string(&path) {
-            Ok(content) => match EditMesh::from_obj(&content) {
+            Ok(content) => match EditMesh::from_obj_file(&path, &content) {
                 Ok(mesh) => {
                     self.push_undo();
                     self.mesh = mesh;
@@ -2209,13 +2269,13 @@ impl Modeler {
             return None;
         }
         let path = assets_dir.join(format!("{safe}.obj"));
-        let obj = self.mesh.to_obj(&safe);
-        match std::fs::write(&path, obj) {
-            Ok(()) => {
+        match self.write_model_files(&assets_dir, &safe) {
+            Ok(painted) => {
                 engine.rescan();
+                engine.reload_model_assets(&path);
                 let rel = format!("assets/{safe}.obj");
                 self.selected_obj = format!("{safe}.obj");
-                self.status = format!("saved {rel}");
+                self.status = if painted { format!("saved {rel} + {safe}.png/.mtl (painted)") } else { format!("saved {rel}") };
                 Some(rel)
             }
             Err(e) => {
@@ -2243,6 +2303,7 @@ impl Modeler {
                     Some(sum / (verts.len() as f32))
                 }
             }
+            EditMode::Paint => None,
             EditMode::Vertex | EditMode::Sculpt => {
                 let verts = self.selection_verts();
                 if verts.is_empty() {
@@ -2297,7 +2358,7 @@ impl Modeler {
                 }
                 verts
             }
-            EditMode::Sculpt => Vec::new(),
+            EditMode::Sculpt | EditMode::Paint => Vec::new(),
             EditMode::Object => self
                 .sel_face
                 .filter(|&fi| fi < self.mesh.faces.len())
@@ -2336,6 +2397,10 @@ impl Modeler {
         let mut do_exit_paint = false;
         let mut do_toggle_xray = false;
         let mut radius_delta = 0.0_f32;
+        let mut do_color_selected = false;
+        let mut do_apply_texture = false;
+        let mut paint_tool: Option<PaintTool> = None;
+        let mode_now = self.mode;
         let mut set_mode: Option<EditMode> = None;
         let mut move_fwd = 0.0_f32;
         let mut move_right = 0.0_f32;
@@ -2388,6 +2453,26 @@ impl Modeler {
                     set_mode = Some(EditMode::Object);
                 } else if i.key_pressed(egui::Key::Num4) {
                     set_mode = Some(EditMode::Sculpt);
+                } else if i.key_pressed(egui::Key::Num5) {
+                    set_mode = Some(EditMode::Paint);
+                } else if i.modifiers.shift
+                    && matches!(mode_now, EditMode::Face | EditMode::Paint)
+                    && i.key_pressed(egui::Key::F)
+                {
+                    do_color_selected = true;
+                } else if i.modifiers.shift
+                    && matches!(mode_now, EditMode::Face | EditMode::Paint)
+                    && i.key_pressed(egui::Key::T)
+                {
+                    do_apply_texture = true;
+                } else if mode_now == EditMode::Paint && i.key_pressed(egui::Key::B) {
+                    paint_tool = Some(PaintTool::Brush);
+                } else if mode_now == EditMode::Paint && i.key_pressed(egui::Key::F) {
+                    paint_tool = Some(PaintTool::FillFace);
+                } else if mode_now == EditMode::Paint && i.key_pressed(egui::Key::G) {
+                    paint_tool = Some(PaintTool::FillPart);
+                } else if mode_now == EditMode::Paint && i.key_pressed(egui::Key::V) {
+                    paint_tool = Some(PaintTool::Pick);
                 } else if i.key_pressed(egui::Key::C) {
                     do_toggle_paint = true;
                 } else if i.key_pressed(egui::Key::Escape) {
@@ -2443,22 +2528,37 @@ impl Modeler {
             self.status = if self.xray { "x-ray select: ON".into() } else { "x-ray select: OFF".into() };
         }
         if radius_delta != 0.0 {
-            self.sculpt_radius = (self.sculpt_radius + radius_delta).clamp(12.0, 160.0);
-            self.status = format!("brush radius: {:.0}px", self.sculpt_radius);
+            if self.mode == EditMode::Paint {
+                self.adjust_paint_radius(radius_delta > 0.0);
+            } else {
+                self.sculpt_radius = (self.sculpt_radius + radius_delta).clamp(12.0, 160.0);
+                self.status = format!("brush radius: {:.0}px", self.sculpt_radius);
+            }
+        }
+        if do_color_selected {
+            self.color_selected_faces();
+        }
+        if do_apply_texture {
+            self.apply_texture(false);
+        }
+        if let Some(t) = paint_tool {
+            self.set_paint_tool(t);
         }
         if let Some(m) = set_mode {
             self.mode = m;
             self.gizmo_drag = None;
             self.select_drag = None;
             self.sculpt_stroke = None;
+            self.paint.cancel_stroke();
             self.status = match m {
                 EditMode::Face => "mode: Face".into(),
                 EditMode::Vertex => "mode: Vertex".into(),
                 EditMode::Object => "mode: Part/Object".into(),
                 EditMode::Sculpt => "mode: Sculpt".into(),
+                EditMode::Paint => "mode: Paint (B brush, F fill face, G fill part, V pick)".into(),
             };
         }
-        if do_extrude {
+        if do_extrude && self.mode != EditMode::Paint {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -2475,7 +2575,7 @@ impl Modeler {
                 self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
             }
         }
-        if do_inset {
+        if do_inset && self.mode != EditMode::Paint {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -2515,6 +2615,7 @@ impl Modeler {
                 self.push_undo();
                 self.mesh.verts.clear();
                 self.mesh.faces.clear();
+                self.mesh.sync_face_attrs();
                 self.clear_selection();
                 self.status = "deleted all".into();
             }
@@ -2529,7 +2630,7 @@ impl Modeler {
                     self.status = "deleted selected part".into();
                 }
             }
-            EditMode::Sculpt => {}
+            EditMode::Sculpt | EditMode::Paint => {}
             EditMode::Vertex => {
                 if let Some(vi) = self.sel_vert.filter(|&v| v < self.mesh.verts.len()) {
                     self.push_undo();
@@ -2541,7 +2642,7 @@ impl Modeler {
                             }
                         }
                     }
-                    self.mesh.faces.retain(|f| f.len() >= 3);
+                    self.mesh.retain_valid_faces();
                     self.mesh.verts.remove(vi);
                     self.clamp_selection();
                     self.status = format!("deleted vertex #{vi}");
@@ -2593,6 +2694,12 @@ impl Modeler {
     pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
         let mut add_to_scene: Option<String> = None;
         panel_header(ui, "Model", true);
+        if self.paint.root != engine.root {
+            self.paint.root = engine.root.clone();
+        }
+        if self.mode == EditMode::Paint {
+            self.paint.refresh_textures();
+        }
 
         egui::ScrollArea::vertical().id_salt("modeler_left_scroll").show(ui, |ui| {
             // Parts section (connected components, like Hierarchy).
@@ -2745,7 +2852,8 @@ impl Modeler {
         } else {
             match self.mode {
                 EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
-                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-4 Mode",
+                EditMode::Paint => self.paint_hint(),
+                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-5 Mode",
             }
         };
         let hint_col = with_alpha(TEXT(), 175);
@@ -2793,16 +2901,18 @@ impl Modeler {
                             (EditMode::Vertex, "Vert (2)", "Select and move vertices"),
                             (EditMode::Object, "Part (3)", "Select and transform connected parts"),
                             (EditMode::Sculpt, "Sculpt (4)", "Sculpt mesh with brush tools"),
+                            (EditMode::Paint, "Paint (5)", "Paint face colors and textures (brush, fill, eyedropper)"),
                         ] {
                             if tb_btn(ui, label, self.mode == mode, hint) {
                                 self.mode = mode;
                                 self.gizmo_drag = None;
                                 self.select_drag = None;
                                 self.sculpt_stroke = None;
+                                self.paint.cancel_stroke();
                             }
                         }
 
-                        if self.mode != EditMode::Sculpt {
+                        if !matches!(self.mode, EditMode::Sculpt | EditMode::Paint) {
                             ui.separator();
                             if tb_btn(ui, "Box", self.select_tool == SelectTool::Box, "Box select drag (Blender default)") {
                                 self.select_tool = SelectTool::Box;
@@ -2899,6 +3009,7 @@ impl Modeler {
                     EditMode::Vertex => "Vertex",
                     EditMode::Object => "Part",
                     EditMode::Sculpt => "Sculpt",
+                    EditMode::Paint => "Paint",
                 };
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Mode").font(ui_font(14.0)).color(DIM()));
@@ -2937,8 +3048,25 @@ impl Modeler {
                         .map(|fi| format!("Part ({} faces)", self.mesh.connected_faces(fi).len()))
                         .unwrap_or_else(|| "None".into()),
                     EditMode::Sculpt => format!("Brush: {:?}", self.sculpt_brush),
+                    EditMode::Paint => {
+                        let n = if self.sel_all { self.mesh.faces.len() } else { self.sel_faces.len() };
+                        format!("{n} face(s) selected for Color / Texture")
+                    }
                 };
                 ui.label(egui::RichText::new(sel_summary).font(ui_font(14.0)).color(TEXT()));
+                if self.mode == EditMode::Paint {
+                    ui.horizontal(|ui| {
+                        let c = self.paint.color;
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 18.0), Sense::hover());
+                        ui.painter().rect_filled(r, CornerRadius::ZERO, c);
+                        ui.painter().rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
+                        ui.label(
+                            egui::RichText::new(format!("Color #{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
+                                .font(mono_font(14.0))
+                                .color(TEXT()),
+                        );
+                    });
+                }
                 ui.label(
                     egui::RichText::new(format!(
                         "V: {}   F: {}   T: {}   Parts: {}",
@@ -2955,6 +3083,11 @@ impl Modeler {
             // Sculpt section.
             section(ui, "Sculpt", self.mode == EditMode::Sculpt, |ui| {
                 self.draw_sculpt_controls(ui);
+            });
+
+            // Paint section.
+            section(ui, "Paint", true, |ui| {
+                self.draw_paint_controls(ui);
             });
 
             // Face Ops section.
@@ -3569,7 +3702,7 @@ impl Modeler {
         self.last_hover_pos = resp.hover_pos();
 
         // Update hovered gizmo axis for visual feedback.
-        if self.mode != EditMode::Sculpt && self.gizmo_drag.is_none() {
+        if !matches!(self.mode, EditMode::Sculpt | EditMode::Paint) && self.gizmo_drag.is_none() {
             self.hovered_gizmo_axis = resp
                 .hover_pos()
                 .and_then(|hp| self.hit_test_gizmo(hp, rect, &basis).map(|(a, _, _)| a));
@@ -3640,6 +3773,11 @@ impl Modeler {
             if let Some(hp) = resp.hover_pos() {
                 self.select_linked_at(hp, rect, &basis, shift);
             }
+        }
+
+        if self.mode == EditMode::Paint {
+            self.handle_paint_input(ui, rect, resp, &basis);
+            return;
         }
 
         // Sculpt mode LMB stroke handling.
@@ -3909,7 +4047,7 @@ impl Modeler {
                         EditMode::Face => self.pick_face(click_pos, rect, &basis, shift || ctrl),
                         EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis, shift || ctrl),
                         EditMode::Object => self.pick_part(click_pos, rect, &basis),
-                        EditMode::Sculpt => {}
+                        EditMode::Sculpt | EditMode::Paint => {}
                     }
                 }
             }
@@ -4255,11 +4393,15 @@ impl Modeler {
                 } else {
                     scale_color(base_col, shade)
                 };
-                for i in 1..(pts.len() - 1) {
-                    buf.fill_triangle(pts[0], pts[i], pts[i + 1], fill);
+                let tint = if selected { Some((ACCENT(), 0.5_f32)) } else { None };
+                if !self.draw_painted_face(&mut buf, fi, &pts, shade, tint) {
+                    for i in 1..(pts.len() - 1) {
+                        buf.fill_triangle(pts[0], pts[i], pts[i + 1], fill);
+                    }
                 }
-                let e_col = if selected { ACCENT() } else { edge_col };
-                let e_bias = if selected { 0.01 } else { 0.004 };
+                let paint_sel = self.mode == EditMode::Paint && self.sel_faces.contains(&fi);
+                let e_col = if selected || paint_sel { ACCENT() } else { edge_col };
+                let e_bias = if selected || paint_sel { 0.01 } else { 0.004 };
                 let count = pts.len();
                 for i in 0..count {
                     let a = pts[i];
@@ -4324,6 +4466,8 @@ impl Modeler {
                 let col = if shift { CYAN() } else if ctrl { RED() } else { ACCENT() };
                 painter.circle_stroke(hp, self.sculpt_radius, Stroke::new(1.5_f32, with_alpha(col, 210)));
                 painter.circle_filled(hp, 2.0_f32, col);
+            } else if self.mode == EditMode::Paint {
+                self.draw_paint_overlay(ui, &painter, rect, &basis);
             } else if self.select_tool == SelectTool::Paint && matches!(self.mode, EditMode::Face | EditMode::Vertex) {
                 painter.circle_stroke(hp, 14.0_f32, Stroke::new(1.0_f32, with_alpha(ACCENT(), 190)));
             }

@@ -817,6 +817,20 @@ impl Editor {
             if !(self.focus == Panel::Modeler || self.center_modeler) {
                 self.run(Action::Modeler, ctx, engine);
             }
+            if which == "paint save" {
+                // Painted demo model saved into the project and added to the scene (the Add to Scene flow).
+                self.modeler.debug_scene("paint");
+                if let Some(p) = self.modeler.save_current_model(engine) {
+                    self.add_object(engine, &p);
+                }
+                return;
+            }
+            if which == "paint resave" {
+                // Repaint the front face and re-save: the scene object must pick up the new texture.
+                self.modeler.debug_repaint();
+                self.modeler.save_current_model(engine);
+                return;
+            }
             self.modeler.debug_scene(which);
             return;
         }
@@ -1229,7 +1243,7 @@ impl Editor {
             if info.scope == Scope::Editor && (typing || game_keys || !self.visible) {
                 continue;
             }
-            if info.action == Action::FocusSelected && self.focus != Panel::Viewport {
+            if info.action == Action::FocusSelected && (self.focus != Panel::Viewport || self.center_modeler) {
                 continue;
             }
             if actions::take(ctx, sc) {
