@@ -88,6 +88,7 @@ pub fn load_config(dir: &Path) -> GameConfig {
 }
 
 pub fn save_config(dir: &Path, cfg: &GameConfig) -> std::io::Result<()> {
+    keep_if_unreadable::<GameConfig>(&dir.join("game.json"));
     fs::write(dir.join("game.json"), serde_json::to_string_pretty(cfg).unwrap())
 }
 
@@ -147,7 +148,19 @@ pub fn save_scene_named(dir: &Path, name: &str, scene: &Scene) -> std::io::Resul
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
+    keep_if_unreadable::<Scene>(&path);
     fs::write(path, serde_json::to_string_pretty(scene).unwrap())
+}
+
+/// Before overwriting `path`: if it exists but doesn't parse (it loaded as a default), copy it
+/// to `<file>.broken` so a hand-edited file with a typo isn't silently replaced.
+fn keep_if_unreadable<T: serde::de::DeserializeOwned>(path: &Path) {
+    let Ok(text) = fs::read_to_string(path) else { return };
+    if serde_json::from_str::<T>(&text).is_err() {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".broken");
+        let _ = fs::write(PathBuf::from(backup), text);
+    }
 }
 
 pub fn is_project(dir: &Path) -> bool {
@@ -407,4 +420,28 @@ pub fn create_project(dir: &Path, name: &str) -> Result<(), String> {
     };
     save_scene(dir, &scene).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod save_safety_tests {
+    use super::*;
+
+    #[test]
+    fn saving_over_an_unreadable_file_keeps_a_copy() {
+        let dir = std::env::temp_dir().join(format!("gs_savesafe_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let broken_scene = "{ \"objects\": [ {\"name\": \"hero\",, } ] }";
+        let broken_cfg = "{ \"start_scene\": \"main\", oops }";
+        fs::write(dir.join("scene.json"), broken_scene).unwrap();
+        fs::write(dir.join("game.json"), broken_cfg).unwrap();
+        save_scene(&dir, &Scene::default()).unwrap();
+        save_config(&dir, &GameConfig::default()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("scene.json.broken")).unwrap(), broken_scene);
+        assert_eq!(fs::read_to_string(dir.join("game.json.broken")).unwrap(), broken_cfg);
+        // A readable file is just overwritten, no copy.
+        save_scene(&dir, &Scene::default()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("scene.json.broken")).unwrap(), broken_scene);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
