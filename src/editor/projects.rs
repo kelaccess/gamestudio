@@ -166,9 +166,9 @@ impl ProjectsView {
         let screen = ctx.screen_rect();
         let pk = pico();
         let sc = scale();
-        let top_h = big(30.0, 34.0);
+        let top_h = top_bar_h();
         let toolbar_h = big(36.0, 40.0);
-        let status_h = big(24.0, 28.0);
+        let status_h = status_bar_h();
         let gap = big(12.0, 16.0);
         let pad_x = big(12.0, 16.0);
         let min_card_w = big(240.0, 280.0);

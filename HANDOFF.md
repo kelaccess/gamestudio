@@ -3,9 +3,9 @@
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
 - **Version:** `0.2.2` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
-- **Branch:** `main` (never push)
-- **Latest code commit:** `5c6ace3` (Release v0.2.2); v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
-- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 72/72
+- **Branch:** `beta` (cleanup, bug fixes, visual consistency; `main` stays at `4a76494` = v0.2.2). Never push.
+- **Release commits:** v0.2.2 = `5c6ace3`, v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
+- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 86/86
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
 
 Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
@@ -21,7 +21,7 @@ Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
 - **Build command** (one build at a time, warning-free):
   `cd /var/home/kel/agy/gamestudio && nice -n 19 ionice -c3 cargo build --release 2>&1 | grep -E "^(warning|error)" -A10; echo "EXIT=${PIPESTATUS[0]}"`
 - **Lua naming is camelCase** (`findAll`, `o:setVel`, `onEnter`, `jumpPower`).
-- **Commit on `main`, never push.**
+- **Commit on `beta` (or the branch the user names), never push.** The user allows ~80% CPU: add `-j 6` to cargo.
 - **Update `/var/home/kel/agy/APPS.md` entry #40** after every change.
 - **Never touch:** `sys-shim/`, `.cargo/config.toml`, `games/one/`, `examples/techdemo/scripts/cube.lua`, or `egui_state` being the first field of `Running` in `src/app.rs` (Wayland clipboard drop order).
 
@@ -37,6 +37,16 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 ```
 
 ---
+
+## Code Map (after the beta split)
+
+- `src/script.rs` + `src/script/`: `names` (camelCase/snake aliases), `object` (object handles, properties, methods, `spawn`), `classes` (per-object script classes), `vm` (Lua state, sandbox, watchdog, memory cap, tests), `api` (`register` calls one fn per area in `api/{misc,world,view,hud,sound}.rs`; `func!(lua, g, "name", closure)`).
+- `src/editor/mod.rs`: types, `Editor::new`, `ui`, state helpers, `modeler_active()`. `dispatch.rs`: actions/shortcuts/palette/test labels (`run_by_label`). `layout.rs`: top bar, center tabs, toolbar, docked layout, retro screens, overlays, boot screen.
+- `src/editor/panels.rs`: shared property widgets; `panels/{hierarchy,assets,inspector,console,windows}.rs`.
+- `src/editor/modeler.rs`: Modeler state, undo, small helpers; `modeler/{mesh,primitives,select,bevel,obj,input,sculpt,view,ui,color,debug,symmetry,knife,paint,tests}.rs`. Children use `use super::*;`.
+- **Symmetry:** always go through `symmetry::SymMap` (`sym_map()`, `enforce`, `expand`, `expand_faces`) or `sym_images`/`masks`; never hand-roll per-axis mirror loops.
+- **Styling:** one text size (`style::TEXT_SIZE`, `ui_font()`, `mono_font()`; `code_font(size)` only for the code editor). Floating boxes use `style::animated_window` (windows) or `style::popup_frame` (prompts/popups). Hover fades go through `style::anim` (instant in retro). Expand arrows: `style::fold_arrow`. Bar heights: `style::top_bar_h()` / `status_bar_h()`. Window titles are written in normal case; the retro look upper-cases them.
+- **Visual sweep:** `/tmp/opencode/sweep.sh <outdir>` screenshots every tab and window in both looks (recreate from APPS.md #40 notes if /tmp was cleared: loop over looks `retro`/`clean` and actions `Go to code`, `3D Modeler...`, `Synth designer...`, `Go to console`, `Preferences`, `About GameStudio`, `Keyboard shortcuts`, `Lua API reference`, `Profiler`, `Command palette`, `Export game...`, `Projects...`).
 
 ## Recent Shipped Work
 
@@ -70,9 +80,10 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 
 ## Architecture & Gotchas
 
-- **Global shortcuts:** `Editor`-scoped actions in `src/editor/actions.rs` (`Undo`, `Redo`, `Deselect`, `Delete`, `Duplicate`) are intercepted by `Editor::run()` in `src/editor/mod.rs` before panel-local `handle_hotkeys`. Route Modeler shortcuts there when `self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler)`.
+- **Global shortcuts:** `Editor`-scoped actions in `src/editor/actions.rs` (`Undo`, `Redo`, `Deselect`, `Delete`, `Duplicate`, `Bevel`) are handled by `Editor::run()` in `src/editor/dispatch.rs` before panel-local `handle_hotkeys`. Route Modeler shortcuts with `self.modeler_active()`.
+- **Lua sandbox:** scripts can only read/write inside the project (`vm::project_path`), cannot run programs or load native modules, and any single entry into Lua is stopped after 3 s (`WATCHDOG_LIMIT`). Call `script::arm_watchdog(&lua)` before every new entry point into Lua.
 - **Wayland `Shift+Scroll`:** winit converts Shift+vertical-wheel into `smooth_scroll_delta.x`; always check both `.y` and `.x`.
-- **Uniform pixel font size:** `style::sz(s)` drops any font `< 12.0` to 1x pixel height while the rest of the editor uses `14.0`+ (2x). Use `14.0`+ everywhere.
+- **Uniform text size:** never pass sizes to fonts; use `ui_font()` / `mono_font()` (both `TEXT_SIZE`). `style::sz_for(font, size)` snaps a size to a pixel font's grid (font previews).
 - **Explicit f32 literals:** Use `1.0_f32`, `2.0_f32`, etc. in `Stroke::new(...)` to avoid `float_literal_f32_fallback` warnings.
 
 ---

@@ -215,7 +215,7 @@ impl Editor {
         let mut run = None;
         let mut screen_click: Option<Panel> = None;
         egui::TopBottomPanel::top("top_bar")
-            .exact_height(big(40.0, 44.0))
+            .exact_height(style::top_bar_h())
             .show_separator_line(!pico())
             .frame(egui::Frame::new().fill(BAR()))
             .show(ctx, |ui| {

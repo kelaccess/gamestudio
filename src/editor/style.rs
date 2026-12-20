@@ -1425,6 +1425,16 @@ pub fn anim(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
 const CLOSE_X: [&str; 5] = ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"];
 const GRIP: [&str; 5] = ["....#", ".....", "..#.#", ".....", "#.#.#"];
 
+/// Height of the top bar (menus, play controls) on every screen.
+pub fn top_bar_h() -> f32 {
+    big(40.0, 44.0)
+}
+
+/// Height of the status bar on every screen.
+pub fn status_bar_h() -> f32 {
+    big(26.0, 30.0)
+}
+
 /// Frame for popups that aren't windows (prompts, palette, suggestions, toasts): the window
 /// outline width and the look's popup shadow, so every floating box matches.
 pub fn popup_frame(ctx: &egui::Context, border: Color32) -> egui::Frame {

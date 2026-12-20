@@ -109,7 +109,7 @@ impl Editor {
 
     pub(in crate::editor) fn status_bar(&mut self, ctx: &egui::Context, engine: &Engine, prof: &Profiler) {
         let pk = style::pico();
-        let h = big(26.0, 30.0);
+        let h = style::status_bar_h();
         egui::TopBottomPanel::bottom("status").exact_height(h).show_separator_line(!pk).frame(egui::Frame::new().fill(BAR())).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
