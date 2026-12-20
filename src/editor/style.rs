@@ -1455,8 +1455,19 @@ const GRIP: [&str; 5] = ["....#", ".....", "..#.#", ".....", "#.#.#"];
 
 /// Marks a control added in the latest update. Each update removes the previous tags (search
 /// for `new_tag(`) and tags only its own additions.
-pub fn new_tag(label: &str) -> String {
-    format!("{label} *new")
+/// The label keeps the normal text colour; " *new" is drawn in the theme's dim grey.
+#[allow(dead_code)] // used by whichever update tags a plain-text control
+pub fn new_tag(label: &str) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |color| egui::TextFormat { font_id: ui_font(), color, ..Default::default() };
+    job.append(label, 0.0, fmt(TEXT()));
+    job.append(" *new", 0.0, fmt(DIM()));
+    job
+}
+
+/// A grey "*new" placed right after the previous widget (for labels with their own font/colour).
+pub fn new_mark(ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new("*new").font(ui_font()).color(DIM()));
 }
 
 /// Height of the top bar (menus, play controls) on every screen.

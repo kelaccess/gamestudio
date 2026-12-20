@@ -20,7 +20,7 @@ pub struct Page {
 pub static PAGES: &[Page] = &[
     Page {
         title: "Getting Started",
-        about: "How a GameStudio project and its Lua scripts run.",
+        about: "A project is a folder with main.lua, game.json and scene files. main.lua and every object script can define init, update and draw; the engine calls them for you. Scripts attached to objects get their own self.",
         entries: &[
             Entry {
                 symbol: "init",
@@ -49,6 +49,20 @@ pub static PAGES: &[Page] = &[
                 signature: "self",
                 summary: "Inside an object script, self refers to the object the script is attached to. Use a dot for properties (self.x) and a colon for methods (self:setVel).",
                 example: "self.y = self.y + 1\nself:move(0, 0.1, 0)",
+            },
+            Entry {
+                symbol: "onScene",
+                aliases: &[],
+                signature: "function onScene(name)",
+                summary: "Optional. Runs every time a scene loads: right after init(), and again after each go(...). Use it to set up things that depend on which scene is showing.",
+                example: "function onScene(name)\n  if name == \"level2\" then music(\"assets/boss.ogg\") end\nend",
+            },
+            Entry {
+                symbol: "print",
+                aliases: &["warn"],
+                signature: "print(...) / warn(msg)",
+                summary: "print writes a line to the Console tab (handy for checking values while the game runs). warn writes a highlighted warning.",
+                example: "print(\"speed\", self:vel())",
             },
         ],
     },
@@ -109,7 +123,7 @@ pub static PAGES: &[Page] = &[
     },
     Page {
         title: "Physics",
-        about: "Bodies, velocity, jumping, forces, triggers, and raycasts.",
+        about: "Give objects a body to make them fall, collide and be pushed. Trigger zones (sensor = true) detect overlaps without blocking.",
         entries: &[
             Entry {
                 symbol: "body",
@@ -153,11 +167,18 @@ pub static PAGES: &[Page] = &[
                 summary: "Casts an invisible ray and returns the first solid object hit, or nil.",
                 example: "local hit, dist = raycast(0, 2, 0, 0, -1, 0, 10)",
             },
+            Entry {
+                symbol: "gravity",
+                aliases: &[],
+                signature: "gravity(x, y, z)",
+                summary: "Sets the world gravity. The default is 0, -20, 0 (down). Lower it for floaty jumps, or point it sideways for odd levels.",
+                example: "gravity(0, -9.8, 0)",
+            },
         ],
     },
     Page {
         title: "Input",
-        about: "Keyboard, mouse, and gamepad controls.",
+        about: "Read the keyboard, mouse and gamepads. move() and btn() work with all three at once, so the same code supports every controller.",
         entries: &[
             Entry {
                 symbol: "move",
@@ -186,6 +207,20 @@ pub static PAGES: &[Page] = &[
                 signature: "look() -> dx, dy  |  lockMouse(bool)",
                 summary: "Mouse or right-stick movement delta for first-person and orbit cameras. Click the game to lock the mouse (Esc releases).",
                 example: "local dx, dy = look()",
+            },
+            Entry {
+                symbol: "mouse",
+                aliases: &["mbtn", "mbtnp", "wheel"],
+                signature: "mouse() / mbtn(n) / mbtnp(n) / wheel()",
+                summary: "mouse() returns the pointer position in game pixels. mbtn is true while a mouse button is held, mbtnp only on the frame it was pressed (1 = left, 2 = right, 3 = middle). wheel() returns the scroll amount this frame.",
+                example: "local mx, my = mouse()\nif mbtnp(1) then print(\"click at\", mx, my) end",
+            },
+            Entry {
+                symbol: "lockMouse",
+                aliases: &["mouseLocked", "lock_mouse"],
+                signature: "lockMouse(bool) / mouseLocked()",
+                summary: "Captures the mouse for first-person controls so look() keeps reporting movement. Esc releases it; mouseLocked() tells you if it is captured.",
+                example: "function init()\n  lockMouse(true)\nend",
             },
         ],
     },
@@ -238,7 +273,7 @@ pub static PAGES: &[Page] = &[
     },
     Page {
         title: "Scenes & Flow",
-        about: "Switching scenes and restarting the game.",
+        about: "A game can have several scenes (levels, menus). The main scene is scene.json; others live in scenes/. Switch with go(name).",
         entries: &[
             Entry {
                 symbol: "go",
@@ -247,11 +282,32 @@ pub static PAGES: &[Page] = &[
                 summary: "Loads scenes/<sceneName>.json. Global variables and objects with o.keep = true survive the switch.",
                 example: "go(\"level2\")",
             },
+            Entry {
+                symbol: "scene",
+                aliases: &["scenes"],
+                signature: "scene() / scenes()",
+                summary: "scene() returns the name of the scene that is showing. scenes() returns a list with every scene name in the project.",
+                example: "if scene() == \"menu\" and btnp(\"start\") then go(\"level1\") end",
+            },
+            Entry {
+                symbol: "namespace",
+                aliases: &[],
+                signature: "namespace(\"s\")",
+                summary: "Makes a global table holding every named object in the scene, so s.player works without find(). Names with spaces or symbols become _ . Objects spawned later with a name show up automatically.",
+                example: "namespace(\"s\")\ns.player.y = 2",
+            },
+            Entry {
+                symbol: "restart",
+                aliases: &["quit"],
+                signature: "restart() / quit()",
+                summary: "restart() starts the game over with fresh objects and scripts. quit() closes the exported game (in the editor it just stops play).",
+                example: "if btnp(\"select\") then restart() end",
+            },
         ],
     },
     Page {
         title: "Audio & Synth",
-        about: "Playing chiptune sound effects, wav/ogg clips, and music.",
+        about: "Play chiptune sounds made in the Synth designer, built-in presets, or your own wav/ogg/mp3 files. Music loops in the background.",
         entries: &[
             Entry {
                 symbol: "synth",
@@ -260,11 +316,32 @@ pub static PAGES: &[Page] = &[
                 summary: "Plays a built-in chiptune preset or a custom sound table (design sounds in the Synth tab and click Copy Lua).",
                 example: "synth(\"coin\")",
             },
+            Entry {
+                symbol: "sfx",
+                aliases: &[],
+                signature: "sfx(name, vol, pitch)",
+                summary: "Plays a sound once. name can be a sound you designed in the Synth tab, a built-in preset (\"jump\", \"coin\", ...), or an audio file path. vol and pitch are optional (1 = normal).",
+                example: "sfx(\"jump\")\nsfx(\"assets/boom.wav\", 0.8, 1.2)",
+            },
+            Entry {
+                symbol: "music",
+                aliases: &["stopMusic", "stop_music"],
+                signature: "music(path, vol) / stopMusic()",
+                summary: "Starts looping background music from an audio file; calling it again switches tracks. stopMusic() stops it.",
+                example: "music(\"assets/song.ogg\", 0.6)",
+            },
+            Entry {
+                symbol: "beep",
+                aliases: &["note"],
+                signature: "beep(freqOrNote, dur, wave) / note(name)",
+                summary: "beep plays a quick tone without designing a sound. note(\"A4\") converts a note name into its frequency in Hz.",
+                example: "beep(note(\"C5\"), 0.1, \"square\")",
+            },
         ],
     },
     Page {
         title: "Lighting & Looks",
-        about: "Sky, sun, ambient lighting, and retro/modern style presets.",
+        about: "Change how the game looks while it runs: the overall preset, sky, sun, fog and colour palette. The same settings are in the Inspector when nothing is selected.",
         entries: &[
             Entry {
                 symbol: "style",
@@ -273,11 +350,32 @@ pub static PAGES: &[Page] = &[
                 summary: "Switches the game's visual preset. Calling sky(), sun(), or ambient() with no arguments returns the current values.",
                 example: "style(\"cute\")",
             },
+            Entry {
+                symbol: "gfx",
+                aliases: &[],
+                signature: "gfx(name) / gfx{...}",
+                summary: "gfx(name) switches the look preset: \"retro\", \"modern\", \"ps1\", \"n64\" or \"clean\". gfx{...} sets single dials from 0 to 1: smoothLight, smoothTextures, shine, shadow, shadowSoft, tonemap.",
+                example: "gfx(\"ps1\")\ngfx{ shadow = 0.5 }",
+            },
+            Entry {
+                symbol: "fog",
+                aliases: &[],
+                signature: "fog(start, end, color) / fog(false)",
+                summary: "Distance fog: things fade into the colour between start and end distance. fog(false) turns it off.",
+                example: "fog(10, 40, \"#1d2b53\")",
+            },
+            Entry {
+                symbol: "palette",
+                aliases: &["paletteStrength"],
+                signature: "palette(name)",
+                summary: "Locks all colours to a palette: pico8, sweetie16, endesga32, nes, gameboy, cga or gray4 (or nil to turn it off). paletteStrength(0..1) controls how strongly.",
+                example: "palette(\"gameboy\")",
+            },
         ],
     },
     Page {
         title: "HUD & Math",
-        about: "2D drawing and handy math helpers.",
+        about: "Draw 2D on top of the game inside draw(). Coordinates are game pixels from the top-left; screen() gives the size. Plus small math helpers.",
         entries: &[
             Entry {
                 symbol: "text",
@@ -293,9 +391,59 @@ pub static PAGES: &[Page] = &[
                 summary: "Common smoothing and limiting helpers for movement, cameras, and animations.",
                 example: "self.x = lerp(self.x, 5, dt * 4)",
             },
+            Entry {
+                symbol: "line",
+                aliases: &["circ", "circfill"],
+                signature: "line(x1, y1, x2, y2, color, width) / circ / circfill(x, y, r, color)",
+                summary: "More HUD shapes: lines, circle outlines and filled circles.",
+                example: "circfill(64, 64, 6, 8)\nline(0, 0, 32, 32, 7)",
+            },
+            Entry {
+                symbol: "bar",
+                aliases: &[],
+                signature: "bar(x, y, w, h, fraction, color, bg)",
+                summary: "A ready-made progress or health bar; fraction goes from 0 (empty) to 1 (full).",
+                example: "bar(8, 20, 60, 6, hp / maxHp, 11, 1)",
+            },
+            Entry {
+                symbol: "button",
+                aliases: &[],
+                signature: "button(label, x, y, w, h, color)",
+                summary: "Draws a clickable HUD button and returns true on the frame it is clicked. Great for menus.",
+                example: "if button(\"Start\", 40, 60, 48, 14) then go(\"level1\") end",
+            },
+            Entry {
+                symbol: "screen",
+                aliases: &["worldToScreen"],
+                signature: "screen() / worldToScreen(x, y, z)",
+                summary: "screen() returns the game width and height in pixels. worldToScreen turns a 3D position into HUD coordinates (nil when it is behind the camera), e.g. to put a name tag over an enemy.",
+                example: "local sx, sy = worldToScreen(enemy.x, enemy.y + 1, enemy.z)\nif sx then text(\"!\", sx, sy, 8) end",
+            },
+            Entry {
+                symbol: "rnd",
+                aliases: &["flr", "sgn"],
+                signature: "rnd(n) / flr(x) / sgn(x)",
+                summary: "rnd(n) gives a random number from 0 up to n (or a random item when given a table). flr rounds down, sgn returns -1, 0 or 1.",
+                example: "local x = flr(rnd(10))",
+            },
+            Entry {
+                symbol: "time",
+                aliases: &["frame", "fps"],
+                signature: "time() / frame() / fps()",
+                summary: "time() is seconds since the game started, frame() the frame count, fps() the current frames per second.",
+                example: "self.y = 1 + math.sin(time() * 2) * 0.3",
+            },
         ],
     },
 ];
+
+/// Search match on an entry's name, aliases, signature, description or example.
+fn entry_matches(e: &Entry, q: &str) -> bool {
+    [e.symbol, e.signature, e.summary, e.example].iter().any(|t| t.to_lowercase().contains(q)) || e.aliases.iter().any(|a| a.to_lowercase().contains(q))
+}
+
+/// Entries added in the latest update (shown with a grey *new; cleared each update).
+const NEW_SYMBOLS: &[&str] = &["onScene", "print", "mouse", "lockMouse", "gravity", "scene", "namespace", "restart", "sfx", "music", "beep", "gfx", "fog", "palette", "line", "bar", "button", "screen", "rnd", "time"];
 
 fn normalize(s: &str) -> String {
     s.trim().to_lowercase()
@@ -360,7 +508,11 @@ impl Manual {
             size,
             true,
             |ui| {
+                // Fill the window so filtering the page list never shrinks it.
+                ui.set_min_size(ui.available_size());
+                let full_h = ui.available_height();
                 ui.horizontal(|ui| {
+                    ui.set_min_height(ui.available_height());
                     // Left sidebar: search + page list
                     ui.vertical(|ui| {
                         let sw = big(170.0, 195.0);
@@ -374,12 +526,7 @@ impl Manual {
                         let q = self.query.trim().to_lowercase();
                         for (i, page) in PAGES.iter().enumerate() {
                             if !q.is_empty() {
-                                let matches = page.title.to_lowercase().contains(&q)
-                                    || page.entries.iter().any(|e| {
-                                        e.symbol.to_lowercase().contains(&q)
-                                            || e.summary.to_lowercase().contains(&q)
-                                            || e.aliases.iter().any(|a| a.to_lowercase().contains(&q))
-                                    });
+                                let matches = page.title.to_lowercase().contains(&q) || page.entries.iter().any(|e| entry_matches(e, &q));
                                 if !matches {
                                     continue;
                                 }
@@ -421,12 +568,35 @@ impl Manual {
 
                     // Right content pane
                     ui.vertical(|ui| {
+                        let q = self.query.trim().to_lowercase();
                         let page = &PAGES[self.page.min(PAGES.len() - 1)];
-                        ui.label(egui::RichText::new(page.title).font(ui_font()).color(ACCENT()).strong());
-                        ui.label(egui::RichText::new(page.about).font(ui_font()).color(DIM()));
+                        // While searching, every matching entry from every page is listed.
+                        let entries: Vec<(&'static str, &Entry)> = if q.is_empty() {
+                            page.entries.iter().map(|e| (page.title, e)).collect()
+                        } else {
+                            PAGES.iter().flat_map(|p| p.entries.iter().filter(|e| entry_matches(e, &q)).map(move |e| (p.title, e))).collect()
+                        };
+                        if q.is_empty() {
+                            ui.label(egui::RichText::new(page.title).font(ui_font()).color(ACCENT()).strong());
+                            ui.add(egui::Label::new(egui::RichText::new(page.about).font(ui_font()).color(DIM())).wrap());
+                        } else {
+                            let n = entries.len();
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(format!("{n} result{} for \"{}\"", if n == 1 { "" } else { "s" }, self.query.trim())).font(ui_font()).color(ACCENT()).strong());
+                                new_mark(ui);
+                            });
+                        }
                         ui.add_space(6.0);
-                        egui::ScrollArea::vertical().id_salt("manual_page_scroll").auto_shrink([false, false]).show(ui, |ui| {
-                            for e in page.entries {
+                        let used = ui.min_rect().height();
+                        egui::ScrollArea::vertical()
+                            .id_salt("manual_page_scroll")
+                            .auto_shrink([false, false])
+                            .min_scrolled_height((full_h - used).max(120.0))
+                            .show(ui, |ui| {
+                            if entries.is_empty() {
+                                ui.label(egui::RichText::new("Nothing matches. Try a shorter word, or open the Lua API reference (F12) for the full list.").font(ui_font()).color(DIM()));
+                            }
+                            for (page_title, e) in entries {
                                 let is_hi = self.highlight.as_deref() == Some(e.symbol);
                                 egui::Frame::new()
                                     .fill(if is_hi { ACCENT_DIM() } else { BG() })
@@ -434,9 +604,17 @@ impl Manual {
                                     .inner_margin(egui::Margin::same(8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.label(egui::RichText::new(e.signature).font(mono_font()).color(CYAN()));
+                                        if !q.is_empty() {
+                                            ui.label(egui::RichText::new(page_title).font(ui_font()).color(DIM()));
+                                        }
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(egui::RichText::new(e.signature).font(mono_font()).color(CYAN()));
+                                            if NEW_SYMBOLS.contains(&e.symbol) {
+                                                new_mark(ui);
+                                            }
+                                        });
                                         ui.add_space(2.0);
-                                        ui.label(egui::RichText::new(e.summary).font(ui_font()).color(TEXT()));
+                                        ui.add(egui::Label::new(egui::RichText::new(e.summary).font(ui_font()).color(TEXT())).wrap());
                                         ui.add_space(4.0);
                                         ui.label(egui::RichText::new(e.example).font(mono_font()).color(GREEN()));
                                     });

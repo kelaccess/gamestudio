@@ -645,6 +645,22 @@ impl Editor {
         let mut roots: Vec<String> = self.code.tabs.iter().map(|t| t.path.clone()).collect();
         roots.push(crate::project::scene_rel(&engine.scene_name));
         self.unused_files = usage::unused_files(&engine.root, &out, &roots);
+        let stem = |f: &str| f.rsplit('/').next().unwrap_or(f).rsplit_once('.').map_or(f, |(a, _)| a).to_string();
+        let in_dir = |dir: &str, ext: &[&str]| -> Vec<String> {
+            out.iter().filter(|f| f.starts_with(dir) && ext.iter().any(|e| f.ends_with(e))).map(|f| stem(f)).collect()
+        };
+        let mut scenes = vec![crate::project::MAIN_SCENE.to_string()];
+        scenes.extend(in_dir("scenes/", &[".json"]));
+        let mut objects: Vec<String> = engine.shared.borrow().world.iter().map(|(_, o)| o.name.clone()).filter(|n| !n.is_empty()).collect();
+        objects.sort();
+        objects.dedup();
+        lua_assist::set_project_names(lua_assist::ProjectNames {
+            scenes,
+            sounds: in_dir("sfx/", &[".json"]).into_iter().chain(out.iter().filter(|f| [".wav", ".ogg", ".mp3"].iter().any(|e| f.ends_with(e))).cloned()).collect(),
+            prefabs: in_dir("prefabs/", &[".json"]),
+            models: out.iter().filter(|f| [".obj", ".gltf", ".glb"].iter().any(|e| f.ends_with(e))).cloned().collect(),
+            objects,
+        });
         self.files = out;
     }
 

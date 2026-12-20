@@ -26,7 +26,7 @@ impl Editor {
             if n > 0 || !self.prefs.hide_unused {
                 let label = if self.prefs.hide_unused { format!("{n} unused hidden") } else { "Hide unused".to_string() };
                 let help = "Files no scene, prefab or used script refers to. Hiding only hides them from this list, nothing is deleted";
-                if style::tip(ui.small_button(style::new_tag(&label)), help).clicked() {
+                if style::tip(ui.small_button(label), help).clicked() {
                     self.prefs.hide_unused = !self.prefs.hide_unused;
                     self.prefs.save();
                 }
@@ -59,7 +59,7 @@ impl Editor {
         }
 
         enum AssetRow {
-            Folder { key: String, label: String, count: usize, collapsed: bool },
+            Folder { key: String, label: egui::text::LayoutJob, count: usize, collapsed: bool },
             File { path: String, display: String, in_folder: bool, is_last: bool },
         }
 
@@ -70,7 +70,7 @@ impl Editor {
             let key = "\u{1}pinned".to_string();
             let count = shown_pins.len();
             let collapsed = !filtering && collapsed_dirs.contains(&key);
-            rows.push(AssetRow::Folder { key, label: style::new_tag("pinned"), count, collapsed });
+            rows.push(AssetRow::Folder { key, label: egui::text::LayoutJob::simple_singleline("pinned".into(), ui_font(), TEXT()), count, collapsed });
             if !collapsed {
                 for (idx, path) in shown_pins.into_iter().enumerate() {
                     rows.push(AssetRow::File { display: path.clone(), path: path.clone(), in_folder: true, is_last: idx + 1 == count });
@@ -80,7 +80,7 @@ impl Editor {
         for (dir, files) in folders {
             let count = files.len();
             let collapsed = !filtering && collapsed_dirs.contains(&dir);
-            rows.push(AssetRow::Folder { key: dir.clone(), label: dir, count, collapsed });
+            rows.push(AssetRow::Folder { key: dir.clone(), label: egui::text::LayoutJob::simple_singleline(dir, ui_font(), TEXT()), count, collapsed });
             if !collapsed {
                 for (idx, (path, display)) in files.into_iter().enumerate() {
                     rows.push(AssetRow::File { path, display, in_folder: true, is_last: idx + 1 == count });
@@ -91,7 +91,7 @@ impl Editor {
             let root_key = String::new();
             let count = root_files.len();
             let collapsed = !filtering && collapsed_dirs.contains(&root_key);
-            rows.push(AssetRow::Folder { key: root_key, label: "root".to_string(), count, collapsed });
+            rows.push(AssetRow::Folder { key: root_key, label: egui::text::LayoutJob::simple_singleline("root".into(), ui_font(), TEXT()), count, collapsed });
             if !collapsed {
                 for (idx, path) in root_files.into_iter().enumerate() {
                     rows.push(AssetRow::File { display: path.clone(), path, in_folder: true, is_last: idx + 1 == count });
@@ -156,7 +156,7 @@ impl Editor {
                     match row {
                         AssetRow::Folder { key, label, count, collapsed } => {
                             let arrow_col = if resp.hovered() { TEXT() } else { DIM() };
-                            let name_g = p.layout_no_wrap(label.clone(), ui_font(), TEXT());
+                            let name_g = p.layout_job(label.clone());
                             let count_g = p.layout_no_wrap(count.to_string(), ui_font(), DIM());
                             let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
                             style::fold_arrow(&clip, egui::pos2(rect.left() + 12.0, rect.center().y), !*collapsed, arrow_col);
@@ -246,7 +246,7 @@ impl Editor {
                                 }
                                 ui.separator();
                                 let pinned = pins.contains(path);
-                                let label = if pinned { "Unpin".to_string() } else { style::new_tag("Pin to top") };
+                                let label = if pinned { "Unpin" } else { "Pin to top" };
                                 if ui.button(label).clicked() {
                                     pin_toggle = Some(path.clone());
                                     ui.close_menu();

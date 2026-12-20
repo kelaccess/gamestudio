@@ -206,6 +206,11 @@ impl Editor {
             self.boot = Some((Instant::now(), 0));
             return;
         }
+        if let Some(q) = label.strip_prefix("manual search ") {
+            self.manual.query = q.to_string();
+            self.manual.open = true;
+            return;
+        }
         if label == "modeler tools left" {
             self.prefs.modeler_tools_left = true;
             return;

@@ -25,18 +25,23 @@ fn stems(rel: &str) -> (&str, &str) {
     (no_ext, name)
 }
 
-/// Whether `text` points at `rel`.
-fn mentions(text: &str, rel: &str) -> bool {
+/// The strings that point at `rel`: its path, and its name / dir/name / dir.name in quotes.
+fn patterns(rel: &str) -> Vec<String> {
     let (no_ext, name) = stems(rel);
-    if text.contains(rel) {
-        return true;
+    let mut out = vec![rel.to_string()];
+    if !name.is_empty() {
+        let dotted = no_ext.replace('/', ".");
+        for n in [name, no_ext, dotted.as_str()] {
+            out.push(format!("\"{n}\""));
+            out.push(format!("'{n}'"));
+        }
     }
-    let dotted = no_ext.replace('/', ".");
-    !name.is_empty()
-        && [name, no_ext, dotted.as_str()]
-            .iter()
-            .any(|n| text.contains(&format!("\"{n}\"")) || text.contains(&format!("'{n}'")))
+    out.dedup();
+    out
 }
+
+/// Above this many files the scan is skipped (nothing is reported unused) to keep the editor smooth.
+const MAX_FILES: usize = 1500;
 
 /// Files under folders that nothing in use refers to. `files` are project-relative paths with
 /// forward slashes; `extra_roots` are always treated as used.
@@ -50,11 +55,15 @@ pub fn unused_files(root: &Path, files: &[String], extra_roots: &[String]) -> BT
     };
     let mut used: BTreeSet<String> = files.iter().filter(|f| !f.contains('/')).cloned().collect();
     used.extend(extra_roots.iter().filter(|r| files.contains(r)).cloned());
+    if files.len() > MAX_FILES {
+        return BTreeSet::new();
+    }
+    let pats: Vec<Vec<String>> = files.iter().map(|f| patterns(f)).collect();
     let mut queue: Vec<String> = used.iter().cloned().collect();
     while let Some(f) = queue.pop() {
         let Some(text) = read(&f) else { continue };
-        for c in files {
-            if !used.contains(c) && mentions(&text, c) {
+        for (c, ps) in files.iter().zip(&pats) {
+            if !used.contains(c) && ps.iter().any(|p| text.contains(p.as_str())) {
                 used.insert(c.clone());
                 queue.push(c.clone());
             }

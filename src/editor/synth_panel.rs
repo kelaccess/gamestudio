@@ -508,6 +508,21 @@ impl SynthDesigner {
         Some((idx, pos))
     }
 
+    /// Plays what is being designed: the 16-step pattern (Timeline) or the single sound.
+    pub fn play_current(&mut self, engine: &mut Engine) {
+        match self.mode {
+            Mode::Timeline => self.play_timeline(engine),
+            Mode::Single => engine.shared.borrow_mut().audio.play_synth(&self.synth),
+        }
+    }
+
+    /// Space plays the current sound (unless a text field is being typed in).
+    fn space_to_play(&mut self, ctx: &egui::Context, engine: &mut Engine) {
+        if !typing(ctx) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.play_current(engine);
+        }
+    }
+
     /// Renders the left controls sidebar (for Retro `SidePanel::left` or Clean 2-pane).
     pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
         let ctx = ui.ctx().clone();
@@ -518,6 +533,7 @@ impl SynthDesigner {
     /// Renders the right main editor pane (piano-roll timeline or single-SFX preview).
     pub fn main_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
         let ctx = ui.ctx().clone();
+        self.space_to_play(&ctx, engine);
         let snippet = self.current_snippet();
         match self.mode {
             Mode::Timeline => self.draw_timeline_pane(ui, engine, &ctx, &snippet),
@@ -527,6 +543,7 @@ impl SynthDesigner {
 
     /// Renders the chiptune synth designer inside a tab or panel (Clean mode 2-pane).
     pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
+        self.space_to_play(&ui.ctx().clone(), engine);
         let full = ui.available_rect_before_wrap();
         let sidebar_w = big(252.0, 268.0).min((full.width() * 0.42).max(200.0));
         let left_rect = egui::Rect::from_min_size(full.min, egui::vec2(sidebar_w, full.height()));
@@ -673,12 +690,7 @@ impl SynthDesigner {
                                 self.notes = notes;
                                 self.vols = vols;
                                 self.step_ms = step_ms;
-                                match self.mode {
-                                    Mode::Timeline => self.play_timeline(engine),
-                                    Mode::Single => {
-                                        engine.shared.borrow_mut().audio.play_synth(&self.synth);
-                                    }
-                                }
+                                self.play_current(engine);
                             }
                         }
                     }
@@ -806,9 +818,10 @@ impl SynthDesigner {
                 egui::RichText::new("Play").font(ui_font()).color(BG()),
             )
             .fill(GREEN());
-            if tip(ui.add(play_btn), "Play the 16-step sequence").clicked() {
+            if tip(ui.add(play_btn), "Play the 16-step sequence (Space)").clicked() {
                 self.play_timeline(engine);
             }
+            style::new_mark(ui);
 
             let clear_btn = egui::Button::new(
                 egui::RichText::new("Clear").font(ui_font()).color(TEXT()),
@@ -1281,9 +1294,10 @@ impl SynthDesigner {
                 egui::RichText::new("Play SFX").font(ui_font()).color(BG()),
             )
             .fill(GREEN());
-            if tip(ui.add(play_btn), "Preview the current single sound effect").clicked() {
+            if tip(ui.add(play_btn), "Preview the current single sound effect (Space)").clicked() {
                 engine.shared.borrow_mut().audio.play_synth(&self.synth);
             }
+            style::new_mark(ui);
             ui.label(
                 egui::RichText::new(format!(
                     "preset: {}  |  wave: {}  |  {} Hz  |  {} s",

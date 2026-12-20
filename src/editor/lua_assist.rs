@@ -258,6 +258,148 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// Lua standard library members offered after `math.`, `string.` and `table.`.
+const STD_LIBS: &[(&str, &[(&str, &str)])] = &[
+    ("math", &[
+        ("floor(x)", "round down"), ("ceil(x)", "round up"), ("abs(x)", "absolute value"), ("min(a, b)", "smaller value"),
+        ("max(a, b)", "larger value"), ("sqrt(x)", "square root"), ("sin(rad)", "sine (radians)"), ("cos(rad)", "cosine (radians)"),
+        ("atan(y, x)", "angle of a vector (radians)"), ("rad(deg)", "degrees to radians"), ("deg(rad)", "radians to degrees"),
+        ("random(m, n)", "random number (integer m..n, or 0..1)"), ("fmod(a, b)", "remainder"), ("pi", "3.14159..."), ("huge", "infinity"),
+    ]),
+    ("string", &[
+        ("format(fmt, ...)", "build text, e.g. \"%d pts\""), ("sub(s, i, j)", "part of a string"), ("len(s)", "length"),
+        ("upper(s)", "upper case"), ("lower(s)", "lower case"), ("rep(s, n)", "repeat n times"), ("find(s, pattern)", "search"),
+        ("gsub(s, pattern, repl)", "replace"),
+    ]),
+    ("table", &[
+        ("insert(t, v)", "append (or insert at a position)"), ("remove(t, i)", "remove and return an item"),
+        ("sort(t, cmp)", "sort in place"), ("concat(t, sep)", "join into a string"), ("unpack(t)", "table items as values"),
+    ]),
+];
+
+/// Names from the open project, used to complete string arguments (`go("`, `sfx("`, ...).
+#[derive(Default, Clone)]
+pub struct ProjectNames {
+    pub scenes: Vec<String>,
+    pub sounds: Vec<String>,
+    pub prefabs: Vec<String>,
+    pub models: Vec<String>,
+    pub objects: Vec<String>,
+}
+
+thread_local! {
+    static PROJECT_NAMES: RefCell<ProjectNames> = RefCell::new(ProjectNames::default());
+    static API_DOCS: Vec<(String, String, String, &'static str)> = parse_api_docs(include_str!("../../docs/API.md"));
+}
+
+/// Called by the editor when the project's file list changes.
+pub fn set_project_names(names: ProjectNames) {
+    PROJECT_NAMES.with(|p| *p.borrow_mut() = names);
+}
+
+/// Every `name(args)` signature documented in docs/API.md as (name, signature, description,
+/// kind), so completion always matches the reference. `obj:name(...)` entries are methods,
+/// `cam.name(...)` camera functions, the rest globals.
+fn parse_api_docs(doc: &str) -> Vec<(String, String, String, &'static str)> {
+    let mut out = Vec::new();
+    for line in doc.lines() {
+        let desc_col = if line.starts_with('|') { line.split('|').nth(2).map(|d| d.replace('`', "").trim().to_string()) } else { None };
+        let mut rest = line;
+        while let Some(a) = rest.find('`') {
+            let Some(b) = rest[a + 1..].find('`') else { break };
+            let span = rest[a + 1..a + 1 + b].to_string();
+            rest = &rest[a + b + 2..];
+            // "circ / circfill(x, y, r)" documents two functions with the same arguments.
+            let args = span.find('(').map(|i| span[i..].to_string()).unwrap_or_default();
+            for part in span.split(" / ") {
+            let owned = if part.contains('(') { part.to_string() } else { format!("{part}{args}") };
+            let code = owned.as_str();
+            let (kind, body) = if let Some(m) = code.strip_prefix("obj:") {
+                ("method", m)
+            } else if let Some(m) = code.strip_prefix("cam.") {
+                ("cam", m)
+            } else {
+                ("fn", code)
+            };
+            let Some(open) = body.find('(') else { continue };
+            let name = &body[..open];
+            if name.is_empty() || !name.chars().all(is_ident) || !body.ends_with(')') || body.contains('"') || body.contains('{') {
+                continue;
+            }
+            let mut desc = desc_col.clone().unwrap_or_default();
+            if desc.chars().count() > 70 {
+                desc = desc.chars().take(67).collect::<String>() + "...";
+            }
+            out.push((name.to_string(), body.to_string(), desc, kind));
+            }
+        }
+    }
+    out
+}
+
+/// How well `cand` matches what was typed: prefix > camelCase initials or in-order letters
+/// (`spf` -> spawnPrefab, `wts` -> worldToScreen) > substring. None = no match.
+fn match_score(cand: &str, typed: &str) -> Option<i32> {
+    if typed.is_empty() {
+        return Some(10);
+    }
+    let low = cand.to_lowercase();
+    let t = typed.to_lowercase();
+    if low.starts_with(&t) {
+        return Some(200 - low.len() as i32 + if cand.starts_with(typed) { 5 } else { 0 });
+    }
+    if low.contains(&t) {
+        return Some(90 - low.len() as i32);
+    }
+    // In-order letters, rewarding hits on word starts (capitals, after '_', digits).
+    let cc: Vec<char> = cand.chars().collect();
+    let mut score = 60;
+    let mut ci = 0;
+    for tc in t.chars() {
+        let mut found = false;
+        while ci < cc.len() {
+            let c = cc[ci];
+            let start = ci == 0 || c.is_uppercase() || c.is_ascii_digit() || cc[ci - 1] == '_';
+            ci += 1;
+            if c.to_ascii_lowercase() == tc {
+                score += if start { 6 } else { -2 };
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    (cc[0].to_ascii_lowercase() == t.chars().next()?).then_some(score - cc.len() as i32)
+}
+
+/// If the cursor is inside a string that is the first argument of a known call, the call name.
+fn string_arg_call(chars: &[char], start: usize) -> Option<String> {
+    let q = *chars.get(start.checked_sub(1)?)?;
+    if q != '"' && q != '\'' {
+        return None;
+    }
+    let mut i = start - 1;
+    while i > 0 && chars[i - 1] == ' ' {
+        i -= 1;
+    }
+    if i == 0 || chars[i - 1] != '(' {
+        return None;
+    }
+    let mut j = i - 1;
+    while j > 0 && is_ident(chars[j - 1]) {
+        j -= 1;
+    }
+    Some(chars[j..i - 1].iter().collect())
+}
+
+const BTN_NAMES: &[&str] = &["left", "right", "up", "down", "a", "b", "x", "y", "start", "select", "lb", "rb", "lt", "rt", "ls", "rs"];
+const KEY_NAMES: &[&str] = &[
+    "space", "enter", "escape", "tab", "shift", "ctrl", "alt", "up", "down", "left", "right", "w", "a", "s", "d", "e", "q", "r", "f",
+    "pageup", "pagedown", "home", "end", "delete",
+];
+
 pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
     let chars: Vec<char> = src.chars().collect();
     let cur = cursor_char.min(chars.len());
@@ -266,7 +408,6 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
         start -= 1;
     }
     let prefix: String = chars[start..cur].iter().collect();
-    let prefix_low = prefix.to_lowercase();
 
     let sep = if start > 0 { Some(chars[start - 1]) } else { None };
     let owner: String = if matches!(sep, Some('.' | ':')) {
@@ -282,46 +423,67 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
     let mut items: Vec<(i32, Suggestion)> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut push = |insert: &str, label: &str, detail: &str, kind: &'static str| {
-        if !seen.insert(insert.to_string()) {
+        if insert == prefix || !seen.insert(insert.to_string()) {
             return;
         }
-        let low = insert.to_lowercase();
-        let score = if prefix_low.is_empty() {
-            10
-        } else if low.starts_with(&prefix_low) {
-            100 - (low.len() as i32)
-        } else if low.contains(&prefix_low) {
-            40 - (low.len() as i32)
-        } else {
-            return;
-        };
+        let Some(score) = match_score(insert, &prefix) else { return };
         let (is_call, args) = parse_sig(label);
         items.push((score, Suggestion { insert: insert.to_string(), label: label.to_string(), detail: detail.to_string(), kind, is_call, args }));
     };
 
-    if sep == Some(':') {
+    if let Some(call) = string_arg_call(&chars, start) {
+        let names = PROJECT_NAMES.with(|p| p.borrow().clone());
+        let (list, what): (Vec<String>, &str) = match call.as_str() {
+            "go" => (names.scenes, "scene"),
+            "sfx" | "synth" => (names.sounds, "sound"),
+            "spawnPrefab" | "spawn_prefab" => (names.prefabs, "prefab"),
+            "spawn" => (["cube", "sphere", "plane", "cylinder", "cone", "capsule", "ramp", "empty", "light", "camera"].iter().map(|s| s.to_string()).chain(names.models).collect(), "kind"),
+            "find" => (names.objects, "object"),
+            "btn" | "btnp" => (BTN_NAMES.iter().map(|s| s.to_string()).collect(), "button"),
+            "key" | "keyp" => (KEY_NAMES.iter().map(|s| s.to_string()).collect(), "key"),
+            _ => return None,
+        };
+        for n in &list {
+            push(n, n, what, "name");
+        }
+    } else if sep == Some(':') {
         for (name, sig, desc) in OBJ_METHODS {
             push(name, sig, desc, "method");
         }
+        API_DOCS.with(|d| d.iter().filter(|e| e.3 == "method").for_each(|e| push(&e.0, &e.1, &e.2, "method")));
     } else if sep == Some('.') && owner == "cam" {
         for (name, sig, desc) in CAM_FUNCS {
             push(name, sig, desc, "cam");
         }
-    } else if sep == Some('.') && owner == "self" {
+        API_DOCS.with(|d| d.iter().filter(|e| e.3 == "cam").for_each(|e| push(&e.0, &e.1, &e.2, "cam")));
+    } else if sep == Some('.') && STD_LIBS.iter().any(|(lib, _)| *lib == owner) {
+        let members = STD_LIBS.iter().find(|(lib, _)| *lib == owner).map(|(_, m)| *m).unwrap_or(&[]);
+        for (sig, desc) in members {
+            let name = sig.split('(').next().unwrap_or(sig);
+            push(name, sig, desc, "lua");
+        }
+    } else if sep == Some('.') && !owner.is_empty() {
+        // Any other `obj.`: object properties, plus this script's settings on `self`.
         for (name, desc) in OBJ_PROPS {
             push(name, name, desc, "prop");
         }
-        for (name, _) in crate::project::parse_script_vars(src) {
-            push(&name, &name, "script setting", "setting");
+        if owner == "self" {
+            for (name, _) in crate::project::parse_script_vars(src) {
+                push(&name, &name, "script setting", "setting");
+            }
         }
-    } else if prefix.len() >= 2 {
+    } else if !prefix.is_empty() && !prefix.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         for (name, sig, desc) in GLOBALS {
             push(name, sig, desc, "fn");
+        }
+        API_DOCS.with(|d| d.iter().filter(|e| e.3 == "fn").for_each(|e| push(&e.0, &e.1, &e.2, "fn")));
+        for (lib, _) in STD_LIBS {
+            push(lib, lib, "Lua library", "lua");
         }
         for kw in KEYWORDS {
             push(kw, kw, "lua keyword", "kw");
         }
-        // local identifiers already in this file
+        // identifiers already in this file
         let mut i = 0;
         while i < chars.len() {
             if chars[i].is_alphabetic() || chars[i] == '_' {
@@ -329,8 +491,8 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
                 while i < chars.len() && is_ident(chars[i]) {
                     i += 1;
                 }
-                let w: String = chars[s..i].iter().collect();
-                if w.len() >= 3 && w != prefix {
+                if !(s..i).contains(&start) && i - s >= 3 {
+                    let w: String = chars[s..i].iter().collect();
                     push(&w, &w, "in file", "word");
                 }
             } else {
@@ -345,10 +507,35 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
         return None;
     }
     items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.insert.cmp(&b.1.insert)));
-    items.truncate(7);
-    let out: Vec<Suggestion> = items.into_iter().map(|(_, s)| s).collect();
-    if out.len() == 1 && out[0].insert == prefix {
-        return None;
+    items.truncate(10);
+    Some(SuggestResult { replace_start_char: start, items: items.into_iter().map(|(_, s)| s).collect() })
+}
+
+#[cfg(test)]
+mod suggest_tests {
+    use super::*;
+
+    fn names(src: &str) -> Vec<String> {
+        let cur = src.find('|').unwrap();
+        let text = src.replace('|', "");
+        suggest(&text, text[..cur].chars().count()).map(|r| r.items.into_iter().map(|s| s.insert).collect()).unwrap_or_default()
     }
-    Some(SuggestResult { replace_start_char: start, items: out })
+
+    #[test]
+    fn fuzzy_and_docs() {
+        assert_eq!(names("spf|").first().map(String::as_str), Some("spawnPrefab"));
+        assert!(names("wts|").contains(&"worldToScreen".to_string()));
+        assert!(names("rnd|").contains(&"rnd".to_string()) || names("rn|").contains(&"rnd".to_string()));
+        assert!(names("circf|").contains(&"circfill".to_string()), "docs-only functions are offered");
+        assert!(names("math.fl|").contains(&"floor".to_string()));
+    }
+
+    #[test]
+    fn string_arguments_use_project_names() {
+        set_project_names(ProjectNames { scenes: vec!["level2".into(), "main".into()], sounds: vec!["jump".into()], ..Default::default() });
+        assert_eq!(names("go(\"le|"), vec!["level2"]);
+        assert_eq!(names("sfx('|"), vec!["jump"]);
+        assert!(names("btnp(\"|").contains(&"a".to_string()));
+        assert!(names("print(\"|").is_empty());
+    }
 }
