@@ -213,6 +213,11 @@ fn obj_index(lua: &Lua, h: Handle, key: Value) -> LResult<Value> {
                 "mesh" => Some(Value::String(lua.create_string(&o.mesh_src)?)),
                 "texture" => Some(Value::String(lua.create_string(&o.texture_src)?)),
                 "script" => Some(Value::String(lua.create_string(&o.script)?)),
+                "bodyKind" | "body_kind" => match &o.body {
+                    Some(b) => Some(Value::String(lua.create_string(&b.kind)?)),
+                    None => Some(Value::Nil),
+                },
+                "sensor" => Some(Value::Boolean(o.body.as_ref().is_some_and(|b| b.sensor))),
                 "parent" => match o.parent {
                     Some(p) if st.world.alive(p) => Some(Value::UserData(lua.create_userdata(LObj(p))?)),
                     _ => Some(Value::Nil),
@@ -686,18 +691,24 @@ pub fn attach_pending(lua: &Lua) -> LResult<()> {
 /// Calls `method(self, ...)` on every live object that has a script defining it.
 pub fn call_objects(lua: &Lua, method: &str, dt: Option<f32>) -> LResult<()> {
     let classes: Table = lua.named_registry_value("gs_class")?;
+    let data: Table = lua.named_registry_value("gs_data")?;
+    let shared = sh(lua);
+    let dead: Vec<Handle> = std::mem::take(&mut shared.borrow_mut().dead_handles);
+    for h in dead {
+        let k = key_of(h);
+        classes.raw_set(k, Value::Nil)?;
+        data.raw_set(k, Value::Nil)?;
+    }
     let mut list: Vec<(i64, Table)> = Vec::new();
     for pair in classes.pairs::<i64, Table>() {
         let (k, v) = pair?;
         list.push((k, v));
     }
     list.sort_by_key(|(k, _)| *k as u32);
-    let shared = sh(lua);
     for (k, class) in list {
         let h = Handle::unpack(k as u64);
         if !shared.borrow().world.alive(h) {
             classes.raw_set(k, Value::Nil)?;
-            let data: Table = lua.named_registry_value("gs_data")?;
             data.raw_set(k, Value::Nil)?;
             continue;
         }
@@ -975,6 +986,9 @@ pub fn register(lua: &Lua) -> LResult<()> {
         sh(lua).borrow_mut().restart_requested = true;
         Ok(())
     });
+    func!("file_exists", |lua, path: String| {
+        Ok(sh(lua).borrow().assets.resolve(&path).exists())
+    });
 
     // ---- objects
     func!("spawn", |lua, (kind, opts): (String, Option<Table>)| {
@@ -1222,7 +1236,9 @@ pub fn register(lua: &Lua) -> LResult<()> {
         if let Some(c) = parse_color(&bottom) {
             st.world.env.sky_bottom = [c[0], c[1], c[2]];
         }
-        Ok(())
+        let t = st.world.env.sky_top;
+        let b = st.world.env.sky_bottom;
+        Ok((color_to_hex([t[0], t[1], t[2], 1.0]), color_to_hex([b[0], b[1], b[2], 1.0])))
     });
     func!("ambient", |lua, (color, strength): (Value, Option<f32>)| {
         let s = sh(lua);
@@ -1233,19 +1249,24 @@ pub fn register(lua: &Lua) -> LResult<()> {
         if let Some(v) = strength {
             st.world.env.ambient_strength = v;
         }
-        Ok(())
+        let c = st.world.env.ambient;
+        Ok((color_to_hex([c[0], c[1], c[2], 1.0]), st.world.env.ambient_strength))
     });
-    func!("sun", |lua, (x, y, z, color, strength): (f32, f32, f32, Value, Option<f32>)| {
+    func!("sun", |lua, (x, y, z, color, strength): (Option<f32>, Option<f32>, Option<f32>, Value, Option<f32>)| {
         let s = sh(lua);
         let mut st = s.borrow_mut();
-        st.world.env.sun_dir = [x, y, z];
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            st.world.env.sun_dir = [x, y, z];
+        }
         if let Some(c) = parse_color(&color) {
             st.world.env.sun_color = [c[0], c[1], c[2]];
         }
         if let Some(v) = strength {
             st.world.env.sun_strength = v;
         }
-        Ok(())
+        let d = st.world.env.sun_dir;
+        let c = st.world.env.sun_color;
+        Ok((d[0], d[1], d[2], color_to_hex([c[0], c[1], c[2], 1.0]), st.world.env.sun_strength))
     });
     func!("fog", |lua, (start, end, color): (Value, Option<f32>, Value)| {
         let s = sh(lua);

@@ -192,6 +192,11 @@ impl Physics {
                 &(),
             );
         }
+        for (_, b) in self.bodies.iter_mut() {
+            if b.is_dynamic() {
+                b.reset_forces(false);
+            }
+        }
         n
     }
 

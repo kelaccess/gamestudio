@@ -73,6 +73,8 @@ pub struct Shared {
     pub restart_requested: bool,
     /// Newly spawned objects that still need their object script attached.
     pub pending_scripts: Vec<Handle>,
+    /// Handles destroyed since the last script sweep (drained to clean Lua registry tables).
+    pub dead_handles: Vec<Handle>,
     pub fps: f32,
     /// CPU time of the last frame (logic + render submission), in ms.
     pub cpu_ms: f32,
@@ -107,6 +109,7 @@ impl Shared {
             quit_requested: false,
             restart_requested: false,
             pending_scripts: Vec::new(),
+            dead_handles: Vec::new(),
             fps: 0.0,
             cpu_ms: 0.0,
             stats: Default::default(),
@@ -192,7 +195,9 @@ impl Shared {
                     }
                 }
             }
-            now.retain(|h| *h != z);
+            now.retain(|h| {
+                *h != z && !self.world.get(*h).is_some_and(|o| o.body.as_ref().is_some_and(|b| b.kind == "static"))
+            });
             now.sort_by_key(|h| h.pack());
             now.dedup();
             let prev = self.overlaps.remove(&z).unwrap_or_default();
@@ -209,7 +214,20 @@ impl Shared {
         self.overlaps = next;
     }
 
+    fn collect_tree(&self, h: Handle, out: &mut Vec<Handle>) {
+        if !self.world.alive(h) || out.contains(&h) {
+            return;
+        }
+        out.push(h);
+        for child in self.world.children(h) {
+            self.collect_tree(child, out);
+        }
+    }
+
     pub fn destroy(&mut self, h: Handle) {
+        let mut handles = Vec::new();
+        self.collect_tree(h, &mut handles);
+        self.dead_handles.extend(handles);
         for o in self.world.destroy(h) {
             if let Some(rb) = o.rb {
                 self.physics.remove_body(rb);

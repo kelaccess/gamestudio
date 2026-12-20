@@ -30,7 +30,7 @@ a string `"#ff8800"` / `"#ff880080"`, or a table `{r, g, b, a}` (0-1 or 0-255).
 ### Object properties (read and write)
 `x y z` position (relative to parent), `rx ry rz` rotation in degrees, `sx sy sz` / `scale`,
 `color` (returns hex), `alpha`, `visible`, `unlit`, `emissive`, `tile`, `name`, `tag`, `mesh`, `texture`,
-`parent` (object or `nil`), `keep` (`true` = not removed when the scene changes). Read-only: `alive`, `id`, `script`.
+`parent` (object or `nil`), `keep` (`true` = not removed when the scene changes). Read-only: `alive`, `id`, `script`, `bodyKind` (`body_kind`, string body kind or `nil` if no body), `sensor` (boolean).
 Any other field you set (`self.speed = 5`) is stored on the object for your own use.
 
 ### Object methods
@@ -60,12 +60,17 @@ return Coin
 Attach with `spawn("cube", { script = "scripts/coin.lua" })` or the editor's Script field.
 `require("name")` loads `name.lua` from the project root or `scripts/`.
 
+Built-in object methods shadow custom fields (and script methods) of the same name. Avoid reusing:
+`destroy`, `pos`, `worldPos` (`world_pos`), `setPos` (`set_pos`), `move`, `moveLocal` (`move_local`),
+`turn`, `lookAt` (`look_at`), `forward`, `right`, `dist`, `body`, `impulse`, `push`, `vel`,
+`setVel` (`set_vel`), `grounded`, `touching`, `entered`, `exited`, `light`, `clone`, `children`, `child`.
+
 ## Physics (Rapier)
 | | |
 |---|---|
 | `o:body(kind, opts)` | Add a body. `kind`: `static`, `dynamic`, `kinematic` (moved by you, pushes others), `character` (dynamic, never tips over, no friction). `opts`: `shape` (`auto box sphere capsule cylinder mesh`), `mass`, `friction`, `bounce`, `sensor` (detects overlaps, no collision). |
 | `o:vel()` / `o:setVel(x, y, z)` | Velocity; pass `nil` to keep a component (`o:setVel(5, nil, 0)`). |
-| `o:impulse(x, y, z)` / `o:push(x, y, z)` | Instant kick / continuous force. |
+| `o:impulse(x, y, z)` / `o:push(x, y, z)` | Instant kick / force for this frame (forces are reset after each physics step, so call `o:push` every frame for a continuous force). |
 | `o:grounded()` | Standing on something? |
 | `o:touching()` | List of touching objects; `o:touching(other)` or `o:touching("tag")` returns a bool. |
 | `raycast(ox, oy, oz, dx, dy, dz, max)` | Returns `obj, dist, hx, hy, hz, nx, ny, nz` or nothing. |
@@ -77,7 +82,7 @@ Setting `x/y/z/rx/ry/rz` on a body teleports it. Changing scale rebuilds the col
 An invisible box that notices what walks into it: Objects > Add trigger zone (Shift+0) in the editor
 (a hidden cube with a static `sensor` body, drawn as a dashed yellow box while editing), or
 `spawn("cube", { visible = false, sx = 4, sz = 4, body = { kind = "static", sensor = true } })`.
-Objects with a body are detected by physics; objects without one count when their centre is inside.
+Objects with a non-static body are detected by physics (static bodies such as ground and walls are skipped); objects without a body count when their centre is inside.
 
 | | |
 |---|---|
@@ -136,7 +141,7 @@ end
 | `saturation(0..2)`, `contrast(0..2)` | Colour tweaks (1 = unchanged). |
 | `scanlines(0..1)`, `vignette(0..1)` | CRT-ish extras. |
 | `jitter(0..1)`, `affine(0..1)` | PS1 vertex wobble / texture warp. |
-| `sky(top, bottom)`, `ambient(color, strength)`, `sun(x, y, z, color, strength)` | Lighting. |
+| `sky(top, bottom)`, `ambient(color, strength)`, `sun(x, y, z, color, strength)` | Lighting. Called with no arguments, they return current values: `top, bottom` (hex), `color, strength`, and `x, y, z, color, strength`. |
 | `fog(start, end, color)` / `fog(false)` | Distance fog. |
 | `shadows(bool)` | Sun shadows on or off (strength comes from `gfx{shadow = ...}`). |
 
@@ -167,7 +172,7 @@ Coordinates are game pixels: `screen()` returns `w, h` (changes with `pixel()`).
 ## Misc
 `print(...)` (console), `warn(msg)`, `time()`, `frame()`, `fps()`, `stats()` (table: `objects drawn culled drawCalls triangles width height cpuMs`),
 `rnd(n)` (float 0..n) / `rnd(table)` (random element), `flr`, `ceil`, `clamp(v, lo, hi)`, `lerp(a, b, t)`,
-`sgn`, `approach(v, target, step)`, `restart()`, `quit()`. The full Lua 5.4 standard library is available.
+`sgn`, `approach(v, target, step)`, `fileExists(path)` (`file_exists`), `restart()`, `quit()`. The full Lua 5.4 standard library is available.
 
 ## Keys while running
 `F5` restart, `F6` pause, `F11` fullscreen, `Esc` release the mouse. Saving any project file restarts the game automatically.
