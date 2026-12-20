@@ -5,7 +5,7 @@ You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting 
 - **Version:** `0.2.2` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
 - **Branch:** `beta`, pushed to the PUBLIC repo https://github.com/kelaccess/gamestudio (`origin`, default branch `beta`). Push only when the user asks. `main` (v0.2.2, `4a76494`) is local only.
 - **Release commits:** v0.2.2 = `5c6ace3`, v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
-- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 94/94
+- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 100/100
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
 
 Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
@@ -98,3 +98,10 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 - **Open polish ideas for the 3D Modeler:** per-pixel knife occlusion (partial cuts), uneven mixed-region bevels, cap for single-face corner vertex bevel, less lossy resample for split faces.
 - **Needs a real-mouse test by the user:** bevel drag, knife clicks/snapping/sym, paint brush strokes and ring, Alt+Click loops (KDE may grab Alt+drag), Manual/API window position restore after restart, polygon counter during Play.
 - **Manual-only checks** (cannot be automated headlessly): interactive Sculpt/gizmo feel, live audio playback, mouse-lock feel, real Wayland paste, gamepad, detached game window, and boot jingle.
+
+## Robustness rules (from the bug audits)
+- Anything a Lua script can size (sound duration, text size, effect values, body scale) must be finite-checked and clamped before it reaches audio buffers, epaint, wgpu or parry: those abort the whole editor.
+- Parent links: never assign `o.parent` directly without `World::would_cycle`; loaders drop looping links.
+- Textures are scaled to the GPU limit at upload (`render.rs`); keep new GPU uploads going through that path.
+- Synth designer / modeler have no save prompt: `save_if_changed` runs before switching items, opening another project and quitting. Call it from any new path that replaces their content.
+- Saving `scene.json`/`game.json` over an unparseable file keeps it as `<file>.broken`.
