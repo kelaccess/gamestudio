@@ -1,11 +1,11 @@
-# GameStudio Handoff (v0.2.0 + Modeler round 2)
+# GameStudio Handoff (v0.2.2)
 
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
-- **Version:** `0.2.0` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
+- **Version:** `0.2.2` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
 - **Branch:** `main` (never push)
-- **Latest code commit:** `557f03e` (paint resample); v0.2.0 release was `cdf92f7`. Version not bumped yet.
-- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 42/42
+- **Latest code commit:** `5c6ace3` (Release v0.2.2); v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
+- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 72/72
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
 
 Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
@@ -38,7 +38,13 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 
 ---
 
-## Recent Shipped Work (after v0.2.0)
+## Recent Shipped Work
+
+- `5c6ace3` **v0.2.2**: Scene viewport polygon counter (`poly_counter_overlay`, pref `show_poly_counter`, View > Polygon counter); Preferences window centered on every open, fits screen/UI scale, vertical scroll only (`style::animated_window_at`); Manual and Lua API windows remember position/size across restarts (prefs `manual_rect`, `api_rect`) with unchanged scaling.
+- `9fc1bb1` **v0.2.1**: Knife Sym X/Y/Z + occlusion + interior line ends; paint per-corner UVs (`EditMesh.face_uv`, no swimming, mirrored copies flip, weld/merge/vertex-delete keep UVs); flat-region bevel with Depth (default 1.0), pinch/open-fan fixes, distance-based bevel drag; compact modeler toolbar; relative edge depth bias.
+- **Paint invariants:** `faces`, `face_paint`, `face_uv` are parallel (and `face_uv[i].len() == faces[i].len()`). Use the helpers at the top of `src/editor/modeler/paint.rs`; tests count `paint::SYNC_FALLBACKS` to catch ops that rely on the defensive `sync_face_attrs`.
+
+### Round 2 (after v0.2.0)
 
 - `0406e96` Select Linked (`L` / `Shift+L` / `Ctrl+L`), Alt+Click face/edge loops, interactive Bevel (`Ctrl+B`, hidden `Action::Bevel` before `ToggleFiles`; outside the modeler Ctrl+B still toggles project files), live symmetry in vertex X/Y/Z fields.
 - `5653a65` + merge `e82667a` Knife tool (`K`, Face/Vert modes) in `src/editor/modeler/knife.rs`.
@@ -73,6 +79,6 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 
 ## Suggested Next Steps / Manual-Only Verification
 
-- **Open polish ideas for the 3D Modeler:** knife symmetry + occlusion test, bevel width by distance to selection, true flat-region chamfer, mirrored copies flipping their paint, smoother (bilinear) paint resample, toolbar compaction at narrow widths, version bump to 0.3.0.
-- **Needs a real-mouse test by the user:** bevel drag, knife clicks/snapping, paint brush strokes and ring, Alt+Click loops (KDE may grab Alt+drag).
+- **Open polish ideas for the 3D Modeler:** per-pixel knife occlusion (partial cuts), uneven mixed-region bevels, cap for single-face corner vertex bevel, less lossy resample for split faces.
+- **Needs a real-mouse test by the user:** bevel drag, knife clicks/snapping/sym, paint brush strokes and ring, Alt+Click loops (KDE may grab Alt+drag), Manual/API window position restore after restart, polygon counter during Play.
 - **Manual-only checks** (cannot be automated headlessly): interactive Sculpt/gizmo feel, live audio playback, mouse-lock feel, real Wayland paste, gamepad, detached game window, and boot jingle.
