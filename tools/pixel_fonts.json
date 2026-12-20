@@ -28,5 +28,41 @@
     "name": "Round 5x7",
     "rows": 10,
     "advance_px": 6
+  },
+  {
+    "file": "pixel_tiny.ttf",
+    "name": "Tiny 3x5",
+    "rows": 8,
+    "advance_px": 4
+  },
+  {
+    "file": "pixel_wide.ttf",
+    "name": "Wide 7x7",
+    "rows": 10,
+    "advance_px": 8
+  },
+  {
+    "file": "pixel_term.ttf",
+    "name": "Terminal 8x14",
+    "rows": 14,
+    "advance_px": 8
+  },
+  {
+    "file": "pixel_serif.ttf",
+    "name": "Serif 7x9",
+    "rows": 12,
+    "advance_px": 8
+  },
+  {
+    "file": "pixel_thin.ttf",
+    "name": "Thin 5x9",
+    "rows": 12,
+    "advance_px": 6
+  },
+  {
+    "file": "pixel_slant.ttf",
+    "name": "Slant 5x9",
+    "rows": 12,
+    "advance_px": 6
   }
 ]

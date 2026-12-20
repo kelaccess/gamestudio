@@ -23,6 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ttf_pixel import build_ttf, verify_ttf, write_png  # noqa: E402
+from pixel_fonts_more import FONTS_MORE  # noqa: E402
 
 CLASSIC = {
     ' ': "",
@@ -461,8 +462,9 @@ def build(spec):
 
 
 def cell_bitmap(spec, rows):
-    """Full cell (adv x rows) as a list of strings, top = ascent line."""
-    cell = [["."] * spec["adv"] for _ in range(spec["rows"])]
+    """Full cell (max(adv, width) x rows) as a list of strings, top = ascent line."""
+    cw = max(spec["adv"], spec["width"])
+    cell = [["."] * cw for _ in range(spec["rows"])]
     for r, line in enumerate(rows):
         for c, ch in enumerate(line):
             if ch == "#":
@@ -507,10 +509,11 @@ def pil_check(spec, path, scale=2):
     except ImportError:
         return None
     font = ImageFont.truetype(path, spec["rows"] * scale)
+    cw = max(spec["adv"], spec["width"])
     bad = []
     for c in range(32, 127):
         ch = chr(c)
-        img = Image.new("L", (spec["adv"] * scale, spec["rows"] * scale), 0)
+        img = Image.new("L", (cw * scale, spec["rows"] * scale), 0)
         ImageDraw.Draw(img).text((0, 0), ch, font=font, fill=255)
         want = cell_bitmap(spec, spec["glyphs"][ch])
         for y in range(img.height):
@@ -530,7 +533,7 @@ def main():
     dst = os.path.normpath(os.path.join(HERE, "..", "src", "editor"))
     prev = sys.argv[sys.argv.index("--preview") + 1] if "--preview" in sys.argv else None
     meta = [{"file": "pixel.ttf", "name": "PICO-8", "rows": 7, "advance_px": 4}]
-    for entry in FONTS:
+    for entry in FONTS + FONTS_MORE:
         spec = font_spec(entry)
         data = build(spec)
         errs = verify_ttf(data)

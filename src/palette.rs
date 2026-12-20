@@ -22,8 +22,12 @@ const NES: [u32; 24] = [
     0xD8B8F8, 0x9878F8, 0xF8B8F8, 0xF878F8, 0xF8A4C0, 0xF85898, 0xF0D0B0, 0xF87858, 0xF83800, 0xFCE0A8, 0xFCA044,
     0xB8F818, 0x58D854,
 ];
+const CUTE: [u32; 16] = [
+    0x4A2C40, 0x7E5A7B, 0xB39CD0, 0xF8C8DC, 0xFF9EBB, 0xFF6FA5, 0xFFD6E0, 0xFFF5F8, 0xFFE5B4, 0xFFF3B0, 0xB8F2E6,
+    0x9BE7C4, 0xA0C4FF, 0xCDB4DB, 0xFFC8A2, 0xE29578,
+];
 
-pub const NAMES: &[&str] = &["none", "pico8", "sweetie16", "endesga32", "nes", "gameboy", "cga", "gray4"];
+pub const NAMES: &[&str] = &["none", "pico8", "sweetie16", "endesga32", "nes", "gameboy", "cga", "gray4", "cute"];
 
 pub fn hex_to_rgb(h: u32) -> [f32; 3] {
     [((h >> 16) & 255) as f32 / 255.0, ((h >> 8) & 255) as f32 / 255.0, (h & 255) as f32 / 255.0]
@@ -38,6 +42,7 @@ pub fn named(name: &str) -> Option<Vec<[f32; 3]>> {
         "gameboy" => &GAMEBOY,
         "cga" => &CGA,
         "gray4" => &GRAY4,
+        "cute" => &CUTE,
         _ => return None,
     };
     Some(list.iter().map(|&h| hex_to_rgb(h)).collect())

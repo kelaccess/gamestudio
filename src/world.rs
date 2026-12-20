@@ -249,6 +249,7 @@ pub const LOOK_PRESETS: &[(&str, &str, &str)] = &[
     ("ps1", "PS1", "wobbly vertices, warped textures, dithered 15-bit color"),
     ("n64", "N64", "low-res with blurry filtered textures and soft colors"),
     ("clean", "Clean pixel", "big pixels but smooth lighting and crisp shadows"),
+    ("cute", "Cute", "soft pastel pixels, gentle lighting, cozy shadows"),
 ];
 
 /// The dials a preset sets: the look plus pixel size, wobble, warp, dither and color levels.
@@ -261,6 +262,7 @@ pub fn look_preset(id: &str) -> Option<(Look, f32, f32, f32, f32, u32)> {
         "ps1" => (l(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), 3.0, 0.5, 0.8, 0.6, 32),
         "n64" => (l(0.0, 1.0, 0.0, 0.0, 0.0, 0.3), 2.0, 0.0, 0.0, 0.25, 32),
         "clean" => (l(1.0, 0.0, 0.4, 0.8, 0.0, 1.0), 3.0, 0.0, 0.0, 0.0, 0),
+        "cute" => (l(1.0, 0.0, 0.25, 0.45, 0.85, 0.6), 2.0, 0.0, 0.0, 0.2, 0),
         _ => return None,
     })
 }
@@ -288,6 +290,10 @@ impl World {
         self.fx.affine = affine;
         self.fx.dither = dither;
         self.fx.levels = levels;
+        if id == "cute" {
+            self.fx.palette = "cute".to_string();
+            self.fx.palette_strength = 0.55;
+        }
         true
     }
 }
