@@ -176,14 +176,33 @@ fn text_prop(ui: &mut egui::Ui, label: &str, s: &mut String, hint: &str) -> egui
     })
 }
 
+fn clipped_drag(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
+    let (_, cell) = ui.allocate_space(egui::vec2(w, field_h()));
+    let clip = cell.intersect(ui.clip_rect());
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(cell), |ui| {
+        ui.set_clip_rect(clip);
+        add(ui)
+    })
+    .inner
+}
+
 fn vec3_prop(ui: &mut egui::Ui, label: &str, v: &mut glam::Vec3, speed: f32, changed: &mut bool) {
     prop(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         let w = ((full_w(ui) - 6.0) / 3.0).max(36.0);
+        let h = field_h();
         for (i, col) in style::AXIS.into_iter().enumerate() {
-            let r = ui.add_sized([w, field_h()], egui::DragValue::new(&mut v[i]).speed(speed).max_decimals(3));
+            let dec = if v[i].abs() >= 1000.0 { 0 } else if v[i].abs() >= 100.0 { 1 } else { 2 };
+            let (_, cell) = ui.allocate_space(egui::vec2(w, h));
+            let clip = cell.intersect(ui.clip_rect());
+            let r = ui
+                .allocate_new_ui(egui::UiBuilder::new().max_rect(cell), |ui| {
+                    ui.set_clip_rect(clip);
+                    ui.add_sized([w, h], egui::DragValue::new(&mut v[i]).speed(speed).max_decimals(dec))
+                })
+                .inner;
             style::drag_lock(&r);
-            ui.painter().rect_filled(Rect::from_min_size(r.rect.left_top(), egui::vec2(2.0, r.rect.height())), 0.0, col);
+            ui.painter().with_clip_rect(clip).rect_filled(Rect::from_min_size(cell.left_top(), egui::vec2(2.0, cell.height())), 0.0, col);
             *changed |= r.changed();
         }
     });
@@ -198,7 +217,7 @@ fn arr3_prop(ui: &mut egui::Ui, label: &str, a: &mut [f32; 3], speed: f32, chang
 fn num_prop(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, speed: f32, changed: &mut bool) {
     prop(ui, label, |ui| {
         let w = full_w(ui);
-        let r = ui.add_sized([w, field_h()], egui::DragValue::new(v).range(range).speed(speed).max_decimals(3));
+        let r = clipped_drag(ui, w, |ui| ui.add_sized([w, field_h()], egui::DragValue::new(v).range(range).speed(speed).max_decimals(3)));
         style::drag_lock(&r);
         *changed |= r.changed();
     });
@@ -208,7 +227,14 @@ fn num_prop(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeI
 fn slider_prop(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, changed: &mut bool) {
     prop(ui, label, |ui| {
         let w = full_w(ui);
-        ui.spacing_mut().slider_width = slider_w(ui, w, if *range.end() >= 10.0 { "88.88" } else { "8.88" });
+        let widest = if *range.end() >= 100.0 {
+            "888.88"
+        } else if *range.end() >= 10.0 {
+            "88.88"
+        } else {
+            "8.88"
+        };
+        ui.spacing_mut().slider_width = slider_w(ui, w, widest);
         let step = if *range.end() > 4.0 { 0.5 } else { 0.01 };
         *changed |= ui.add(egui::Slider::new(v, range).step_by(step).max_decimals(2)).changed();
     });
@@ -218,7 +244,7 @@ fn combo_prop(ui: &mut egui::Ui, label: &str, value: &mut String, options: &[&st
     prop(ui, label, |ui| {
         let shown = if value.is_empty() { RichText::new("none").color(SOFT()) } else { RichText::new(value.as_str()) };
         let w = full_w(ui);
-        let mut cb = egui::ComboBox::from_id_salt(("combo", label)).selected_text(shown).width(w);
+        let mut cb = egui::ComboBox::from_id_salt(("combo", label)).selected_text(shown).width(w).truncate();
         if style::pico() {
             cb = cb.icon(style::combo_icon);
         }
@@ -236,14 +262,14 @@ fn combo_prop(ui: &mut egui::Ui, label: &str, value: &mut String, options: &[&st
 
 fn color_prop(ui: &mut egui::Ui, label: &str, c: &mut [f32; 3], changed: &mut bool) {
     prop(ui, label, |ui| {
-        ui.spacing_mut().interact_size = egui::vec2(full_w(ui), 24.0);
+        ui.spacing_mut().interact_size = egui::vec2(full_w(ui), field_h());
         *changed |= ui.color_edit_button_rgb(c).changed();
     });
 }
 
 fn color4_prop(ui: &mut egui::Ui, label: &str, c: &mut [f32; 4], changed: &mut bool) {
     prop(ui, label, |ui| {
-        ui.spacing_mut().interact_size = egui::vec2(full_w(ui), 24.0);
+        ui.spacing_mut().interact_size = egui::vec2(full_w(ui), field_h());
         *changed |= ui.color_edit_button_rgba_unmultiplied(c).changed();
     });
 }
@@ -759,7 +785,7 @@ impl Editor {
                                             edited |= style::checkbox(ui, b, "").changed();
                                         }
                                         crate::world::ScriptVar::Num(n) => {
-                                            let r = ui.add_sized([w, field_h()], egui::DragValue::new(n).speed(0.05).max_decimals(3));
+                                            let r = clipped_drag(ui, w, |ui| ui.add_sized([w, field_h()], egui::DragValue::new(n).speed(0.05).max_decimals(3)));
                                             style::drag_lock(&r);
                                             edited |= r.changed();
                                         }
@@ -829,7 +855,7 @@ impl Editor {
                 check_prop(ui, "Active", &mut c.active, note, &mut changed);
                 prop(ui, "Priority", |ui| {
                     let w = full_w(ui);
-                    let r = ui.add_sized([w, field_h()], egui::DragValue::new(&mut c.priority).speed(0.25));
+                    let r = clipped_drag(ui, w, |ui| ui.add_sized([w, field_h()], egui::DragValue::new(&mut c.priority).speed(0.25)));
                     style::drag_lock(&r);
                     changed |= r.changed();
                 });
