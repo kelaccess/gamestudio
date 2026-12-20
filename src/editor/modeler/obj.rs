@@ -213,6 +213,19 @@ impl Modeler {
         self.name = name.into();
     }
 
+    /// Whether the mesh differs from what was last loaded or saved (selection changes don't count).
+    pub fn has_unsaved_edits(&self) -> bool {
+        let (a, b) = (self.mesh.export("m"), self.saved_mesh.export("m"));
+        a.obj != b.obj || a.mtl != b.mtl || a.png.as_ref().map(|p| p.as_raw()) != b.png.as_ref().map(|p| p.as_raw())
+    }
+
+    /// Saves the open model if it has unsaved edits (before switching models or quitting).
+    pub fn save_if_changed(&mut self, engine: &mut Engine) {
+        if self.has_unsaved_edits() {
+            self.save_obj(engine);
+        }
+    }
+
     pub fn save_current_model(&mut self, engine: &mut Engine) -> Option<String> {
         self.save_obj(engine)
     }
@@ -238,6 +251,7 @@ impl Modeler {
                     if let Some(stem) = std::path::Path::new(filename).file_stem().and_then(|s| s.to_str()) {
                         self.name = stem.to_string();
                     }
+                    self.saved_mesh = self.mesh.clone();
                     self.status = format!("loaded assets/{filename}");
                 }
                 Err(e) => {
@@ -260,6 +274,7 @@ impl Modeler {
         let path = assets_dir.join(format!("{safe}.obj"));
         match self.write_model_files(&assets_dir, &safe) {
             Ok(painted) => {
+                self.saved_mesh = self.mesh.clone();
                 engine.rescan();
                 engine.reload_model_assets(&path);
                 let rel = format!("assets/{safe}.obj");

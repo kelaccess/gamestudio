@@ -167,6 +167,8 @@ pub struct Modeler {
     wireframe: bool,
     snap: bool,
     pub name: String,
+    /// The mesh as last loaded/saved/started, to tell whether there are unsaved edits.
+    saved_mesh: EditMesh,
     selected_obj: String,
     status: String,
     undo: Vec<EditMesh>,
@@ -226,6 +228,7 @@ impl Default for Modeler {
             wireframe: false,
             snap: false,
             name: DEFAULT_MODEL_NAME.into(),
+            saved_mesh: EditMesh::cube(),
             selected_obj: String::new(),
             status: "ready".into(),
             undo: Vec::new(),
@@ -360,6 +363,7 @@ impl Modeler {
         self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
         self.gizmo_drag = None;
         self.name = DEFAULT_MODEL_NAME.into();
+        self.saved_mesh = self.mesh.clone();
         self.selected_obj.clear();
         self.status = "new cube model".into();
     }

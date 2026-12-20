@@ -367,10 +367,31 @@ impl SynthDesigner {
         }
     }
 
+    /// Saves the open sound if it differs from its file (or, never saved, from a fresh sound),
+    /// so switching sounds or quitting doesn't drop edits.
+    pub fn save_if_changed(&mut self, engine: &Engine) {
+        let json = |a: SfxAsset| serde_json::to_value(a).ok();
+        let base = match load_sfx_asset(&engine.root, &self.sound_name) {
+            Some(disk) => json(disk),
+            None => json(Self::default().current_asset()),
+        };
+        if json(self.current_asset()) != base {
+            self.save_current_sound(engine);
+        }
+    }
+
     pub fn save_current_sound(&mut self, engine: &Engine) {
         let clean = sanitize_sfx_name(&self.sound_name);
         self.sound_name = clean.clone();
-        let asset = SfxAsset {
+        let asset = self.current_asset();
+        match save_sfx_asset(&engine.root, &clean, &asset) {
+            Ok(_) => self.status = format!("Saved sfx/{clean}.json"),
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn current_asset(&self) -> SfxAsset {
+        SfxAsset {
             mode: match self.mode {
                 Mode::Timeline => "timeline".into(),
                 Mode::Single => "sliders".into(),
@@ -388,10 +409,6 @@ impl SynthDesigner {
             vibrato: self.synth.vibrato,
             vib_rate: self.synth.vib_rate,
             arp: self.synth.arp,
-        };
-        match save_sfx_asset(&engine.root, &clean, &asset) {
-            Ok(_) => self.status = format!("Saved sfx/{clean}.json"),
-            Err(e) => self.status = e,
         }
     }
 

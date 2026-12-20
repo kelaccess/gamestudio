@@ -288,7 +288,7 @@ impl ApplicationHandler for App {
                 if r.shot.path.is_some() {
                     el.exit();
                 } else {
-                    r.editor.request_quit(&r.engine);
+                    r.editor.request_quit(&mut r.engine);
                 }
             }
             WindowEvent::Resized(size) => {

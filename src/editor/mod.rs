@@ -398,6 +398,9 @@ impl Editor {
     /// Called after a project is opened.
     pub fn on_project_opened(&mut self, engine: &Engine) {
         self.code.tabs.clear();
+        // Start the designers fresh so nothing from the previous project is saved into this one.
+        self.synth_designer = Default::default();
+        self.modeler = Default::default();
         self.selected = None;
         self.undo.clear();
         self.redo.clear();
@@ -565,6 +568,9 @@ impl Editor {
             self.pending = Some(Pending::Open(path));
             return;
         }
+        // Unsaved sound/model edits belong to the project being left.
+        self.synth_designer.save_if_changed(engine);
+        self.modeler.save_if_changed(engine);
         engine.open(path);
         self.on_project_opened(engine);
     }
@@ -575,7 +581,10 @@ impl Editor {
         self.files_time = None;
     }
 
-    pub fn request_quit(&mut self, engine: &Engine) {
+    pub fn request_quit(&mut self, engine: &mut Engine) {
+        // Designed sounds and models have no save prompt: keep their edits.
+        self.synth_designer.save_if_changed(engine);
+        self.modeler.save_if_changed(engine);
         if self.code.any_dirty() || engine.scene_dirty {
             self.pending = Some(Pending::Quit);
         } else {

@@ -61,7 +61,8 @@ impl Physics {
     }
 
     fn shape_for(desc: &BodyDesc, mesh_name: &str, mesh: Option<&MeshData>, scale: Vec3) -> SharedShape {
-        let s = scale.abs().max(Vec3::splat(0.001));
+        // Finite and within sane bounds: huge or NaN sizes make parry's hull builder panic.
+        let s = Vec3::from_array(scale.to_array().map(|v| if v.is_finite() { v.abs().clamp(0.001, 10_000.0) } else { 1.0 }));
         let mut shape = desc.shape.as_str();
         if shape == "auto" {
             shape = match mesh_name {

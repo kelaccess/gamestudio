@@ -289,6 +289,7 @@ impl Editor {
                                         self.synth_designer.save_current_sound(engine);
                                     }
                                     if style::tip(ui.button(egui::RichText::new("+").color(TEXT())), "Create a new named sound").clicked() {
+                                        self.synth_designer.save_if_changed(engine);
                                         self.synth_designer.new_sound(engine);
                                     }
                                     let shown = if self.synth_designer.sound_name.is_empty() { "(sound)".to_string() } else { self.synth_designer.sound_name.clone() };
@@ -302,6 +303,7 @@ impl Editor {
                                             }
                                             for s in &sounds {
                                                 if ui.selectable_label(self.synth_designer.sound_name == *s, s).clicked() {
+                                                    self.synth_designer.save_if_changed(engine);
                                                     self.synth_designer.load_sound_by_name(engine, s);
                                                 }
                                             }
@@ -313,6 +315,7 @@ impl Editor {
                                         self.modeler.save_current_model(engine);
                                     }
                                     if style::tip(ui.button(egui::RichText::new("+").color(TEXT())), "Start a new blank cube model").clicked() {
+                                        self.modeler.save_if_changed(engine);
                                         self.modeler.new_model();
                                     }
                                     let shown = if self.modeler.name.is_empty() { "(model)".to_string() } else { self.modeler.name.clone() };
@@ -326,6 +329,7 @@ impl Editor {
                                             }
                                             for m in &models {
                                                 if ui.selectable_label(self.modeler.name == *m, m).clicked() {
+                                                    self.modeler.save_if_changed(engine);
                                                     self.modeler.load_model_by_name(engine, m);
                                                 }
                                             }
@@ -350,7 +354,8 @@ impl Editor {
                         }
                         ui.add_space(4.0);
                         if style::tip(ui.button("+"), "Create a new named sound").clicked() {
-                            self.synth_designer.new_sound(engine);
+                            self.synth_designer.save_if_changed(engine);
+                                        self.synth_designer.new_sound(engine);
                         }
                         ui.add_space(4.0);
                         let shown = if self.synth_designer.sound_name.is_empty() { "(sound)".to_string() } else { self.synth_designer.sound_name.clone() };
@@ -363,7 +368,8 @@ impl Editor {
                                 }
                                 for s in &sounds {
                                     if ui.selectable_label(self.synth_designer.sound_name == *s, s).clicked() {
-                                        self.synth_designer.load_sound_by_name(engine, s);
+                                        self.synth_designer.save_if_changed(engine);
+                                                    self.synth_designer.load_sound_by_name(engine, s);
                                     }
                                 }
                             });
@@ -378,7 +384,8 @@ impl Editor {
                         }
                         ui.add_space(4.0);
                         if style::tip(ui.button("+"), "Start a new blank cube model").clicked() {
-                            self.modeler.new_model();
+                            self.modeler.save_if_changed(engine);
+                                        self.modeler.new_model();
                         }
                         ui.add_space(4.0);
                         let shown = if self.modeler.name.is_empty() { "(model)".to_string() } else { self.modeler.name.clone() };
@@ -391,7 +398,8 @@ impl Editor {
                                 }
                                 for m in &models {
                                     if ui.selectable_label(self.modeler.name == *m, m).clicked() {
-                                        self.modeler.load_model_by_name(engine, m);
+                                        self.modeler.save_if_changed(engine);
+                                                    self.modeler.load_model_by_name(engine, m);
                                     }
                                 }
                             });

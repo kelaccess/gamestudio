@@ -179,6 +179,8 @@ mod sandbox_tests {
         let e = run("io.open('../escape.txt', 'w')").unwrap_err().to_string();
         assert!(e.contains("outside the project"), "{e}");
         assert!(run("dofile('/etc/hostname')").is_err());
+        // The wrappers keep the real io.open as an upvalue; debug must not hand it out.
+        assert!(run("assert(debug == nil or debug.getupvalue == nil)").is_ok(), "debug.getupvalue reachable");
     }
 
     #[test]

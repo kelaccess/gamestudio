@@ -493,3 +493,15 @@ fn deleting_a_part_leaves_no_ghost_selection() {
     md.clamp_selection();
     assert_eq!(md.sel_face, None);
 }
+
+#[test]
+fn unsaved_edits_ignore_selection_and_track_mesh_changes() {
+    let mut m = Modeler::default();
+    assert!(!m.has_unsaved_edits(), "a fresh cube has nothing to save");
+    m.sel_faces.insert(1);
+    assert!(!m.has_unsaved_edits(), "selection is not an edit");
+    m.mesh.verts[0].y += 0.5;
+    assert!(m.has_unsaved_edits(), "moving a vertex is an edit");
+    m.saved_mesh = m.mesh.clone();
+    assert!(!m.has_unsaved_edits(), "after a save it is clean again");
+}

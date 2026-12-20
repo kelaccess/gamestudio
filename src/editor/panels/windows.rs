@@ -335,6 +335,8 @@ impl Editor {
         match p {
             Pending::Quit => self.quit = true,
             Pending::Open(path) => {
+                self.synth_designer.save_if_changed(engine);
+                self.modeler.save_if_changed(engine);
                 engine.open(path);
                 self.on_project_opened(engine);
             }

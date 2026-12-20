@@ -558,6 +558,17 @@ impl Renderer {
         }
         for (i, img) in assets.textures.iter().enumerate() {
             if self.gpu_tex[i].is_none() {
+                // Images bigger than the GPU allows are scaled down to fit (otherwise wgpu aborts).
+                let max = device.limits().max_texture_dimension_2d.max(1);
+                let fitted;
+                let img: &image::RgbaImage = if img.width() > max || img.height() > max {
+                    let k = max as f32 / img.width().max(img.height()) as f32;
+                    let (w, h) = (((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
+                    fitted = image::imageops::resize(&**img, w.min(max), h.min(max), image::imageops::FilterType::Triangle);
+                    &fitted
+                } else {
+                    img
+                };
                 let size = wgpu::Extent3d { width: img.width(), height: img.height(), depth_or_array_layers: 1 };
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("texture"),
