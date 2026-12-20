@@ -4,7 +4,7 @@ use super::style::*;
 use crate::engine::Engine;
 use egui::{Align2, Color32, CornerRadius, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use glam::{vec3, Vec3};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
 const MAX_UNDO: usize = 32;
@@ -53,6 +53,25 @@ fn mirror_vec(p: Vec3, axis: usize) -> Vec3 {
         1 => vec3(p.x, -p.y, p.z),
         _ => vec3(p.x, p.y, -p.z),
     }
+}
+
+fn edge_key(a: usize, b: usize) -> (usize, usize) {
+    if a < b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// Pre-bevel snapshot and parameters for the interactive Ctrl+B drag.
+struct BevelState {
+    base: EditMesh,
+    face_mode: bool,
+    faces: Vec<usize>,
+    verts: Vec<usize>,
+    start: Option<Pos2>,
+    start_width: f32,
+    saved_sel: (BTreeSet<usize>, Option<usize>, BTreeSet<usize>, Option<usize>, bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -374,9 +393,11 @@ impl EditMesh {
     }
 
     fn connected_faces(&self, seed_face: usize) -> Vec<usize> {
-        if seed_face >= self.faces.len() {
-            return Vec::new();
-        }
+        self.connected_faces_multi(&[seed_face])
+    }
+
+    /// Every face connected (through shared vertices) to any of `seeds`.
+    fn connected_faces_multi(&self, seeds: &[usize]) -> Vec<usize> {
         let mut vert_to_faces: HashMap<usize, Vec<usize>> = HashMap::new();
         for (fi, f) in self.faces.iter().enumerate() {
             for &vi in f {
@@ -386,8 +407,12 @@ impl EditMesh {
         let mut visited = vec![false; self.faces.len()];
         let mut queue = VecDeque::new();
         let mut result = Vec::new();
-        visited[seed_face] = true;
-        queue.push_back(seed_face);
+        for &seed_face in seeds {
+            if seed_face < self.faces.len() && !visited[seed_face] {
+                visited[seed_face] = true;
+                queue.push_back(seed_face);
+            }
+        }
         while let Some(fi) = queue.pop_front() {
             result.push(fi);
             for &vi in &self.faces[fi] {
@@ -714,6 +739,11 @@ impl EditMesh {
     }
 
     fn prune_unused_verts(&mut self) {
+        self.prune_unused_verts_map();
+    }
+
+    /// Drops vertices no face uses and returns the old-to-new index map.
+    fn prune_unused_verts_map(&mut self) -> HashMap<usize, usize> {
         let mut used = vec![false; self.verts.len()];
         for f in &self.faces {
             for &vi in f {
@@ -738,6 +768,384 @@ impl EditMesh {
                 }
             }
         }
+        remap
+    }
+
+    /// Maps every undirected edge `(lo, hi)` to the faces that use it.
+    fn edge_faces(&self) -> HashMap<(usize, usize), Vec<usize>> {
+        let mut map: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (fi, f) in self.faces.iter().enumerate() {
+            let n = f.len();
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                if a != b {
+                    map.entry(edge_key(a, b)).or_default().push(fi);
+                }
+            }
+        }
+        map
+    }
+
+    /// Vertices connected (through shared faces) to any of `seeds`, including loose seeds.
+    fn linked_verts(&self, seeds: &[usize]) -> Vec<usize> {
+        let seed_set: HashSet<usize> = seeds.iter().copied().collect();
+        let seed_faces: Vec<usize> = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.iter().any(|vi| seed_set.contains(vi)))
+            .map(|(fi, _)| fi)
+            .collect();
+        let faces = self.connected_faces_multi(&seed_faces);
+        let mut out = self.unique_verts_of_faces(&faces);
+        let have: HashSet<usize> = out.iter().copied().collect();
+        for &vi in seeds {
+            if vi < self.verts.len() && !have.contains(&vi) && seed_set.contains(&vi) {
+                out.push(vi);
+            }
+        }
+        out
+    }
+
+    /// Ring of quads reached by repeatedly crossing opposite edges, starting by crossing edge
+    /// `edge` of quad `seed` (edge `i` runs from `faces[seed][i]` to the next vertex).
+    /// Stops at non-quads, open edges, junctions, or when the ring closes.
+    fn face_loop(&self, seed: usize, edge: usize) -> Vec<usize> {
+        if seed >= self.faces.len() {
+            return Vec::new();
+        }
+        let mut out = vec![seed];
+        if self.faces[seed].len() != 4 {
+            return out;
+        }
+        let emap = self.edge_faces();
+        let mut seen: HashSet<usize> = HashSet::from([seed]);
+        for start_edge in [edge % 4, (edge + 2) % 4] {
+            let mut cur = seed;
+            let mut e = start_edge;
+            loop {
+                let f = &self.faces[cur];
+                let key = edge_key(f[e], f[(e + 1) % 4]);
+                let next = emap
+                    .get(&key)
+                    .filter(|v| v.len() == 2)
+                    .and_then(|v| v.iter().copied().find(|&x| x != cur));
+                let Some(next) = next else { break };
+                if seen.contains(&next) || self.faces[next].len() != 4 {
+                    break;
+                }
+                let g = &self.faces[next];
+                let Some(j) = (0..4).find(|&j| edge_key(g[j], g[(j + 1) % 4]) == key) else { break };
+                seen.insert(next);
+                out.push(next);
+                cur = next;
+                e = (j + 2) % 4;
+            }
+        }
+        out
+    }
+
+    /// Next vertex of an edge loop: from `cur` (reached from `prev`) continue straight through a
+    /// valence-4 vertex surrounded by quads.
+    fn edge_loop_step(&self, emap: &HashMap<(usize, usize), Vec<usize>>, prev: usize, cur: usize) -> Option<usize> {
+        let on_edge = emap.get(&edge_key(prev, cur)).filter(|v| v.len() == 2)?;
+        let incident: Vec<usize> = (0..self.faces.len()).filter(|&fi| self.faces[fi].contains(&cur)).collect();
+        if incident.len() != 4 || incident.iter().any(|&fi| self.faces[fi].len() != 4) {
+            return None;
+        }
+        let ring_neighbors = |fi: usize| -> [usize; 2] {
+            let f = &self.faces[fi];
+            let pos = f.iter().position(|&v| v == cur).unwrap_or(0);
+            [f[(pos + 1) % 4], f[(pos + 3) % 4]]
+        };
+        let mut excluded: HashSet<usize> = HashSet::from([prev]);
+        for &fi in on_edge {
+            excluded.extend(ring_neighbors(fi));
+        }
+        let mut cand: HashSet<usize> = HashSet::new();
+        for &fi in &incident {
+            cand.extend(ring_neighbors(fi));
+        }
+        cand.retain(|v| !excluded.contains(v) && *v != cur);
+        if cand.len() == 1 {
+            cand.into_iter().next()
+        } else {
+            None
+        }
+    }
+
+    /// Vertices of the edge loop passing through edge `(a, b)`, in walk order.
+    fn edge_loop_verts(&self, a: usize, b: usize) -> Vec<usize> {
+        if a >= self.verts.len() || b >= self.verts.len() || a == b {
+            return Vec::new();
+        }
+        let emap = self.edge_faces();
+        let mut out = vec![a, b];
+        let mut seen: HashSet<usize> = HashSet::from([a, b]);
+        for (mut prev, mut cur, forward) in [(a, b, true), (b, a, false)] {
+            while let Some(next) = self.edge_loop_step(&emap, prev, cur) {
+                if !seen.insert(next) {
+                    break;
+                }
+                if forward {
+                    out.push(next);
+                } else {
+                    out.insert(0, next);
+                }
+                prev = cur;
+                cur = next;
+            }
+        }
+        out
+    }
+
+    /// Face whose vertex set is the mirror image of face `fi` across `axis`.
+    fn mirror_face_partner(&self, fi: usize, axis: usize, tol: f32) -> Option<usize> {
+        let f = self.faces.get(fi)?;
+        let mut mapped: Vec<usize> = Vec::with_capacity(f.len());
+        for &vi in f {
+            mapped.push(self.find_mirror_partner(self.verts[vi], axis, tol)?);
+        }
+        mapped.sort_unstable();
+        self.faces.iter().position(|g| {
+            if g.len() != mapped.len() {
+                return false;
+            }
+            let mut s = g.clone();
+            s.sort_unstable();
+            s == mapped
+        })
+    }
+
+    /// Chamfers the border of the selected face regions. Each edge-connected region is inset by
+    /// `width` inside its own plane; its border vertices slide `width` along their outward edges
+    /// (or, with no usable outward edge, the inset ring is raised along the normal instead) and
+    /// a strip of quads joins the two rings. Returns false when nothing could be beveled.
+    fn bevel_faces(&mut self, selected: &[usize], width: f32) -> bool {
+        let mut sel: Vec<usize> = selected
+            .iter()
+            .copied()
+            .filter(|&fi| fi < self.faces.len() && self.faces[fi].len() >= 3)
+            .collect();
+        sel.sort_unstable();
+        sel.dedup();
+        if sel.is_empty() || width <= 0.0 {
+            return false;
+        }
+        let sel_set: HashSet<usize> = sel.iter().copied().collect();
+        let emap = self.edge_faces();
+
+        // Group selected faces into edge-connected regions.
+        let mut region: HashMap<usize, usize> = HashMap::new();
+        let mut region_count = 0usize;
+        for &seed in &sel {
+            if region.contains_key(&seed) {
+                continue;
+            }
+            let mut stack = vec![seed];
+            region.insert(seed, region_count);
+            while let Some(fi) = stack.pop() {
+                let f = &self.faces[fi];
+                let n = f.len();
+                for i in 0..n {
+                    if let Some(neigh) = emap.get(&edge_key(f[i], f[(i + 1) % n])) {
+                        for &o in neigh {
+                            if sel_set.contains(&o) && !region.contains_key(&o) {
+                                region.insert(o, region_count);
+                                stack.push(o);
+                            }
+                        }
+                    }
+                }
+            }
+            region_count += 1;
+        }
+
+        // Border edges: used by a selected face but by no other selected face.
+        let mut border: Vec<(usize, usize, usize)> = Vec::new();
+        for &fi in &sel {
+            let f = &self.faces[fi];
+            let n = f.len();
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                let shared = emap
+                    .get(&edge_key(a, b))
+                    .is_some_and(|v| v.iter().any(|&o| o != fi && sel_set.contains(&o)));
+                if !shared {
+                    border.push((a, b, fi));
+                }
+            }
+        }
+        if border.is_empty() {
+            return false;
+        }
+        let border_verts: BTreeSet<usize> = border.iter().flat_map(|&(a, b, _)| [a, b]).collect();
+
+        // Never let the bevel eat more than ~45% of any edge touching the border.
+        let mut min_len = f32::MAX;
+        for (&(a, b), _) in &emap {
+            if border_verts.contains(&a) || border_verts.contains(&b) {
+                min_len = min_len.min(self.verts[a].distance(self.verts[b]));
+            }
+        }
+        let w = width.min(min_len * 0.45).max(1e-4);
+
+        let orig = self.verts.clone();
+        let normals: HashMap<usize, Vec3> = sel.iter().map(|&fi| (fi, self.face_normal(fi))).collect();
+
+        // Inward directions (inside the face plane) per (region, vertex).
+        let mut inward: HashMap<(usize, usize), Vec<Vec3>> = HashMap::new();
+        for &(a, b, fi) in &border {
+            let dir = (orig[b] - orig[a]).normalize_or_zero();
+            let inn = normals[&fi].cross(dir).normalize_or_zero();
+            let r = region[&fi];
+            inward.entry((r, a)).or_default().push(inn);
+            inward.entry((r, b)).or_default().push(inn);
+        }
+
+        // Average selected-face normal and outward edges per border vertex.
+        let mut vert_normal: HashMap<usize, Vec3> = HashMap::new();
+        for &fi in &sel {
+            for &vi in &self.faces[fi] {
+                *vert_normal.entry(vi).or_insert(Vec3::ZERO) += normals[&fi];
+            }
+        }
+        let mut outer_dirs: HashMap<usize, Vec3> = HashMap::new();
+        for (&(a, b), faces_on) in &emap {
+            if faces_on.iter().any(|fi| sel_set.contains(fi)) {
+                continue;
+            }
+            for (v, u) in [(a, b), (b, a)] {
+                if !border_verts.contains(&v) {
+                    continue;
+                }
+                let dir = (orig[u] - orig[v]).normalize_or_zero();
+                let n = vert_normal.get(&v).copied().unwrap_or(Vec3::Y).normalize_or_zero();
+                // Edges lying in the face plane would only distort the neighbours.
+                if dir.dot(n).abs() > 0.2 {
+                    *outer_dirs.entry(v).or_insert(Vec3::ZERO) += dir;
+                }
+            }
+        }
+
+        let mut slide: HashMap<usize, Vec3> = HashMap::new();
+        let mut inner_map: HashMap<(usize, usize), usize> = HashMap::new();
+        for (&(r, v), dirs) in &inward {
+            let miter = if dirs.len() == 2 {
+                let denom = (1.0 + dirs[0].dot(dirs[1])).max(0.3);
+                (dirs[0] + dirs[1]) / denom
+            } else {
+                dirs.iter().fold(Vec3::ZERO, |acc, d| acc + *d).normalize_or_zero()
+            };
+            let down = outer_dirs.get(&v).copied().unwrap_or(Vec3::ZERO).normalize_or_zero();
+            let mut ring_pos = orig[v] + miter * w;
+            if down == Vec3::ZERO {
+                let n = vert_normal.get(&v).copied().unwrap_or(Vec3::Y).normalize_or_zero();
+                ring_pos += n * w;
+            } else {
+                slide.entry(v).or_insert(down * w);
+            }
+            inner_map.insert((r, v), self.verts.len());
+            self.verts.push(ring_pos);
+        }
+        for (v, off) in slide {
+            self.verts[v] = orig[v] + off;
+        }
+
+        for &fi in &sel {
+            let r = region[&fi];
+            for vi in self.faces[fi].iter_mut() {
+                if let Some(&ni) = inner_map.get(&(r, *vi)) {
+                    *vi = ni;
+                }
+            }
+        }
+        for &(a, b, fi) in &border {
+            let r = region[&fi];
+            self.faces.push(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b]);
+        }
+        true
+    }
+
+    /// Replaces each selected vertex with a small polygon of points slid `width` along every
+    /// incident edge. Returns the indices of the new vertices (after compaction).
+    fn bevel_verts(&mut self, selected: &[usize], width: f32) -> Vec<usize> {
+        let sel: BTreeSet<usize> = selected.iter().copied().filter(|&vi| vi < self.verts.len()).collect();
+        if sel.is_empty() || width <= 0.0 {
+            return Vec::new();
+        }
+        let mut min_len = f32::MAX;
+        for f in &self.faces {
+            let n = f.len();
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                if sel.contains(&a) || sel.contains(&b) {
+                    min_len = min_len.min(self.verts[a].distance(self.verts[b]));
+                }
+            }
+        }
+        if min_len == f32::MAX {
+            return Vec::new();
+        }
+        let w = width.min(min_len * 0.45).max(1e-4);
+
+        let orig = self.verts.clone();
+        let mut cut: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut cut_vert = |verts: &mut Vec<Vec3>, v: usize, u: usize| -> usize {
+            *cut.entry((v, u)).or_insert_with(|| {
+                let p = orig[v] + (orig[u] - orig[v]).normalize_or_zero() * w;
+                verts.push(p);
+                verts.len() - 1
+            })
+        };
+        let mut verts = self.verts.clone();
+        let mut cap_edges: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut new_faces: Vec<Vec<usize>> = Vec::with_capacity(self.faces.len() + sel.len());
+        for f in &self.faces {
+            let n = f.len();
+            let mut nf = Vec::with_capacity(n + 2);
+            for i in 0..n {
+                let v = f[i];
+                if sel.contains(&v) {
+                    let p = f[(i + n - 1) % n];
+                    let q = f[(i + 1) % n];
+                    let ep = cut_vert(&mut verts, v, p);
+                    let eq = cut_vert(&mut verts, v, q);
+                    nf.push(ep);
+                    nf.push(eq);
+                    cap_edges.entry(v).or_default().push((eq, ep));
+                } else {
+                    nf.push(v);
+                }
+            }
+            new_faces.push(nf);
+        }
+        for edges in cap_edges.values() {
+            let next: HashMap<usize, usize> = edges.iter().copied().collect();
+            if next.len() != edges.len() {
+                continue;
+            }
+            let start = edges[0].0;
+            let mut ring = vec![start];
+            let mut cur = next[&start];
+            while cur != start && ring.len() <= edges.len() {
+                ring.push(cur);
+                match next.get(&cur) {
+                    Some(&n) => cur = n,
+                    None => break,
+                }
+            }
+            if cur == start && ring.len() == edges.len() && ring.len() >= 3 {
+                new_faces.push(ring);
+            }
+        }
+        let created: Vec<usize> = cut.values().copied().collect();
+        self.verts = verts;
+        self.faces = new_faces;
+        let remap = self.prune_unused_verts_map();
+        let mut out: Vec<usize> = created.iter().filter_map(|vi| remap.get(vi).copied()).collect();
+        out.sort_unstable();
+        out
     }
 
     fn mirror_x_copy(&mut self) {
@@ -1095,6 +1503,10 @@ pub struct Modeler {
     pub sensitivity: f32,
     extrude_dist: f32,
     inset_scale: f32,
+    bevel_width: f32,
+    bevel: Option<BevelState>,
+    field_mirror: Vec<(usize, usize)>,
+    swallow_click: bool,
     yaw: f32,
     pitch: f32,
     dist: f32,
@@ -1138,6 +1550,10 @@ impl Default for Modeler {
             sensitivity: 1.0,
             extrude_dist: 0.4,
             inset_scale: 0.75,
+            bevel_width: 0.1,
+            bevel: None,
+            field_mirror: Vec::new(),
+            swallow_click: false,
             yaw: 0.72,
             pitch: 0.48,
             dist: 3.6,
@@ -1208,6 +1624,10 @@ impl Modeler {
     }
 
     pub fn perform_undo(&mut self) {
+        if self.bevel.is_some() {
+            self.cancel_bevel();
+            return;
+        }
         if let Some(prev) = self.undo.pop() {
             if self.redo_stack.len() >= MAX_UNDO {
                 self.redo_stack.remove(0);
@@ -1220,6 +1640,9 @@ impl Modeler {
     }
 
     pub fn perform_redo(&mut self) {
+        if self.bevel.is_some() {
+            return;
+        }
         if let Some(next) = self.redo_stack.pop() {
             if self.undo.len() >= MAX_UNDO {
                 self.undo.remove(0);
@@ -1262,6 +1685,374 @@ impl Modeler {
         }
     }
 
+    fn sym_axes(&self) -> Vec<usize> {
+        [(self.sym_x, 0usize), (self.sym_y, 1), (self.sym_z, 2)]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, axis)| axis)
+            .collect()
+    }
+
+    /// Adds the mirror partner of every vertex across each enabled symmetry axis.
+    fn expand_verts_sym(&self, verts: &[usize]) -> Vec<usize> {
+        let mut set: BTreeSet<usize> = verts.iter().copied().collect();
+        for axis in self.sym_axes() {
+            let current: Vec<usize> = set.iter().copied().collect();
+            for vi in current {
+                if let Some(p) = self.mesh.find_mirror_partner(self.mesh.verts[vi], axis, 0.03) {
+                    set.insert(p);
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// Adds the mirrored twin of every face across each enabled symmetry axis.
+    fn expand_faces_sym(&self, faces: &[usize]) -> Vec<usize> {
+        let mut set: BTreeSet<usize> = faces.iter().copied().collect();
+        for axis in self.sym_axes() {
+            let current: Vec<usize> = set.iter().copied().collect();
+            for fi in current {
+                if let Some(p) = self.mesh.mirror_face_partner(fi, axis, 0.03) {
+                    set.insert(p);
+                }
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// `(partner_vertex, axis)` for every enabled symmetry axis that has a mirror twin of `vi`.
+    fn mirror_partners_of(&self, vi: usize) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        if vi >= self.mesh.verts.len() {
+            return out;
+        }
+        for axis in self.sym_axes() {
+            if let Some(p) = self.mesh.find_mirror_partner(self.mesh.verts[vi], axis, 0.08) {
+                if p != vi {
+                    out.push((p, axis));
+                }
+            }
+        }
+        out
+    }
+
+    fn set_face_selection(&mut self, faces: Vec<usize>, add: bool) {
+        if !add {
+            self.sel_faces.clear();
+        }
+        self.sel_all = false;
+        self.sel_faces.extend(faces.into_iter().filter(|&fi| fi < self.mesh.faces.len()));
+        self.sel_face = self.sel_faces.iter().next_back().copied();
+    }
+
+    fn set_vert_selection(&mut self, verts: Vec<usize>, add: bool) {
+        if !add {
+            self.sel_verts.clear();
+        }
+        self.sel_all = false;
+        self.sel_verts.extend(verts.into_iter().filter(|&vi| vi < self.mesh.verts.len()));
+        self.sel_vert = self.sel_verts.iter().next_back().copied();
+    }
+
+    /// Ctrl+L: grows the selection to everything connected to it.
+    pub fn select_linked_selection(&mut self) {
+        if self.sel_all {
+            return;
+        }
+        match self.mode {
+            EditMode::Face => {
+                let seeds = self.selected_faces_vec();
+                if seeds.is_empty() {
+                    return;
+                }
+                let faces = self.mesh.connected_faces_multi(&seeds);
+                self.status = format!("selected linked: {} face(s)", faces.len());
+                self.set_face_selection(faces, false);
+            }
+            EditMode::Vertex => {
+                let seeds = self.selection_verts();
+                if seeds.is_empty() {
+                    return;
+                }
+                let verts = self.mesh.linked_verts(&seeds);
+                self.status = format!("selected linked: {} vert(s)", verts.len());
+                self.set_vert_selection(verts, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// L: selects the connected piece under the cursor (Shift adds).
+    fn select_linked_at(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), add: bool) {
+        match self.mode {
+            EditMode::Face => {
+                if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+                    let faces = self.mesh.connected_faces(fi);
+                    self.status = format!("selected linked: {} face(s)", faces.len());
+                    self.set_face_selection(faces, add);
+                } else {
+                    self.status = "nothing under the cursor to select linked".into();
+                }
+            }
+            EditMode::Vertex => {
+                let seeds = if let Some(vi) = self.find_picked_vertex(pos, rect, basis) {
+                    vec![vi]
+                } else if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+                    self.mesh.faces[fi].clone()
+                } else {
+                    Vec::new()
+                };
+                if seeds.is_empty() {
+                    self.status = "nothing under the cursor to select linked".into();
+                } else {
+                    let verts = self.mesh.linked_verts(&seeds);
+                    self.status = format!("selected linked: {} vert(s)", verts.len());
+                    self.set_vert_selection(verts, add);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Visible mesh edge closest to `pos` on screen.
+    fn find_nearest_edge(&self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Option<(usize, usize)> {
+        let cam_pos = basis.0;
+        let mut best: Option<((usize, usize), f32)> = None;
+        for (&(a, b), faces_on) in &self.mesh.edge_faces() {
+            if !self.wireframe && !self.xray {
+                let front = faces_on.iter().any(|&fi| {
+                    self.mesh.face_normal(fi).dot(cam_pos - self.mesh.face_center(fi)) > 0.0
+                });
+                if !front {
+                    continue;
+                }
+            }
+            let (Some((pa, _)), Some((pb, _))) = (
+                self.project(self.mesh.verts[a], rect, basis),
+                self.project(self.mesh.verts[b], rect, basis),
+            ) else {
+                continue;
+            };
+            let d = dist_to_segment(pos, pa, pb);
+            if d < 22.0 && best.map_or(true, |(_, bd)| d < bd) {
+                best = Some(((a, b), d));
+            }
+        }
+        best.map(|(e, _)| e)
+    }
+
+    /// Alt+Click: face loop (Face mode) or edge loop vertices (Vertex mode). Shift adds.
+    fn pick_loop(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), add: bool) {
+        match self.mode {
+            EditMode::Face => {
+                let Some(fi) = self.find_picked_face(pos, rect, basis) else {
+                    self.status = "no face under the cursor for a face loop".into();
+                    return;
+                };
+                let f = &self.mesh.faces[fi];
+                let n = f.len();
+                let mut best: Option<(usize, f32)> = None;
+                for i in 0..n {
+                    if let (Some((pa, _)), Some((pb, _))) = (
+                        self.project(self.mesh.verts[f[i]], rect, basis),
+                        self.project(self.mesh.verts[f[(i + 1) % n]], rect, basis),
+                    ) {
+                        let d = dist_to_segment(pos, pa, pb);
+                        if best.map_or(true, |(_, bd)| d < bd) {
+                            best = Some((i, d));
+                        }
+                    }
+                }
+                let edge = best.map_or(0, |(i, _)| i);
+                let faces = self.mesh.face_loop(fi, edge);
+                self.status = if n != 4 {
+                    "face loop needs a quad".into()
+                } else {
+                    format!("face loop: {} face(s)", faces.len())
+                };
+                self.set_face_selection(faces, add);
+            }
+            EditMode::Vertex => {
+                let Some((a, b)) = self.find_nearest_edge(pos, rect, basis) else {
+                    self.status = "no edge under the cursor for an edge loop".into();
+                    return;
+                };
+                let verts = self.mesh.edge_loop_verts(a, b);
+                self.status = format!("edge loop: {} vert(s)", verts.len());
+                self.set_vert_selection(verts, add);
+            }
+            _ => {}
+        }
+    }
+
+    fn bevel_inputs(&self) -> Option<(bool, Vec<usize>, Vec<usize>)> {
+        match self.mode {
+            EditMode::Face => {
+                let faces = self.selected_faces_vec();
+                if faces.is_empty() {
+                    None
+                } else {
+                    Some((true, self.expand_faces_sym(&faces), Vec::new()))
+                }
+            }
+            EditMode::Vertex => {
+                let verts = self.selection_verts();
+                if verts.is_empty() {
+                    None
+                } else {
+                    Some((false, Vec::new(), self.expand_verts_sym(&verts)))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Ctrl+B: starts the interactive bevel (mouse sets the width, click/Enter confirms, RMB/Esc cancels).
+    pub fn begin_bevel(&mut self) {
+        if self.bevel.is_some() {
+            return;
+        }
+        let Some((face_mode, faces, verts)) = self.bevel_inputs() else {
+            self.status = "bevel: select faces (1) or vertices (2) first".into();
+            return;
+        };
+        self.push_undo();
+        let saved_sel = (
+            self.sel_faces.clone(),
+            self.sel_face,
+            self.sel_verts.clone(),
+            self.sel_vert,
+            self.sel_all,
+        );
+        self.bevel = Some(BevelState {
+            base: self.mesh.clone(),
+            face_mode,
+            faces,
+            verts,
+            start: None,
+            start_width: self.bevel_width,
+            saved_sel,
+        });
+        if self.apply_bevel_preview() {
+            self.status = format!("bevel {:.2}: move mouse, click/Enter confirm, RMB/Esc cancel", self.bevel_width);
+        } else {
+            self.cancel_bevel();
+            self.status = "nothing to bevel (whole closed mesh selected?)".into();
+        }
+    }
+
+    /// Re-applies the bevel from the pre-bevel snapshot at the current width.
+    fn apply_bevel_preview(&mut self) -> bool {
+        let Some(st) = self.bevel.as_ref() else { return false };
+        let mut mesh = st.base.clone();
+        let (face_mode, faces, verts) = (st.face_mode, st.faces.clone(), st.verts.clone());
+        let w = self.bevel_width;
+        if face_mode {
+            if !mesh.bevel_faces(&faces, w) {
+                return false;
+            }
+            self.mesh = mesh;
+            self.sel_faces = faces.into_iter().collect();
+            self.sel_face = self.sel_faces.iter().next_back().copied();
+        } else {
+            let created = mesh.bevel_verts(&verts, w);
+            if created.is_empty() {
+                return false;
+            }
+            self.mesh = mesh;
+            self.sel_verts = created.into_iter().collect();
+            self.sel_vert = self.sel_verts.iter().next_back().copied();
+        }
+        self.sel_all = false;
+        self.clamp_selection();
+        true
+    }
+
+    fn update_bevel_drag(&mut self, pos: Pos2) {
+        let Some(st) = self.bevel.as_mut() else { return };
+        let start = *st.start.get_or_insert(pos);
+        let w = (st.start_width + (pos.x - start.x) * 0.001 * self.dist).clamp(0.005, 1.0);
+        if (w - self.bevel_width).abs() > 1e-4 {
+            self.bevel_width = w;
+            self.apply_bevel_preview();
+            self.status = format!("bevel width {w:.3}");
+        }
+    }
+
+    fn confirm_bevel(&mut self) {
+        if self.bevel.take().is_some() {
+            self.clamp_selection();
+            self.status = format!("beveled (width {:.3})", self.bevel_width);
+        }
+    }
+
+    fn cancel_bevel(&mut self) {
+        if let Some(st) = self.bevel.take() {
+            self.mesh = st.base;
+            let (faces, face, verts, vert, all) = st.saved_sel;
+            self.sel_faces = faces;
+            self.sel_face = face;
+            self.sel_verts = verts;
+            self.sel_vert = vert;
+            self.sel_all = all;
+            self.undo.pop();
+            self.clamp_selection();
+            self.status = "bevel canceled".into();
+        }
+    }
+
+    /// Bevel button: applies once at the panel width, no interactive drag.
+    fn bevel_selected(&mut self) {
+        self.begin_bevel();
+        if self.bevel.is_some() {
+            self.confirm_bevel();
+        }
+    }
+
+    /// Test helper for the `--action "modeler ... test"` screenshot labels.
+    pub fn debug_scene(&mut self, which: &str) {
+        self.bevel = None;
+        self.sym_x = false;
+        self.sym_y = false;
+        self.sym_z = false;
+        if which == "bevel" {
+            self.mesh = EditMesh::cube();
+            self.mode = EditMode::Face;
+            self.sel_all = false;
+            self.sel_faces = BTreeSet::from([4]);
+            self.sel_face = Some(4);
+            self.begin_bevel();
+            self.confirm_bevel();
+            let corner = (0..self.mesh.verts.len())
+                .max_by(|&a, &b| {
+                    let key = |i: usize| {
+                        let v = self.mesh.verts[i];
+                        v.x + v.z - v.y
+                    };
+                    key(a).total_cmp(&key(b))
+                })
+                .unwrap_or(0);
+            self.mode = EditMode::Vertex;
+            self.sel_verts = BTreeSet::from([corner]);
+            self.sel_vert = Some(corner);
+            self.begin_bevel();
+            self.confirm_bevel();
+            self.mode = EditMode::Face;
+            self.sel_faces = BTreeSet::from([4]);
+            self.sel_face = Some(4);
+        } else {
+            self.mesh = EditMesh::sphere(16, 10);
+            self.mode = EditMode::Face;
+            let seed = 16 + 16 * 3;
+            let faces = self.mesh.face_loop(seed, 0);
+            self.set_face_selection(faces, false);
+            self.dist = 2.4;
+        }
+        self.undo.clear();
+        self.redo_stack.clear();
+    }
+
     #[allow(dead_code)]
     fn replace_mesh(&mut self, mesh: EditMesh, label: &str) {
         self.push_undo();
@@ -1289,6 +2080,9 @@ impl Modeler {
     /// Appends a named primitive (`"cube"`, `"sphere"`, `"plane"`, `"cylinder"`, `"cone"`,
     /// `"capsule"`, `"ramp"`, `"pyramid"`) to the mesh, pushes undo, selects it, and updates status.
     pub fn add_primitive(&mut self, kind: &str) {
+        if self.bevel.is_some() {
+            return;
+        }
         if let Some((mut prim, label)) = EditMesh::primitive_by_kind(kind) {
             prim.scale_uniform(0.6);
             self.append_primitive(prim, label);
@@ -1519,8 +2313,20 @@ impl Modeler {
         if ui.ctx().wants_keyboard_input() {
             return;
         }
+        if self.bevel.is_some() {
+            let (enter, esc) =
+                ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+            if enter {
+                self.confirm_bevel();
+            } else if esc {
+                self.cancel_bevel();
+            }
+            return;
+        }
         let mut do_undo = false;
         let mut do_redo = false;
+        let mut do_select_linked = false;
+        let mut do_bevel = false;
         let mut do_select_all = false;
         let mut do_clear_sel = false;
         let mut do_extrude = false;
@@ -1552,6 +2358,10 @@ impl Modeler {
                     } else {
                         do_select_all = true;
                     }
+                } else if i.key_pressed(egui::Key::L) && !i.modifiers.shift {
+                    do_select_linked = true;
+                } else if i.key_pressed(egui::Key::B) && !i.modifiers.shift {
+                    do_bevel = true;
                 }
             } else if alt {
                 if i.key_pressed(egui::Key::Z) {
@@ -1604,6 +2414,12 @@ impl Modeler {
         }
         if do_select_all {
             self.select_all();
+        }
+        if do_select_linked {
+            self.select_linked_selection();
+        }
+        if do_bevel {
+            self.begin_bevel();
         }
         if do_clear_sel {
             self.clear_selection();
@@ -1691,6 +2507,9 @@ impl Modeler {
     }
 
     pub fn delete_selected(&mut self) {
+        if self.bevel.is_some() {
+            return;
+        }
         if self.sel_all {
             if !self.mesh.faces.is_empty() || !self.mesh.verts.is_empty() {
                 self.push_undo();
@@ -1747,6 +2566,9 @@ impl Modeler {
     }
 
     pub fn duplicate_selected(&mut self) {
+        if self.bevel.is_some() {
+            return;
+        }
         let fi = self.sel_face.filter(|&f| f < self.mesh.faces.len()).or_else(|| {
             if self.sel_all && !self.mesh.faces.is_empty() {
                 Some(0)
@@ -1914,9 +2736,17 @@ impl Modeler {
             mono_font(14.0),
             TEXT(),
         );
-        let hint = match self.mode {
-            EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
-            _ => "LMB Click/Box | Shift+Click Add | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-4 Mode",
+        let bevel_hint = format!(
+            "BEVEL {:.3} | Move mouse: width | LMB / Enter: confirm | RMB / Esc: cancel",
+            self.bevel_width
+        );
+        let hint = if self.bevel.is_some() {
+            bevel_hint.as_str()
+        } else {
+            match self.mode {
+                EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
+                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-4 Mode",
+            }
         };
         let hint_col = with_alpha(TEXT(), 175);
         let max_hint_w = (vp_rect.width() - 16.0).max(80.0);
@@ -2203,6 +3033,7 @@ impl Modeler {
 
         ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
         ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
+        ui.add(egui::Slider::new(&mut self.bevel_width, 0.01..=0.5).text("Bevel"));
         ui.add_space(4.0);
 
         let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
@@ -2378,6 +3209,21 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pair_btn(ui, "Bevel (Ctrl+B)", "Chamfer the border of the selected face(s) at the Bevel width (Ctrl+B: interactive, mouse sets width)", TEXT()) {
+                self.bevel_selected();
+            }
+            if pair_btn(ui, "Linked (Ctrl+L)", "Select everything connected to the selection (L: piece under cursor, Shift+L adds)", TEXT()) {
+                self.select_linked_selection();
+            }
+        });
+        ui.label(
+            egui::RichText::new("Alt+Click: face loop (Shift adds)")
+                .font(ui_font(14.0))
+                .color(DIM()),
+        );
+        ui.add_space(2.0);
         let del_btn = egui::Button::new(
             egui::RichText::new("Delete Face")
                 .font(ui_font(14.0))
@@ -2424,12 +3270,23 @@ impl Modeler {
             if any_started && !self.drag_undo_pushed {
                 self.push_undo();
                 self.drag_undo_pushed = true;
+                self.field_mirror = self.mirror_partners_of(vi);
             }
             if changed {
                 if !self.drag_undo_pushed && !any_dragging {
                     self.push_undo();
                 }
+                let pairs = if self.drag_undo_pushed {
+                    self.field_mirror.clone()
+                } else {
+                    self.mirror_partners_of(vi)
+                };
                 self.mesh.verts[vi] = v;
+                for (partner, axis) in pairs {
+                    if partner != vi && partner < self.mesh.verts.len() {
+                        self.mesh.verts[partner] = mirror_vec(v, axis);
+                    }
+                }
             }
             if !any_dragging {
                 self.drag_undo_pushed = false;
@@ -2443,6 +3300,34 @@ impl Modeler {
         }
 
         ui.add_space(4.0);
+        ui.add(egui::Slider::new(&mut self.bevel_width, 0.01..=0.5).text("Bevel"));
+        let has_vert = !self.sel_verts.is_empty() || self.sel_vert.is_some_and(|vi| vi < self.mesh.verts.len());
+        let vbtn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let vbtn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let b = egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(ui_font(14.0))
+                        .color(if has_vert { TEXT() } else { DIM() }),
+                )
+                .fill(PANEL_HI())
+                .min_size(Vec2::new(vbtn_w, 26.0));
+                tip(ui.add_enabled(has_vert, b), help).clicked()
+            };
+            if vbtn(ui, "Bevel (Ctrl+B)", "Chamfer the selected vertices at the Bevel width (Ctrl+B: interactive, mouse sets width)") {
+                self.bevel_selected();
+            }
+            if vbtn(ui, "Linked (Ctrl+L)", "Select everything connected to the selection (L: piece under cursor, Shift+L adds)") {
+                self.select_linked_selection();
+            }
+        });
+        ui.label(
+            egui::RichText::new("Alt+Click: edge loop (Shift adds)")
+                .font(ui_font(14.0))
+                .color(DIM()),
+        );
+        ui.add_space(2.0);
         let merge_btn = egui::Button::new(
             egui::RichText::new("Merge Nearby").font(ui_font(14.0)).color(TEXT()),
         )
@@ -2680,6 +3565,7 @@ impl Modeler {
         let basis = self.camera_basis();
         let shift = ui.input(|i| i.modifiers.shift);
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let alt = ui.input(|i| i.modifiers.alt);
         self.last_hover_pos = resp.hover_pos();
 
         // Update hovered gizmo axis for visual feedback.
@@ -2716,6 +3602,43 @@ impl Modeler {
                 } else {
                     self.dist = (self.dist * (1.0 - scroll * 0.0025)).clamp(0.8, 24.0);
                 }
+            }
+        }
+
+        // The click that confirmed a bevel must not also pick or box-select.
+        if self.swallow_click {
+            if ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released()) {
+                return;
+            }
+            self.swallow_click = false;
+        }
+
+        // Interactive bevel: mouse sets the width, LMB confirms, RMB cancels.
+        if self.bevel.is_some() {
+            if let Some(hp) = resp.hover_pos() {
+                self.update_bevel_drag(hp);
+            }
+            let (primary, secondary) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed()));
+            if primary && resp.hovered() {
+                self.confirm_bevel();
+                self.swallow_click = true;
+            } else if secondary {
+                self.cancel_bevel();
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
+
+        // L: select everything linked to the element under the cursor (Shift adds).
+        if matches!(self.mode, EditMode::Face | EditMode::Vertex)
+            && resp.hovered()
+            && !ctrl
+            && !alt
+            && !ui.ctx().wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::L))
+        {
+            if let Some(hp) = resp.hover_pos() {
+                self.select_linked_at(hp, rect, &basis, shift);
             }
         }
 
@@ -2806,7 +3729,7 @@ impl Modeler {
                             start_center,
                         });
                     }
-                } else if matches!(self.mode, EditMode::Face | EditMode::Vertex) {
+                } else if matches!(self.mode, EditMode::Face | EditMode::Vertex) && !alt {
                     if self.select_tool == SelectTool::Paint {
                         self.select_drag = Some(SelectDrag::Paint { sub: ctrl });
                     } else {
@@ -2978,6 +3901,10 @@ impl Modeler {
             if let Some(click_pos) = resp.interact_pointer_pos() {
                 // Ignore click right on gizmo arrow center.
                 if self.hit_test_gizmo(click_pos, rect, &basis).is_none() {
+                    if alt && matches!(self.mode, EditMode::Face | EditMode::Vertex) {
+                        self.pick_loop(click_pos, rect, &basis, shift);
+                        return;
+                    }
                     match self.mode {
                         EditMode::Face => self.pick_face(click_pos, rect, &basis, shift || ctrl),
                         EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis, shift || ctrl),
@@ -3402,6 +4329,18 @@ impl Modeler {
             }
         }
 
+        if self.bevel.is_some() {
+            if let Some(hp) = self.last_hover_pos {
+                painter.text(
+                    hp + Vec2::new(14.0, -14.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("Bevel {:.3}", self.bevel_width),
+                    mono_font(14.0),
+                    ACCENT(),
+                );
+            }
+        }
+
         // Draw 3D axis move gizmo at selection center.
         if let Some(origin) = self.selection_center() {
             if let Some((po, _)) = self.project(origin, rect, &basis) {
@@ -3751,4 +4690,166 @@ fn point_in_poly(p: Pos2, poly: &[Pos2]) -> bool {
         j = i;
     }
     inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every undirected edge is used by exactly two faces and every directed edge exactly once.
+    fn assert_closed_oriented(m: &EditMesh) {
+        let mut directed: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut undirected: HashMap<(usize, usize), usize> = HashMap::new();
+        for f in &m.faces {
+            let n = f.len();
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                *directed.entry((a, b)).or_default() += 1;
+                *undirected.entry(edge_key(a, b)).or_default() += 1;
+            }
+        }
+        assert!(directed.values().all(|&c| c == 1), "a directed edge is used twice");
+        assert!(undirected.values().all(|&c| c == 2), "an edge is not shared by exactly two faces");
+        for f in &m.faces {
+            assert!(f.iter().all(|&vi| vi < m.verts.len()));
+        }
+    }
+
+    fn two_cubes() -> EditMesh {
+        let mut m = EditMesh::cube();
+        m.append_mesh(EditMesh::cube(), vec3(3.0, 0.0, 0.0));
+        m
+    }
+
+    #[test]
+    fn bevel_single_face_keeps_cube_closed() {
+        let mut m = EditMesh::cube();
+        assert!(m.bevel_faces(&[4], 0.1));
+        assert_eq!(m.faces.len(), 6 + 4);
+        assert_eq!(m.verts.len(), 8 + 4);
+        assert_closed_oriented(&m);
+    }
+
+    #[test]
+    fn bevel_adjacent_faces_keeps_cube_closed() {
+        let mut m = EditMesh::cube();
+        assert!(m.bevel_faces(&[4, 0], 0.1));
+        assert_closed_oriented(&m);
+        let mut m = EditMesh::cube();
+        assert!(m.bevel_faces(&[4, 0, 2], 0.2));
+        assert_closed_oriented(&m);
+    }
+
+    #[test]
+    fn bevel_whole_closed_mesh_is_a_noop() {
+        let mut m = EditMesh::cube();
+        assert!(!m.bevel_faces(&[0, 1, 2, 3, 4, 5], 0.1));
+        assert_eq!(m.faces.len(), 6);
+    }
+
+    #[test]
+    fn bevel_face_chamfers_the_top() {
+        let mut m = EditMesh::cube();
+        m.bevel_faces(&[4], 0.1);
+        let top_y = m.verts[m.faces[4][0]].y;
+        assert!((top_y - 1.0).abs() < 1e-4, "top face stays at the original height");
+        let max_x = m.faces[4].iter().map(|&vi| m.verts[vi].x).fold(f32::MIN, f32::max);
+        assert!((max_x - 0.4).abs() < 1e-4, "top face is inset by the width");
+        let lowest_rim = m.verts.iter().filter(|v| v.y > 0.8 && v.y < 0.95).count();
+        assert_eq!(lowest_rim, 4, "side rim slid down by the width");
+    }
+
+    #[test]
+    fn bevel_vertex_keeps_cube_closed() {
+        let mut m = EditMesh::cube();
+        let created = m.bevel_verts(&[6], 0.2);
+        assert_eq!(created.len(), 3);
+        assert_eq!(m.verts.len(), 8 - 1 + 3);
+        assert_eq!(m.faces.len(), 7);
+        assert_closed_oriented(&m);
+        let center = m.verts.iter().fold(Vec3::ZERO, |a, &v| a + v) / m.verts.len() as f32;
+        let cap = m.faces.last().unwrap();
+        let cap_center = cap.iter().fold(Vec3::ZERO, |a, &vi| a + m.verts[vi]) / 3.0;
+        let n = m.face_normal(m.faces.len() - 1);
+        assert!(n.dot(cap_center - center) > 0.0, "corner cap faces outward");
+    }
+
+    #[test]
+    fn bevel_all_vertices_truncates_cube() {
+        let mut m = EditMesh::cube();
+        let all: Vec<usize> = (0..8).collect();
+        let created = m.bevel_verts(&all, 0.15);
+        assert_eq!(created.len(), 24);
+        assert_eq!(m.faces.len(), 6 + 8);
+        assert_closed_oriented(&m);
+    }
+
+    #[test]
+    fn face_loop_rings_a_subdivided_cube() {
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        assert_eq!(m.faces.len(), 24);
+        for edge in 0..4 {
+            let ring = m.face_loop(0, edge);
+            assert_eq!(ring.len(), 8, "edge {edge}");
+            let set: HashSet<usize> = ring.iter().copied().collect();
+            assert_eq!(set.len(), 8);
+        }
+    }
+
+    #[test]
+    fn face_loop_on_cylinder_and_sphere() {
+        let m = EditMesh::cylinder(8);
+        assert_eq!(m.face_loop(0, 1).len(), 8, "around the side");
+        assert_eq!(m.face_loop(0, 0).len(), 1, "stops at the n-gon caps");
+        let s = EditMesh::sphere(12, 8);
+        assert_eq!(s.face_loop(12, 0).len(), 12, "latitude band");
+        assert_eq!(s.face_loop(0, 0).len(), 1, "triangle has no loop");
+    }
+
+    #[test]
+    fn edge_loop_walks_a_subdivided_cube() {
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        let f = &m.faces[0];
+        let ring = m.edge_loop_verts(f[1], f[2]);
+        assert_eq!(ring.len(), 8, "closed ring around the cube");
+        let corner = m.edge_loop_verts(f[0], f[1]);
+        assert_eq!(corner.len(), 3, "runs along the cube edge and stops at both valence-3 corners");
+        let set: HashSet<usize> = ring.iter().copied().collect();
+        assert_eq!(set.len(), ring.len());
+        for w in ring.windows(2) {
+            assert!(m.edge_faces().contains_key(&edge_key(w[0], w[1])));
+        }
+    }
+
+    #[test]
+    fn select_linked_stays_on_one_cube() {
+        let m = two_cubes();
+        assert_eq!(m.count_components(), 2);
+        let faces = m.connected_faces(0);
+        assert_eq!(faces.len(), 6);
+        assert!(faces.iter().all(|&fi| fi < 6));
+        let verts = m.linked_verts(&[9]);
+        assert_eq!(verts.len(), 8);
+        assert!(verts.iter().all(|&vi| vi >= 8));
+        assert_eq!(m.connected_faces_multi(&[0, 7]).len(), 12);
+    }
+
+    #[test]
+    fn select_linked_keeps_loose_vertices() {
+        let mut m = EditMesh::cube();
+        m.verts.push(vec3(5.0, 5.0, 5.0));
+        assert_eq!(m.linked_verts(&[8]), vec![8]);
+    }
+
+    #[test]
+    fn mirror_face_partner_finds_twin() {
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        let fi = (0..m.faces.len()).find(|&i| m.face_center(i).x > 0.1 && m.face_normal(i).z > 0.9).unwrap();
+        let twin = m.mirror_face_partner(fi, 0, 0.01).unwrap();
+        assert_ne!(twin, fi);
+        assert!((m.face_center(twin).x + m.face_center(fi).x).abs() < 1e-4);
+    }
 }

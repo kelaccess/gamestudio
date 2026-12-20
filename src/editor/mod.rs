@@ -813,6 +813,13 @@ impl Editor {
             self.boot = Some((Instant::now(), 0));
             return;
         }
+        if let Some(which) = label.strip_prefix("modeler ").and_then(|r| r.strip_suffix(" test")) {
+            if !(self.focus == Panel::Modeler || self.center_modeler) {
+                self.run(Action::Modeler, ctx, engine);
+            }
+            self.modeler.debug_scene(which);
+            return;
+        }
         if let Some(rest) = label.strip_prefix("select ") {
             self.selected = engine.shared.borrow().world.find(rest);
             return;
@@ -1072,6 +1079,14 @@ impl Editor {
             DetachGame => self.detached = !self.detached,
             Fullscreen => self.fullscreen_toggle = true,
             ToggleFiles => self.show_files = !self.show_files,
+            Bevel => {
+                // Ctrl+B: bevel in the 3D modeler, otherwise show / hide the project files.
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.begin_bevel();
+                } else {
+                    self.show_files = !self.show_files;
+                }
+            }
             ZoomIn => self.prefs.ui_scale = (self.prefs.ui_scale + 0.1).min(2.5),
             ZoomOut => self.prefs.ui_scale = (self.prefs.ui_scale - 0.1).max(0.6),
             ZoomReset => self.prefs.ui_scale = 1.0,
