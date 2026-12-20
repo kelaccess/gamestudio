@@ -16,11 +16,43 @@ enum EditMode {
     Face,
     Vertex,
     Object,
+    Sculpt,
 }
 
-enum FaceSelectDrag {
-    Brush,
-    Box { start: Pos2, cur: Pos2, additive: bool },
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectTool {
+    Box,
+    Paint,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SculptBrush {
+    Draw,
+    Inflate,
+    Smooth,
+    Grab,
+    Flatten,
+    Pinch,
+}
+
+enum SelectDrag {
+    Box { start: Pos2, cur: Pos2, add: bool, sub: bool },
+    Paint { sub: bool },
+}
+
+struct SculptStroke {
+    brush: SculptBrush,
+    invert: bool,
+    start_screen: Pos2,
+    grab_verts: Vec<(usize, Vec3, f32, f32)>,
+}
+
+fn mirror_vec(p: Vec3, axis: usize) -> Vec3 {
+    match axis {
+        0 => vec3(-p.x, p.y, p.z),
+        1 => vec3(p.x, -p.y, p.z),
+        _ => vec3(p.x, p.y, -p.z),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -760,6 +792,156 @@ impl EditMesh {
         }
     }
 
+    fn vertex_normals(&self) -> Vec<Vec3> {
+        let mut norms = vec![Vec3::ZERO; self.verts.len()];
+        for fi in 0..self.faces.len() {
+            let n = self.face_normal(fi);
+            for &vi in &self.faces[fi] {
+                if vi < norms.len() {
+                    norms[vi] += n;
+                }
+            }
+        }
+        for n in &mut norms {
+            let len = n.length();
+            if len > 1e-5 {
+                *n /= len;
+            } else {
+                *n = Vec3::Y;
+            }
+        }
+        norms
+    }
+
+    fn vertex_neighbors(&self) -> Vec<Vec<usize>> {
+        let mut adj: Vec<HashSet<usize>> = vec![HashSet::new(); self.verts.len()];
+        for f in &self.faces {
+            let n = f.len();
+            if n < 2 {
+                continue;
+            }
+            for i in 0..n {
+                let a = f[i];
+                let b = f[(i + 1) % n];
+                if a < adj.len() && b < adj.len() && a != b {
+                    adj[a].insert(b);
+                    adj[b].insert(a);
+                }
+            }
+        }
+        adj.into_iter().map(|s| s.into_iter().collect()).collect()
+    }
+
+    fn smooth_verts(&mut self, verts: &[usize], factor: f32) {
+        let adj = self.vertex_neighbors();
+        let orig = self.verts.clone();
+        let t = factor.clamp(0.0, 1.0);
+        for &vi in verts {
+            if vi >= orig.len() || adj[vi].is_empty() {
+                continue;
+            }
+            let sum = adj[vi].iter().fold(Vec3::ZERO, |acc, &nb| acc + orig[nb]);
+            let avg = sum / (adj[vi].len() as f32);
+            self.verts[vi] = orig[vi].lerp(avg, t);
+        }
+    }
+
+    fn auto_mirror_x(&mut self) {
+        let kept: Vec<Vec<usize>> = (0..self.faces.len())
+            .filter(|&fi| self.face_center(fi).x >= -0.001)
+            .map(|fi| self.faces[fi].clone())
+            .collect();
+        if !kept.is_empty() {
+            self.faces = kept;
+        }
+        self.prune_unused_verts();
+        for v in &mut self.verts {
+            if v.x.abs() < 0.05 {
+                v.x = 0.0;
+            }
+        }
+        let orig_len = self.verts.len();
+        let mut map = vec![0usize; orig_len];
+        for i in 0..orig_len {
+            let v = self.verts[i];
+            if v.x.abs() < 1e-4 {
+                map[i] = i;
+            } else {
+                map[i] = self.verts.len();
+                self.verts.push(vec3(-v.x, v.y, v.z));
+            }
+        }
+        let orig_faces = self.faces.clone();
+        for mut f in orig_faces {
+            f.reverse();
+            for vi in &mut f {
+                *vi = map[*vi];
+            }
+            self.faces.push(f);
+        }
+    }
+
+    fn merge_by_distance(&mut self, eps: f32) -> usize {
+        let n = self.verts.len();
+        let mut remap: Vec<usize> = (0..n).collect();
+        let mut merged = 0usize;
+        for i in 0..n {
+            if remap[i] != i {
+                continue;
+            }
+            for j in (i + 1)..n {
+                if remap[j] == j && self.verts[i].distance(self.verts[j]) < eps {
+                    remap[j] = i;
+                    merged += 1;
+                }
+            }
+        }
+        if merged > 0 {
+            for f in &mut self.faces {
+                let mut dedup = Vec::with_capacity(f.len());
+                for &vi in f.iter() {
+                    let r = remap[vi];
+                    if dedup.last().copied() != Some(r) {
+                        dedup.push(r);
+                    }
+                }
+                if dedup.len() > 1 && dedup.first() == dedup.last() {
+                    dedup.pop();
+                }
+                *f = dedup;
+            }
+            self.faces.retain(|f| f.len() >= 3);
+            self.prune_unused_verts();
+        }
+        merged
+    }
+
+    fn recalc_normals_outward(&mut self) {
+        if self.verts.is_empty() {
+            return;
+        }
+        let centroid = self.verts.iter().fold(Vec3::ZERO, |acc, &v| acc + v) / (self.verts.len() as f32);
+        for fi in 0..self.faces.len() {
+            let n = self.face_normal(fi);
+            let c = self.face_center(fi);
+            if n.dot(c - centroid) < 0.0 {
+                self.faces[fi].reverse();
+            }
+        }
+    }
+
+    fn find_mirror_partner(&self, orig_pos: Vec3, axis: usize, tol: f32) -> Option<usize> {
+        let target = mirror_vec(orig_pos, axis);
+        let mut best: Option<(usize, f32)> = None;
+        for (vi, &v) in self.verts.iter().enumerate() {
+            let d = v.distance(target);
+            if d < tol && best.map_or(true, |(_, bd)| d < bd) {
+                best = Some((vi, d));
+            }
+        }
+        best.map(|(vi, _)| vi)
+    }
+
     fn rotate_y_90(&mut self) {
         for v in &mut self.verts {
             let x = v.x;
@@ -896,8 +1078,20 @@ pub struct Modeler {
     sel_face: Option<usize>,
     sel_faces: BTreeSet<usize>,
     sel_vert: Option<usize>,
+    sel_verts: BTreeSet<usize>,
     sel_all: bool,
-    select_drag: Option<FaceSelectDrag>,
+    select_tool: SelectTool,
+    select_drag: Option<SelectDrag>,
+    xray: bool,
+    sym_x: bool,
+    sym_y: bool,
+    sym_z: bool,
+    sculpt_brush: SculptBrush,
+    sculpt_radius: f32,
+    sculpt_strength: f32,
+    sculpt_stroke: Option<SculptStroke>,
+    gizmo_mirror_pairs: Vec<(usize, usize, usize)>,
+    last_hover_pos: Option<Pos2>,
     pub sensitivity: f32,
     extrude_dist: f32,
     inset_scale: f32,
@@ -927,8 +1121,20 @@ impl Default for Modeler {
             sel_face: Some(0),
             sel_faces: BTreeSet::from([0]),
             sel_vert: Some(0),
+            sel_verts: BTreeSet::from([0]),
             sel_all: false,
+            select_tool: SelectTool::Box,
             select_drag: None,
+            xray: false,
+            sym_x: false,
+            sym_y: false,
+            sym_z: false,
+            sculpt_brush: SculptBrush::Draw,
+            sculpt_radius: 48.0,
+            sculpt_strength: 0.35,
+            sculpt_stroke: None,
+            gizmo_mirror_pairs: Vec::new(),
+            last_hover_pos: None,
             sensitivity: 1.0,
             extrude_dist: 0.4,
             inset_scale: 0.75,
@@ -970,12 +1176,17 @@ impl Modeler {
     }
 
     pub fn has_selection(&self) -> bool {
-        self.sel_all || self.sel_face.is_some() || !self.sel_faces.is_empty() || self.sel_vert.is_some()
+        self.sel_all
+            || self.sel_face.is_some()
+            || !self.sel_faces.is_empty()
+            || self.sel_vert.is_some()
+            || !self.sel_verts.is_empty()
     }
 
     pub fn select_all(&mut self) {
         self.sel_all = true;
         self.sel_faces = (0..self.mesh.faces.len()).collect();
+        self.sel_verts = (0..self.mesh.verts.len()).collect();
         self.sel_face = if !self.mesh.faces.is_empty() { Some(0) } else { None };
         self.sel_vert = if !self.mesh.verts.is_empty() { Some(0) } else { None };
         self.status = format!(
@@ -988,6 +1199,7 @@ impl Modeler {
     pub fn clear_selection(&mut self) {
         self.sel_all = false;
         self.sel_faces.clear();
+        self.sel_verts.clear();
         self.sel_face = None;
         self.sel_vert = None;
         self.gizmo_drag = None;
@@ -1034,14 +1246,19 @@ impl Modeler {
         } else {
             self.sel_face = self.sel_faces.iter().next_back().copied();
         }
+        self.sel_verts.retain(|&vi| vi < self.mesh.verts.len());
         if let Some(vi) = self.sel_vert {
             if vi >= self.mesh.verts.len() {
-                self.sel_vert = if self.mesh.verts.is_empty() {
-                    None
-                } else {
-                    Some(self.mesh.verts.len() - 1)
-                };
+                self.sel_vert = self.sel_verts.iter().next_back().copied().or_else(|| {
+                    if self.mesh.verts.is_empty() {
+                        None
+                    } else {
+                        Some(self.mesh.verts.len() - 1)
+                    }
+                });
             }
+        } else {
+            self.sel_vert = self.sel_verts.iter().next_back().copied();
         }
     }
 
@@ -1232,10 +1449,15 @@ impl Modeler {
                     Some(sum / (verts.len() as f32))
                 }
             }
-            EditMode::Vertex => self
-                .sel_vert
-                .filter(|&vi| vi < self.mesh.verts.len())
-                .map(|vi| self.mesh.verts[vi]),
+            EditMode::Vertex | EditMode::Sculpt => {
+                let verts = self.selection_verts();
+                if verts.is_empty() {
+                    None
+                } else {
+                    let sum = verts.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.mesh.verts[vi]);
+                    Some(sum / (verts.len() as f32))
+                }
+            }
             EditMode::Object => self
                 .sel_face
                 .filter(|&fi| fi < self.mesh.faces.len())
@@ -1267,11 +1489,21 @@ impl Modeler {
                 let faces = self.selected_faces_vec();
                 self.mesh.unique_verts_of_faces(&faces)
             }
-            EditMode::Vertex => self
-                .sel_vert
-                .filter(|&vi| vi < self.mesh.verts.len())
-                .map(|vi| vec![vi])
-                .unwrap_or_default(),
+            EditMode::Vertex => {
+                let mut verts: Vec<usize> = self
+                    .sel_verts
+                    .iter()
+                    .copied()
+                    .filter(|&vi| vi < self.mesh.verts.len())
+                    .collect();
+                if verts.is_empty() {
+                    if let Some(vi) = self.sel_vert.filter(|&vi| vi < self.mesh.verts.len()) {
+                        verts.push(vi);
+                    }
+                }
+                verts
+            }
+            EditMode::Sculpt => Vec::new(),
             EditMode::Object => self
                 .sel_face
                 .filter(|&fi| fi < self.mesh.faces.len())
@@ -1294,12 +1526,17 @@ impl Modeler {
         let mut do_extrude = false;
         let mut do_inset = false;
         let mut do_delete = false;
+        let mut do_toggle_paint = false;
+        let mut do_exit_paint = false;
+        let mut do_toggle_xray = false;
+        let mut radius_delta = 0.0_f32;
         let mut set_mode: Option<EditMode> = None;
         let mut move_fwd = 0.0_f32;
         let mut move_right = 0.0_f32;
 
         ui.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            let alt = i.modifiers.alt;
             if ctrl {
                 if i.key_pressed(egui::Key::Z) {
                     if i.modifiers.shift {
@@ -1316,7 +1553,11 @@ impl Modeler {
                         do_select_all = true;
                     }
                 }
-            } else if !i.modifiers.alt {
+            } else if alt {
+                if i.key_pressed(egui::Key::Z) {
+                    do_toggle_xray = true;
+                }
+            } else {
                 if i.key_down(egui::Key::W) {
                     move_fwd += 1.0;
                 }
@@ -1335,6 +1576,16 @@ impl Modeler {
                     set_mode = Some(EditMode::Vertex);
                 } else if i.key_pressed(egui::Key::Num3) {
                     set_mode = Some(EditMode::Object);
+                } else if i.key_pressed(egui::Key::Num4) {
+                    set_mode = Some(EditMode::Sculpt);
+                } else if i.key_pressed(egui::Key::C) {
+                    do_toggle_paint = true;
+                } else if i.key_pressed(egui::Key::Escape) {
+                    do_exit_paint = true;
+                } else if i.key_pressed(egui::Key::OpenBracket) {
+                    radius_delta -= 6.0;
+                } else if i.key_pressed(egui::Key::CloseBracket) {
+                    radius_delta += 6.0;
                 } else if i.key_pressed(egui::Key::E) {
                     do_extrude = true;
                 } else if i.key_pressed(egui::Key::I) {
@@ -1357,13 +1608,38 @@ impl Modeler {
         if do_clear_sel {
             self.clear_selection();
         }
+        if do_toggle_paint {
+            self.select_tool = match self.select_tool {
+                SelectTool::Box => SelectTool::Paint,
+                SelectTool::Paint => SelectTool::Box,
+            };
+            self.status = match self.select_tool {
+                SelectTool::Box => "select tool: Box".into(),
+                SelectTool::Paint => "select tool: Paint (Esc to exit)".into(),
+            };
+        }
+        if do_exit_paint && self.select_tool == SelectTool::Paint {
+            self.select_tool = SelectTool::Box;
+            self.status = "select tool: Box".into();
+        }
+        if do_toggle_xray {
+            self.xray = !self.xray;
+            self.status = if self.xray { "x-ray select: ON".into() } else { "x-ray select: OFF".into() };
+        }
+        if radius_delta != 0.0 {
+            self.sculpt_radius = (self.sculpt_radius + radius_delta).clamp(12.0, 160.0);
+            self.status = format!("brush radius: {:.0}px", self.sculpt_radius);
+        }
         if let Some(m) = set_mode {
             self.mode = m;
             self.gizmo_drag = None;
+            self.select_drag = None;
+            self.sculpt_stroke = None;
             self.status = match m {
                 EditMode::Face => "mode: Face".into(),
                 EditMode::Vertex => "mode: Vertex".into(),
                 EditMode::Object => "mode: Part/Object".into(),
+                EditMode::Sculpt => "mode: Sculpt".into(),
             };
         }
         if do_extrude {
@@ -1434,6 +1710,7 @@ impl Modeler {
                     self.status = "deleted selected part".into();
                 }
             }
+            EditMode::Sculpt => {}
             EditMode::Vertex => {
                 if let Some(vi) = self.sel_vert.filter(|&v| v < self.mesh.verts.len()) {
                     self.push_undo();
@@ -1637,7 +1914,10 @@ impl Modeler {
             mono_font(14.0),
             TEXT(),
         );
-        let hint = "RMB Orbit | Shift+RMB Pan | E Extrude | I Inset | 1/2/3 Mode | Ctrl+Z Undo";
+        let hint = match self.mode {
+            EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
+            _ => "LMB Click/Box | Shift+Click Add | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-4 Mode",
+        };
         let hint_col = with_alpha(TEXT(), 175);
         let max_hint_w = (vp_rect.width() - 16.0).max(80.0);
         let galley = ui.fonts(|f| f.layout(hint.to_string(), ui_font(14.0), hint_col, max_hint_w));
@@ -1682,10 +1962,23 @@ impl Modeler {
                             (EditMode::Face, "Face (1)", "Select and edit faces"),
                             (EditMode::Vertex, "Vert (2)", "Select and move vertices"),
                             (EditMode::Object, "Part (3)", "Select and transform connected parts"),
+                            (EditMode::Sculpt, "Sculpt (4)", "Sculpt mesh with brush tools"),
                         ] {
                             if tb_btn(ui, label, self.mode == mode, hint) {
                                 self.mode = mode;
                                 self.gizmo_drag = None;
+                                self.select_drag = None;
+                                self.sculpt_stroke = None;
+                            }
+                        }
+
+                        if self.mode != EditMode::Sculpt {
+                            ui.separator();
+                            if tb_btn(ui, "Box", self.select_tool == SelectTool::Box, "Box select drag (Blender default)") {
+                                self.select_tool = SelectTool::Box;
+                            }
+                            if tb_btn(ui, "Paint (C)", self.select_tool == SelectTool::Paint, "Circle/paint brush select (C, Esc to exit)") {
+                                self.select_tool = SelectTool::Paint;
                             }
                         }
 
@@ -1713,8 +2006,21 @@ impl Modeler {
                         if tb_btn(ui, "Wire", self.wireframe, "Toggle wireframe view") {
                             self.wireframe = !self.wireframe;
                         }
+                        if tb_btn(ui, "X-Ray", self.xray, "Select through mesh (Alt+Z)") {
+                            self.xray = !self.xray;
+                        }
                         if tb_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
                             self.snap = !self.snap;
+                        }
+                        ui.separator();
+                        if tb_btn(ui, "Sym X", self.sym_x, "Live X-axis symmetry") {
+                            self.sym_x = !self.sym_x;
+                        }
+                        if tb_btn(ui, "Sym Y", self.sym_y, "Live Y-axis symmetry") {
+                            self.sym_y = !self.sym_y;
+                        }
+                        if tb_btn(ui, "Sym Z", self.sym_z, "Live Z-axis symmetry") {
+                            self.sym_z = !self.sym_z;
                         }
 
                         ui.separator();
@@ -1762,6 +2068,7 @@ impl Modeler {
                     EditMode::Face => "Face",
                     EditMode::Vertex => "Vertex",
                     EditMode::Object => "Part",
+                    EditMode::Sculpt => "Sculpt",
                 };
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Mode").font(ui_font(14.0)).color(DIM()));
@@ -1781,16 +2088,25 @@ impl Modeler {
                                 .unwrap_or_else(|| "None".into())
                         }
                     }
-                    EditMode::Vertex => self
-                        .sel_vert
-                        .filter(|&vi| vi < self.mesh.verts.len())
-                        .map(|vi| format!("Vertex #{vi}"))
-                        .unwrap_or_else(|| "None".into()),
+                    EditMode::Vertex => {
+                        let count = self.sel_verts.len();
+                        if self.sel_all {
+                            format!("All verts ({})", self.mesh.verts.len())
+                        } else if count > 1 {
+                            format!("{count} verts selected")
+                        } else {
+                            self.sel_vert
+                                .filter(|&vi| vi < self.mesh.verts.len())
+                                .map(|vi| format!("Vertex #{vi}"))
+                                .unwrap_or_else(|| "None".into())
+                        }
+                    }
                     EditMode::Object => self
                         .sel_face
                         .filter(|&fi| fi < self.mesh.faces.len())
                         .map(|fi| format!("Part ({} faces)", self.mesh.connected_faces(fi).len()))
                         .unwrap_or_else(|| "None".into()),
+                    EditMode::Sculpt => format!("Brush: {:?}", self.sculpt_brush),
                 };
                 ui.label(egui::RichText::new(sel_summary).font(ui_font(14.0)).color(TEXT()));
                 ui.label(
@@ -1806,8 +2122,13 @@ impl Modeler {
                 );
             });
 
+            // Sculpt section.
+            section(ui, "Sculpt", self.mode == EditMode::Sculpt, |ui| {
+                self.draw_sculpt_controls(ui);
+            });
+
             // Face Ops section.
-            section(ui, "Face Ops", true, |ui| {
+            section(ui, "Face Ops", self.mode == EditMode::Face, |ui| {
                 self.draw_face_controls(ui);
             });
 
@@ -2135,6 +2456,46 @@ impl Modeler {
         }
     }
 
+    fn draw_sculpt_controls(&mut self, ui: &mut egui::Ui) {
+        let btn_w = ((ui.available_width() - 6.0) * 0.5).max(56.0);
+        let brushes = [
+            (SculptBrush::Draw, "Draw", "Pull surface out along normal (Ctrl carves)"),
+            (SculptBrush::Inflate, "Inflate", "Expand surface evenly along vertex normals"),
+            (SculptBrush::Smooth, "Smooth", "Smooth bumps (Shift+drag in any brush)"),
+            (SculptBrush::Grab, "Grab", "Pull a soft-falloff region with the mouse"),
+            (SculptBrush::Flatten, "Flatten", "Level vertices toward the average plane"),
+            (SculptBrush::Pinch, "Pinch", "Pinch vertices toward the brush center"),
+        ];
+        for pair in brushes.chunks(2) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for &(brush, label, help) in pair {
+                    let active = self.sculpt_brush == brush;
+                    let b = egui::Button::new(
+                        egui::RichText::new(label)
+                            .font(ui_font(14.0))
+                            .color(if active { BG() } else { TEXT() }),
+                    )
+                    .fill(if active { ACCENT() } else { PANEL_HI() })
+                    .min_size(Vec2::new(btn_w, 24.0));
+                    if tip(ui.add(b), help).clicked() {
+                        self.sculpt_brush = brush;
+                        if self.mode != EditMode::Sculpt {
+                            self.mode = EditMode::Sculpt;
+                            self.status = format!("mode: Sculpt ({label})");
+                        }
+                    }
+                }
+            });
+            ui.add_space(2.0);
+        }
+        ui.add_space(4.0);
+        ui.add(egui::Slider::new(&mut self.sculpt_radius, 12.0..=160.0).text("Radius").suffix(" px"));
+        ui.add(egui::Slider::new(&mut self.sculpt_strength, 0.05..=1.0).text("Strength"));
+        ui.add_space(2.0);
+        ui.label(egui::RichText::new("Shift: Smooth | Ctrl: Carve | [ / ]: Radius").font(ui_font(14.0)).color(DIM()));
+    }
+
     fn draw_object_controls(&mut self, ui: &mut egui::Ui) {
         let has_part = self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
         let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
@@ -2219,6 +2580,38 @@ impl Modeler {
                 self.status = "rotated mesh 90 deg around Y".into();
             }
         });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if btn(ui, "Auto Mirror X", "Cut negative X, mirror positive X, weld seam, enable Sym X") {
+                self.push_undo();
+                self.mesh.auto_mirror_x();
+                self.sym_x = true;
+                self.clamp_selection();
+                self.status = "auto mirrored X (live Sym X ON)".into();
+            }
+            if btn(ui, "Smooth Mesh", "Apply one Laplacian smooth pass to the whole mesh") {
+                self.push_undo();
+                let all: Vec<usize> = (0..self.mesh.verts.len()).collect();
+                self.mesh.smooth_verts(&all, 0.4);
+                self.status = "smoothed mesh".into();
+            }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if btn(ui, "Merge Doubles", "Weld vertices closer than 0.01") {
+                self.push_undo();
+                let n = self.mesh.merge_by_distance(0.01);
+                self.clamp_selection();
+                self.status = format!("merged {n} duplicate verts");
+            }
+            if btn(ui, "Recalc Normals", "Orient face normals outward from centroid") {
+                self.push_undo();
+                self.mesh.recalc_normals_outward();
+                self.status = "recalculated outward normals".into();
+            }
+        });
     }
 
     fn camera_basis(&self) -> (Vec3, Vec3, Vec3, Vec3) {
@@ -2287,12 +2680,15 @@ impl Modeler {
         let basis = self.camera_basis();
         let shift = ui.input(|i| i.modifiers.shift);
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        self.last_hover_pos = resp.hover_pos();
 
         // Update hovered gizmo axis for visual feedback.
-        if self.gizmo_drag.is_none() {
+        if self.mode != EditMode::Sculpt && self.gizmo_drag.is_none() {
             self.hovered_gizmo_axis = resp
                 .hover_pos()
                 .and_then(|hp| self.hit_test_gizmo(hp, rect, &basis).map(|(a, _, _)| a));
+        } else {
+            self.hovered_gizmo_axis = None;
         }
 
         // Orbit / Pan with RMB or MMB.
@@ -2323,7 +2719,59 @@ impl Modeler {
             }
         }
 
-        // Start gizmo drag or face multi-select drag on LMB.
+        // Sculpt mode LMB stroke handling.
+        if self.mode == EditMode::Sculpt {
+            if resp.drag_started_by(PointerButton::Primary) {
+                if let Some(press_pos) = ui.input(|i| i.pointer.press_origin()) {
+                    self.push_undo();
+                    let brush = if shift { SculptBrush::Smooth } else { self.sculpt_brush };
+                    let grab_verts = if brush == SculptBrush::Grab {
+                        let r = self.sculpt_radius.max(8.0);
+                        let focal = rect.width().min(rect.height()) * 0.95;
+                        self.mesh
+                            .verts
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(vi, &v)| {
+                                let (sp, z) = self.project(v, rect, &basis)?;
+                                let d = sp.distance(press_pos);
+                                if d <= r {
+                                    let w = 0.5 * (1.0 + (PI * (d / r)).cos());
+                                    let wpp = z / focal.max(1.0);
+                                    Some((vi, v, w, wpp))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    self.sculpt_stroke = Some(SculptStroke {
+                        brush,
+                        invert: ctrl,
+                        start_screen: press_pos,
+                        grab_verts,
+                    });
+                    if brush != SculptBrush::Grab {
+                        self.apply_sculpt_step(press_pos, rect, &basis);
+                    }
+                }
+            }
+            if self.sculpt_stroke.is_some() {
+                if resp.dragged_by(PointerButton::Primary) {
+                    if let Some(cur_pos) = resp.interact_pointer_pos() {
+                        self.apply_sculpt_step(cur_pos, rect, &basis);
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    self.sculpt_stroke = None;
+                }
+            }
+            return;
+        }
+
+        // Start gizmo drag or Blender-style selection drag on LMB.
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(press_pos) = ui.input(|i| i.pointer.press_origin()) {
                 if let Some((axis, axis_screen_dir, world_per_px)) =
@@ -2333,6 +2781,19 @@ impl Modeler {
                     if !vert_indices.is_empty() {
                         let start_center = self.selection_center().unwrap_or(Vec3::ZERO);
                         self.push_undo();
+                        let sel_set: HashSet<usize> = vert_indices.iter().copied().collect();
+                        self.gizmo_mirror_pairs.clear();
+                        for (enabled, m_axis) in [(self.sym_x, 0usize), (self.sym_y, 1), (self.sym_z, 2)] {
+                            if enabled {
+                                for &vi in &vert_indices {
+                                    if let Some(partner) = self.mesh.find_mirror_partner(self.mesh.verts[vi], m_axis, 0.08) {
+                                        if partner != vi && !sel_set.contains(&partner) {
+                                            self.gizmo_mirror_pairs.push((vi, partner, m_axis));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         self.gizmo_start_verts = vert_indices
                             .into_iter()
                             .map(|vi| (vi, self.mesh.verts[vi]))
@@ -2345,88 +2806,124 @@ impl Modeler {
                             start_center,
                         });
                     }
-                } else if self.mode == EditMode::Face {
-                    if shift {
-                        self.select_drag = Some(FaceSelectDrag::Box {
+                } else if matches!(self.mode, EditMode::Face | EditMode::Vertex) {
+                    if self.select_tool == SelectTool::Paint {
+                        self.select_drag = Some(SelectDrag::Paint { sub: ctrl });
+                    } else {
+                        self.select_drag = Some(SelectDrag::Box {
                             start: press_pos,
                             cur: press_pos,
-                            additive: ctrl,
+                            add: shift,
+                            sub: ctrl,
                         });
-                    } else {
-                        if !ctrl {
-                            self.sel_all = false;
-                            self.sel_faces.clear();
-                            self.sel_face = None;
-                        }
-                        if let Some(fi) = self.find_picked_face(press_pos, rect, &basis) {
-                            self.sel_faces.insert(fi);
-                            self.sel_face = Some(fi);
-                            self.status = format!("selected {} face(s)", self.sel_faces.len());
-                        }
-                        self.select_drag = Some(FaceSelectDrag::Brush);
                     }
                 }
             }
         }
 
-        // Active face multi-select drag (brush or Shift+drag box).
+        // Active selection drag (Blender Box select default or Paint select via C).
         if let Some(drag) = self.select_drag.take() {
             if resp.dragged_by(PointerButton::Primary) {
                 match drag {
-                    FaceSelectDrag::Brush => {
+                    SelectDrag::Paint { sub } => {
                         if let Some(cur_pos) = resp.interact_pointer_pos() {
-                            if let Some(fi) = self.find_picked_face(cur_pos, rect, &basis) {
-                                self.sel_all = false;
-                                if self.sel_faces.insert(fi) {
-                                    self.sel_face = Some(fi);
-                                    self.status = format!("selected {} face(s)", self.sel_faces.len());
+                            match self.mode {
+                                EditMode::Face => {
+                                    if let Some(fi) = self.find_picked_face(cur_pos, rect, &basis) {
+                                        if sub {
+                                            self.sel_faces.remove(&fi);
+                                        } else {
+                                            self.sel_all = false;
+                                            self.sel_faces.insert(fi);
+                                        }
+                                        self.sel_face = self.sel_faces.iter().next_back().copied();
+                                        self.status = format!("selected {} face(s)", self.sel_faces.len());
+                                    }
                                 }
+                                EditMode::Vertex => {
+                                    if let Some(vi) = self.find_picked_vertex(cur_pos, rect, &basis) {
+                                        if sub {
+                                            self.sel_verts.remove(&vi);
+                                        } else {
+                                            self.sel_all = false;
+                                            self.sel_verts.insert(vi);
+                                        }
+                                        self.sel_vert = self.sel_verts.iter().next_back().copied();
+                                        self.status = format!("selected {} vert(s)", self.sel_verts.len());
+                                    }
+                                }
+                                _ => {}
                             }
                         }
-                        self.select_drag = Some(FaceSelectDrag::Brush);
+                        self.select_drag = Some(SelectDrag::Paint { sub });
                     }
-                    FaceSelectDrag::Box { start, cur, additive } => {
+                    SelectDrag::Box { start, cur, add, sub } => {
                         let new_cur = resp.interact_pointer_pos().unwrap_or(cur);
-                        self.select_drag = Some(FaceSelectDrag::Box { start, cur: new_cur, additive });
+                        self.select_drag = Some(SelectDrag::Box { start, cur: new_cur, add, sub });
                     }
                 }
-            } else if let FaceSelectDrag::Box { start, cur, additive } = drag {
+            } else if let SelectDrag::Box { start, cur, add, sub } = drag {
                 let box_rect = Rect::from_two_pos(start, cur);
                 if box_rect.width() > 3.0 || box_rect.height() > 3.0 {
-                    if !additive {
-                        self.sel_all = false;
-                        self.sel_faces.clear();
-                    }
                     let cam_pos = basis.0;
-                    for (fi, f) in self.mesh.faces.iter().enumerate() {
-                        if f.len() < 3 {
-                            continue;
-                        }
-                        let n = self.mesh.face_normal(fi);
-                        let center = self.mesh.face_center(fi);
-                        if !self.wireframe && n.dot(cam_pos - center) <= 0.0 {
-                            continue;
-                        }
-                        let mut hit = self
-                            .project(center, rect, &basis)
-                            .is_some_and(|(sp, _)| box_rect.contains(sp));
-                        if !hit {
-                            for &vi in f {
-                                if self
-                                    .project(self.mesh.verts[vi], rect, &basis)
+                    match self.mode {
+                        EditMode::Face => {
+                            if !add && !sub {
+                                self.sel_all = false;
+                                self.sel_faces.clear();
+                            } else if self.sel_all && sub {
+                                self.sel_faces = (0..self.mesh.faces.len()).collect();
+                                self.sel_all = false;
+                            }
+                            for (fi, f) in self.mesh.faces.iter().enumerate() {
+                                if f.len() < 3 {
+                                    continue;
+                                }
+                                let n = self.mesh.face_normal(fi);
+                                let center = self.mesh.face_center(fi);
+                                if !self.wireframe && !self.xray && n.dot(cam_pos - center) <= 0.0 {
+                                    continue;
+                                }
+                                let hit = self
+                                    .project(center, rect, &basis)
                                     .is_some_and(|(sp, _)| box_rect.contains(sp))
-                                {
-                                    hit = true;
-                                    break;
+                                    || f.iter().any(|&vi| {
+                                        self.project(self.mesh.verts[vi], rect, &basis)
+                                            .is_some_and(|(sp, _)| box_rect.contains(sp))
+                                    });
+                                if hit {
+                                    if sub {
+                                        self.sel_faces.remove(&fi);
+                                    } else {
+                                        self.sel_faces.insert(fi);
+                                    }
                                 }
                             }
+                            self.sel_face = self.sel_faces.iter().next_back().copied();
+                            self.status = format!("selected {} face(s)", self.sel_faces.len());
                         }
-                        if hit {
-                            self.sel_faces.insert(fi);
+                        EditMode::Vertex => {
+                            if !add && !sub {
+                                self.sel_all = false;
+                                self.sel_verts.clear();
+                            } else if self.sel_all && sub {
+                                self.sel_verts = (0..self.mesh.verts.len()).collect();
+                                self.sel_all = false;
+                            }
+                            for (vi, &v) in self.mesh.verts.iter().enumerate() {
+                                if self.project(v, rect, &basis).is_some_and(|(sp, _)| box_rect.contains(sp)) {
+                                    if sub {
+                                        self.sel_verts.remove(&vi);
+                                    } else {
+                                        self.sel_verts.insert(vi);
+                                    }
+                                }
+                            }
+                            self.sel_vert = self.sel_verts.iter().next_back().copied();
+                            self.status = format!("selected {} vert(s)", self.sel_verts.len());
                         }
+                        _ => {}
                     }
-                    self.sel_face = self.sel_faces.iter().next_back().copied();
-                    self.status = format!("box selected {} face(s)", self.sel_faces.len());
                 }
             }
         }
@@ -2457,6 +2954,11 @@ impl Modeler {
                             self.mesh.verts[vi] = start_p + axis_vec * amount;
                         }
                     }
+                    for &(src, dst, m_axis) in &self.gizmo_mirror_pairs {
+                        if src < self.mesh.verts.len() && dst < self.mesh.verts.len() {
+                            self.mesh.verts[dst] = mirror_vec(self.mesh.verts[src], m_axis);
+                        }
+                    }
                     let axis_name = match drag.axis {
                         0 => "X",
                         1 => "Y",
@@ -2477,9 +2979,10 @@ impl Modeler {
                 // Ignore click right on gizmo arrow center.
                 if self.hit_test_gizmo(click_pos, rect, &basis).is_none() {
                     match self.mode {
-                        EditMode::Face => self.pick_face(click_pos, rect, &basis, ctrl),
-                        EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis),
+                        EditMode::Face => self.pick_face(click_pos, rect, &basis, shift || ctrl),
+                        EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis, shift || ctrl),
                         EditMode::Object => self.pick_part(click_pos, rect, &basis),
+                        EditMode::Sculpt => {}
                     }
                 }
             }
@@ -2530,6 +3033,118 @@ impl Modeler {
         best_hit.or(best_center).map(|(fi, _)| fi)
     }
 
+    fn apply_sculpt_step(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
+        let Some(stroke) = self.sculpt_stroke.as_ref() else { return };
+        let brush = stroke.brush;
+        let invert = stroke.invert;
+        let start_screen = stroke.start_screen;
+        let r = self.sculpt_radius.max(8.0);
+        let strength = self.sculpt_strength.clamp(0.05, 1.0);
+        let sign = if invert { -1.0_f32 } else { 1.0_f32 };
+        let mut modified: Vec<(usize, Vec3)> = Vec::new();
+        let mut touched_set: HashSet<usize> = HashSet::new();
+
+        match brush {
+            SculptBrush::Grab => {
+                let (_, _, right, up) = *basis;
+                let ds = pos - start_screen;
+                for &(vi, start_p, w, wpp) in &stroke.grab_verts {
+                    if vi < self.mesh.verts.len() {
+                        let old = self.mesh.verts[vi];
+                        let offset = (right * ds.x - up * ds.y) * (wpp * w * (0.6 + strength * 0.6));
+                        self.mesh.verts[vi] = start_p + offset;
+                        modified.push((vi, old));
+                        touched_set.insert(vi);
+                    }
+                }
+            }
+            SculptBrush::Smooth => {
+                let mut inside = Vec::new();
+                for (vi, &v) in self.mesh.verts.iter().enumerate() {
+                    if let Some((sp, _)) = self.project(v, rect, basis) {
+                        if sp.distance(pos) <= r {
+                            inside.push(vi);
+                            modified.push((vi, v));
+                            touched_set.insert(vi);
+                        }
+                    }
+                }
+                if !inside.is_empty() {
+                    self.mesh.smooth_verts(&inside, (strength * 0.5).clamp(0.02, 0.5));
+                }
+            }
+            SculptBrush::Draw | SculptBrush::Inflate | SculptBrush::Flatten | SculptBrush::Pinch => {
+                let vnorms = self.mesh.vertex_normals();
+                let mut hits: Vec<(usize, f32)> = Vec::new();
+                let mut avg_p = Vec3::ZERO;
+                let mut avg_n = Vec3::ZERO;
+                let mut w_sum = 0.0_f32;
+                for (vi, &v) in self.mesh.verts.iter().enumerate() {
+                    if let Some((sp, _)) = self.project(v, rect, basis) {
+                        let d = sp.distance(pos);
+                        if d <= r {
+                            let w = 0.5 * (1.0 + (PI * (d / r)).cos());
+                            hits.push((vi, w));
+                            avg_p += v * w;
+                            avg_n += vnorms[vi] * w;
+                            w_sum += w;
+                        }
+                    }
+                }
+                if w_sum > 1e-4 {
+                    avg_p /= w_sum;
+                    avg_n = avg_n.normalize_or(Vec3::Y);
+                    let step = self.dist * 0.025 * strength;
+                    for (vi, w) in hits {
+                        let old = self.mesh.verts[vi];
+                        let next = match brush {
+                            SculptBrush::Draw => old + avg_n * (step * w * sign),
+                            SculptBrush::Inflate => old + vnorms[vi] * (step * w * sign),
+                            SculptBrush::Flatten => {
+                                let plane_d = (old - avg_p).dot(avg_n);
+                                old - avg_n * (plane_d * (strength * 0.35 * w))
+                            }
+                            SculptBrush::Pinch => {
+                                let dir = avg_p - old;
+                                old + dir * (strength * 0.2 * w * sign)
+                            }
+                            _ => old,
+                        };
+                        self.mesh.verts[vi] = next;
+                        modified.push((vi, old));
+                        touched_set.insert(vi);
+                    }
+                }
+            }
+        }
+
+        // Apply live symmetry across enabled axes.
+        for (enabled, m_axis) in [(self.sym_x, 0usize), (self.sym_y, 1), (self.sym_z, 2)] {
+            if enabled {
+                for &(vi, old_pos) in &modified {
+                    if let Some(partner) = self.mesh.find_mirror_partner(old_pos, m_axis, 0.08) {
+                        if partner != vi && !touched_set.contains(&partner) {
+                            self.mesh.verts[partner] = mirror_vec(self.mesh.verts[vi], m_axis);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn find_picked_vertex(&self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for (vi, &v) in self.mesh.verts.iter().enumerate() {
+            if let Some((sp, _)) = self.project(v, rect, basis) {
+                let d = sp.distance(pos);
+                if d < 18.0 && best.map_or(true, |(_, bd)| d < bd) {
+                    best = Some((vi, d));
+                }
+            }
+        }
+        best.map(|(vi, _)| vi)
+    }
+
     fn pick_face(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), toggle_add: bool) {
         if let Some(fi) = self.find_picked_face(pos, rect, basis) {
             if toggle_add {
@@ -2549,6 +3164,8 @@ impl Modeler {
                 self.sel_face = Some(fi);
                 self.status = format!("selected face #{fi}");
             }
+        } else if !toggle_add {
+            self.clear_selection();
         }
     }
 
@@ -2560,23 +3177,32 @@ impl Modeler {
             self.sel_face = Some(fi);
             let count = self.mesh.connected_faces(fi).len();
             self.status = format!("selected part ({count} faces)");
+        } else {
+            self.clear_selection();
         }
     }
 
-    fn pick_vertex(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
-        let mut best: Option<(usize, f32)> = None;
-        for (vi, &v) in self.mesh.verts.iter().enumerate() {
-            if let Some((sp, _)) = self.project(v, rect, basis) {
-                let d = sp.distance(pos);
-                if d < 18.0 && best.map_or(true, |(_, bd)| d < bd) {
-                    best = Some((vi, d));
+    fn pick_vertex(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), toggle_add: bool) {
+        if let Some(vi) = self.find_picked_vertex(pos, rect, basis) {
+            if toggle_add {
+                if self.sel_all {
+                    self.sel_verts = (0..self.mesh.verts.len()).collect();
+                    self.sel_all = false;
                 }
+                if !self.sel_verts.remove(&vi) {
+                    self.sel_verts.insert(vi);
+                }
+                self.sel_vert = self.sel_verts.iter().next_back().copied();
+                self.status = format!("selected {} vert(s)", self.sel_verts.len());
+            } else {
+                self.sel_all = false;
+                self.sel_verts.clear();
+                self.sel_verts.insert(vi);
+                self.sel_vert = Some(vi);
+                self.status = format!("selected vertex #{vi}");
             }
-        }
-        if let Some((vi, _)) = best {
-            self.sel_all = false;
-            self.sel_vert = Some(vi);
-            self.status = format!("selected vertex #{vi}");
+        } else if !toggle_add {
+            self.clear_selection();
         }
     }
 
@@ -2724,7 +3350,7 @@ impl Modeler {
             for (vi, &v) in self.mesh.verts.iter().enumerate() {
                 if let Some((sp, z)) = self.project(v, rect, &basis) {
                     let (bx, by, bz) = to_buf(sp, z);
-                    let selected = self.sel_all || self.sel_vert == Some(vi);
+                    let selected = self.sel_all || self.sel_verts.contains(&vi) || self.sel_vert == Some(vi);
                     let half = if selected { 2 } else { 1 };
                     let fill = if selected { CYAN() } else { TEXT() };
                     buf.draw_pixel_dot(bx.round() as i32, by.round() as i32, bz, half, fill, border);
@@ -2755,12 +3381,25 @@ impl Modeler {
         );
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
 
-        // Shift+drag marquee box selection overlay.
-        if let Some(FaceSelectDrag::Box { start, cur, .. }) = self.select_drag {
+        // Marquee box selection overlay (Blender Box select).
+        if let Some(SelectDrag::Box { start, cur, add, sub }) = self.select_drag {
             let box_rect = Rect::from_two_pos(start, cur);
             let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
-            painter.rect_filled(box_rect, CornerRadius::ZERO, with_alpha(ACCENT(), 45));
-            painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(stroke_w, ACCENT()), StrokeKind::Inside);
+            let col = if sub { RED() } else if add { GREEN() } else { ACCENT() };
+            painter.rect_filled(box_rect, CornerRadius::ZERO, with_alpha(col, 40));
+            painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(stroke_w, col), StrokeKind::Inside);
+        }
+
+        // Live sculpt / paint-select brush ring.
+        if let Some(hp) = self.last_hover_pos {
+            if self.mode == EditMode::Sculpt {
+                let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.ctrl || i.modifiers.command));
+                let col = if shift { CYAN() } else if ctrl { RED() } else { ACCENT() };
+                painter.circle_stroke(hp, self.sculpt_radius, Stroke::new(1.5_f32, with_alpha(col, 210)));
+                painter.circle_filled(hp, 2.0_f32, col);
+            } else if self.select_tool == SelectTool::Paint && matches!(self.mode, EditMode::Face | EditMode::Vertex) {
+                painter.circle_stroke(hp, 14.0_f32, Stroke::new(1.0_f32, with_alpha(ACCENT(), 190)));
+            }
         }
 
         // Draw 3D axis move gizmo at selection center.
