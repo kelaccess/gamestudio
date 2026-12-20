@@ -1141,14 +1141,10 @@ impl Modeler {
         self.mesh.pick_surface(o, d)
     }
 
-    /// The hit point and normal repeated across every enabled symmetry axis.
+    /// The hit point and normal repeated across every enabled symmetry axis (and combinations).
+    /// A point on a symmetry plane is listed once, so dabs on the seam aren't applied twice.
     fn sym_points(&self, p: Vec3, n: Vec3) -> Vec<(Vec3, Vec3)> {
-        let mut pts = vec![(p, n)];
-        for axis in self.sym_axes() {
-            let mirrored: Vec<(Vec3, Vec3)> = pts.iter().map(|&(p, n)| (mirror_vec(p, axis), mirror_vec(n, axis))).collect();
-            pts.extend(mirrored);
-        }
-        pts
+        sym_images(p, &self.sym_axes()).into_iter().map(|(q, m)| (q, mirror_mask(n, m))).collect()
     }
 
     fn paint_dab(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), erase: bool, soft: bool) {
@@ -2241,16 +2237,18 @@ mod paint_tests {
         });
         m.auto_mirror_x();
         assert_synced(&m);
-        assert_eq!(m.faces.len(), 12);
+        // The -X face lies in the mirror plane and is dropped (it would end up inside the model):
+        // 5 kept faces plus their 5 mirror copies, appended in the same order.
+        assert_eq!(m.faces.len(), 10);
         let at = |fi: usize, x: f32| {
             let (u, v) = m.face_map(fi).unwrap().uv_at(vec3(x, 0.9, 0.5)).unwrap();
             m.face_paint[fi].sample_uv(u, v)
         };
         // Original front face spans x in [0, 1]: left quadrant red; mirrored spans [-1, 0].
         assert_eq!(at(0, 0.1), RED);
-        assert_eq!(at(6, -0.1), RED);
+        assert_eq!(at(5, -0.1), RED);
         assert_eq!(at(0, 0.9), BLUE);
-        assert_eq!(at(6, -0.9), BLUE);
+        assert_eq!(at(5, -0.9), BLUE);
     }
 
     #[test]

@@ -99,7 +99,7 @@ pub fn scene_rel(name: &str) -> String {
     if name == MAIN_SCENE || name.is_empty() {
         "scene.json".into()
     } else {
-        format!("scenes/{name}.json")
+        format!("scenes/{}.json", clean_scene_name(name))
     }
 }
 

@@ -822,7 +822,7 @@ impl Editor {
             }
         }
         if label.starts_with("modeler knife") {
-            if !(self.focus == Panel::Modeler || self.center_modeler) {
+            if !(self.modeler_active()) {
                 self.run(Action::Modeler, ctx, engine);
             }
             self.modeler.knife_test_action(label);
@@ -837,7 +837,7 @@ impl Editor {
             return;
         }
         if let Some(which) = label.strip_prefix("modeler ").and_then(|r| r.strip_suffix(" test")) {
-            if !(self.focus == Panel::Modeler || self.center_modeler) {
+            if !(self.modeler_active()) {
                 self.run(Action::Modeler, ctx, engine);
             }
             if which == "paint save" {
@@ -946,21 +946,21 @@ impl Editor {
             }
             Quit => self.request_quit(engine),
             Undo => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.perform_undo();
                 } else {
                     self.undo(engine);
                 }
             }
             Redo => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.perform_redo();
                 } else {
                     self.redo(engine);
                 }
             }
             Duplicate => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.duplicate_selected();
                 } else if let Some(h) = self.selected {
                     let sh = engine.shared.clone();
@@ -979,7 +979,7 @@ impl Editor {
                 }
             }
             Delete => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.delete_selected();
                 } else if let Some(h) = self.selected.take() {
                     engine.shared.borrow_mut().destroy(h);
@@ -994,7 +994,7 @@ impl Editor {
                 }
             }
             Deselect => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.clear_selection();
                 } else {
                     self.selected = None;
@@ -1126,18 +1126,15 @@ impl Editor {
             Fullscreen => self.fullscreen_toggle = true,
             ToggleFiles => self.show_files = !self.show_files,
             Bevel => {
-                // Ctrl+B: bevel in the 3D modeler, otherwise show / hide the project files.
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.begin_bevel();
-                } else {
-                    self.show_files = !self.show_files;
                 }
             }
             ZoomIn => self.prefs.ui_scale = (self.prefs.ui_scale + 0.1).min(2.5),
             ZoomOut => self.prefs.ui_scale = (self.prefs.ui_scale - 0.1).max(0.6),
             ZoomReset => self.prefs.ui_scale = 1.0,
             AddPyramid => {
-                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                if self.modeler_active() {
                     self.modeler.add_primitive("pyramid");
                 }
             }
@@ -1151,7 +1148,7 @@ impl Editor {
                     AddCapsule => "capsule",
                     _ => "ramp",
                 };
-                if Screen::of(self.focus) == Screen::Modeler || self.center_modeler {
+                if Screen::of(self.focus) == Screen::Modeler || self.modeler_active() {
                     self.modeler.add_primitive(kind);
                     self.toast(format!("added {kind} to model"), GREEN());
                 } else {
@@ -1204,7 +1201,7 @@ impl Editor {
                 }
             }
             Modeler => {
-                if self.focus == Panel::Modeler || self.center_modeler {
+                if self.modeler_active() {
                     self.center_modeler = false;
                     self.set_focus(ctx, engine, Panel::Viewport);
                 } else {
@@ -1275,7 +1272,11 @@ impl Editor {
             if info.scope == Scope::Editor && (typing || game_keys || !self.visible) {
                 continue;
             }
-            if info.action == Action::FocusSelected && (self.focus != Panel::Viewport || self.center_modeler) {
+            if info.action == Action::FocusSelected && (self.focus != Panel::Viewport || self.modeler_active()) {
+                continue;
+            }
+            // Ctrl+B is Bevel inside the 3D modeler and "Show project files" everywhere else.
+            if (info.action == Action::Bevel && !self.modeler_active()) || (info.action == Action::ToggleFiles && self.modeler_active()) {
                 continue;
             }
             if actions::take(ctx, sc) {
@@ -1558,9 +1559,14 @@ impl Editor {
         self.commit_undo(ctx, engine);
     }
 
+    /// The 3D modeler is on screen and owns modeler shortcuts (Ctrl+B bevel, Undo/Redo, Delete ...).
+    fn modeler_active(&self) -> bool {
+        self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler)
+    }
+
     fn top_bar(&mut self, ctx: &egui::Context, engine: &mut Engine) {
         let editing = engine.state == RunState::Editing;
-        let modeler_active = self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler);
+        let modeler_active = self.modeler_active();
         if !modeler_active {
             self.modeler.cancel_knife();
         }

@@ -9,8 +9,10 @@ use std::f32::consts::{PI, TAU};
 
 mod knife;
 mod paint;
+mod symmetry;
 use knife::KnifeState;
 use paint::{FaceTile, PaintState, PaintTool};
+use symmetry::{mirror_mask, sym_images, Mask, SymMap, NO_MASK};
 
 const MAX_UNDO: usize = 32;
 const DEFAULT_MODEL_NAME: &str = "my_model";
@@ -50,15 +52,10 @@ struct SculptStroke {
     brush: SculptBrush,
     invert: bool,
     start_screen: Pos2,
+    /// Grab brush: `(vertex, start position, falloff weight, world units per pixel)`.
     grab_verts: Vec<(usize, Vec3, f32, f32)>,
-}
-
-fn mirror_vec(p: Vec3, axis: usize) -> Vec3 {
-    match axis {
-        0 => vec3(-p.x, p.y, p.z),
-        1 => vec3(p.x, -p.y, p.z),
-        _ => vec3(p.x, p.y, -p.z),
-    }
+    /// Twins for live symmetry, built from the mesh as it was when the stroke started.
+    sym: SymMap,
 }
 
 fn edge_key(a: usize, b: usize) -> (usize, usize) {
@@ -943,23 +940,6 @@ impl EditMesh {
         out
     }
 
-    /// Face whose vertex set is the mirror image of face `fi` across `axis`.
-    fn mirror_face_partner(&self, fi: usize, axis: usize, tol: f32) -> Option<usize> {
-        let f = self.faces.get(fi)?;
-        let mut mapped: Vec<usize> = Vec::with_capacity(f.len());
-        for &vi in f {
-            mapped.push(self.find_mirror_partner(self.verts[vi], axis, tol)?);
-        }
-        mapped.sort_unstable();
-        self.faces.iter().position(|g| {
-            if g.len() != mapped.len() {
-                return false;
-            }
-            let mut s = g.clone();
-            s.sort_unstable();
-            s == mapped
-        })
-    }
 
     /// Chamfers the border of the selected face regions with no depth offset (see `bevel_faces_depth`).
     #[cfg(test)]
@@ -1227,17 +1207,35 @@ impl EditMesh {
         out
     }
 
+    /// Appends a mirror image of the whole model across x = 0. Vertices on the plane are shared
+    /// (the seam is welded) and faces lying in the plane are not doubled.
     fn mirror_x_copy(&mut self) {
-        let v_base = self.verts.len();
-        let orig_verts: Vec<Vec3> = self.verts.iter().map(|v| vec3(-v.x, v.y, v.z)).collect();
-        self.verts.extend(orig_verts);
-        let orig_faces = self.faces.clone();
-        for (fi, mut f) in orig_faces.into_iter().enumerate() {
-            f.reverse();
-            for vi in &mut f {
-                *vi += v_base;
+        let eps = symmetry::tolerance(&self.verts);
+        self.mirror_faces_x(eps);
+    }
+
+    /// Mirrors every face across x = 0 and appends the copies, welding vertices that lie on the
+    /// plane (|x| <= eps). Faces lying entirely in the plane are not copied.
+    fn mirror_faces_x(&mut self, eps: f32) {
+        let n = self.verts.len();
+        let mut map = vec![0usize; n];
+        for i in 0..n {
+            let v = self.verts[i];
+            if v.x.abs() <= eps {
+                self.verts[i].x = 0.0;
+                map[i] = i;
+            } else {
+                map[i] = self.verts.len();
+                self.verts.push(vec3(-v.x, v.y, v.z));
             }
-            self.push_face_mirrored(f, Some(fi));
+        }
+        for fi in 0..self.faces.len() {
+            let f = self.faces[fi].clone();
+            if f.iter().all(|&vi| map[vi] == vi) {
+                continue;
+            }
+            let mirrored: Vec<usize> = f.iter().rev().map(|&vi| map[vi]).collect();
+            self.push_face_mirrored(mirrored, Some(fi));
         }
     }
 
@@ -1333,39 +1331,58 @@ impl EditMesh {
         }
     }
 
+    /// Blender-style Auto Mirror X: cuts the model at x = 0, throws the -X half away, mirrors the
+    /// +X half onto it and welds the seam. Faces crossing the plane are clipped (neighbours share
+    /// the new seam vertex) and faces lying in the plane are dropped (they would end up inside).
     fn auto_mirror_x(&mut self) {
-        let kept: Vec<(Vec<usize>, Option<usize>)> = (0..self.faces.len())
-            .filter(|&fi| self.face_center(fi).x >= -0.001)
-            .map(|fi| (self.faces[fi].clone(), Some(fi)))
-            .collect();
-        if !kept.is_empty() {
-            self.replace_faces_from(kept);
-        }
-        self.prune_unused_verts();
+        let eps = symmetry::tolerance(&self.verts);
         for v in &mut self.verts {
-            if v.x.abs() < 0.05 {
+            if v.x.abs() <= eps {
                 v.x = 0.0;
             }
         }
-        let orig_len = self.verts.len();
-        let mut map = vec![0usize; orig_len];
-        for i in 0..orig_len {
-            let v = self.verts[i];
-            if v.x.abs() < 1e-4 {
-                map[i] = i;
-            } else {
-                map[i] = self.verts.len();
-                self.verts.push(vec3(-v.x, v.y, v.z));
+        let snapshot = self.paint_snapshot();
+        let mut seam: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut kept: Vec<(Vec<usize>, Option<usize>)> = Vec::new();
+        for fi in 0..self.faces.len() {
+            let f = self.faces[fi].clone();
+            let xs: Vec<f32> = f.iter().map(|&vi| self.verts[vi].x).collect();
+            if xs.iter().all(|&x| x <= 0.0) {
+                continue;
+            }
+            if xs.iter().all(|&x| x >= 0.0) {
+                kept.push((f, Some(fi)));
+                continue;
+            }
+            let mut poly = Vec::with_capacity(f.len() + 2);
+            for k in 0..f.len() {
+                let (a, b) = (f[k], f[(k + 1) % f.len()]);
+                let (xa, xb) = (xs[k], xs[(k + 1) % f.len()]);
+                if xa >= 0.0 {
+                    poly.push(a);
+                }
+                if (xa > 0.0 && xb < 0.0) || (xa < 0.0 && xb > 0.0) {
+                    let verts = &mut self.verts;
+                    let cut = *seam.entry(edge_key(a, b)).or_insert_with(|| {
+                        let t = xa / (xa - xb);
+                        let mut p = verts[a].lerp(verts[b], t);
+                        p.x = 0.0;
+                        verts.push(p);
+                        verts.len() - 1
+                    });
+                    poly.push(cut);
+                }
+            }
+            if poly.len() >= 3 {
+                kept.push((poly, Some(fi)));
             }
         }
-        let orig_faces = self.faces.clone();
-        for (fi, mut f) in orig_faces.into_iter().enumerate() {
-            f.reverse();
-            for vi in &mut f {
-                *vi = map[*vi];
-            }
-            self.push_face_mirrored(f, Some(fi));
+        if kept.is_empty() {
+            return;
         }
+        self.replace_faces_resampled(&snapshot, kept);
+        self.prune_unused_verts();
+        self.mirror_faces_x(0.0);
     }
 
     fn merge_by_distance(&mut self, eps: f32) -> usize {
@@ -1405,17 +1422,6 @@ impl EditMesh {
         }
     }
 
-    fn find_mirror_partner(&self, orig_pos: Vec3, axis: usize, tol: f32) -> Option<usize> {
-        let target = mirror_vec(orig_pos, axis);
-        let mut best: Option<(usize, f32)> = None;
-        for (vi, &v) in self.verts.iter().enumerate() {
-            let d = v.distance(target);
-            if d < tol && best.map_or(true, |(_, bd)| d < bd) {
-                best = Some((vi, d));
-            }
-        }
-        best.map(|(vi, _)| vi)
-    }
 
     fn rotate_y_90(&mut self) {
         for v in &mut self.verts {
@@ -1604,7 +1610,8 @@ pub struct Modeler {
     sculpt_strength: f32,
     sculpt_stroke: Option<SculptStroke>,
     paint: PaintState,
-    gizmo_mirror_pairs: Vec<(usize, usize, usize)>,
+    /// Twins of the vertices being dragged by the gizmo (built when the drag starts).
+    gizmo_sym: Option<SymMap>,
     last_hover_pos: Option<Pos2>,
     pub sensitivity: f32,
     extrude_dist: f32,
@@ -1613,7 +1620,8 @@ pub struct Modeler {
     /// Normal offset of the inner ring on flat regions, as a multiple of the width (1.0 = 45 degrees).
     bevel_depth: f32,
     bevel: Option<BevelState>,
-    field_mirror: Vec<(usize, usize)>,
+    /// Twins of the vertex being edited in the X/Y/Z fields (built when the edit starts).
+    field_sym: Option<SymMap>,
     swallow_click: bool,
     yaw: f32,
     pitch: f32,
@@ -1655,7 +1663,7 @@ impl Default for Modeler {
             sculpt_strength: 0.35,
             sculpt_stroke: None,
             paint: PaintState::default(),
-            gizmo_mirror_pairs: Vec::new(),
+            gizmo_sym: None,
             last_hover_pos: None,
             sensitivity: 1.0,
             extrude_dist: 0.4,
@@ -1663,7 +1671,7 @@ impl Default for Modeler {
             bevel_width: 0.1,
             bevel_depth: 1.0,
             bevel: None,
-            field_mirror: Vec::new(),
+            field_sym: None,
             swallow_click: false,
             yaw: 0.72,
             pitch: 0.48,
@@ -1809,48 +1817,23 @@ impl Modeler {
             .collect()
     }
 
-    /// Adds the mirror partner of every vertex across each enabled symmetry axis.
+    /// Twin map of the current mesh for the enabled symmetry axes.
+    fn sym_map(&self) -> SymMap {
+        SymMap::build(&self.mesh.verts, &self.sym_axes())
+    }
+
+    /// `verts` plus their twins across every enabled symmetry axis (and combinations).
     fn expand_verts_sym(&self, verts: &[usize]) -> Vec<usize> {
-        let mut set: BTreeSet<usize> = verts.iter().copied().collect();
-        for axis in self.sym_axes() {
-            let current: Vec<usize> = set.iter().copied().collect();
-            for vi in current {
-                if let Some(p) = self.mesh.find_mirror_partner(self.mesh.verts[vi], axis, 0.03) {
-                    set.insert(p);
-                }
-            }
-        }
-        set.into_iter().collect()
+        self.sym_map().expand(verts)
     }
 
-    /// Adds the mirrored twin of every face across each enabled symmetry axis.
+    /// `faces` plus their mirrored twins across every enabled symmetry axis (and combinations).
     fn expand_faces_sym(&self, faces: &[usize]) -> Vec<usize> {
-        let mut set: BTreeSet<usize> = faces.iter().copied().collect();
-        for axis in self.sym_axes() {
-            let current: Vec<usize> = set.iter().copied().collect();
-            for fi in current {
-                if let Some(p) = self.mesh.mirror_face_partner(fi, axis, 0.03) {
-                    set.insert(p);
-                }
-            }
+        let map = self.sym_map();
+        if map.is_empty() {
+            return faces.to_vec();
         }
-        set.into_iter().collect()
-    }
-
-    /// `(partner_vertex, axis)` for every enabled symmetry axis that has a mirror twin of `vi`.
-    fn mirror_partners_of(&self, vi: usize) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        if vi >= self.mesh.verts.len() {
-            return out;
-        }
-        for axis in self.sym_axes() {
-            if let Some(p) = self.mesh.find_mirror_partner(self.mesh.verts[vi], axis, 0.08) {
-                if p != vi {
-                    out.push((p, axis));
-                }
-            }
-        }
-        out
+        map.expand_faces(&self.mesh.faces, faces)
     }
 
     fn set_face_selection(&mut self, faces: Vec<usize>, add: bool) {
@@ -3664,22 +3647,20 @@ impl Modeler {
             if any_started && !self.drag_undo_pushed {
                 self.push_undo();
                 self.drag_undo_pushed = true;
-                self.field_mirror = self.mirror_partners_of(vi);
+                self.field_sym = Some(self.sym_map());
             }
             if changed {
                 if !self.drag_undo_pushed && !any_dragging {
                     self.push_undo();
                 }
-                let pairs = if self.drag_undo_pushed {
-                    self.field_mirror.clone()
-                } else {
-                    self.mirror_partners_of(vi)
+                let map = match self.field_sym.take() {
+                    Some(m) if self.drag_undo_pushed => m,
+                    _ => self.sym_map(),
                 };
                 self.mesh.verts[vi] = v;
-                for (partner, axis) in pairs {
-                    if partner != vi && partner < self.mesh.verts.len() {
-                        self.mesh.verts[partner] = mirror_vec(v, axis);
-                    }
+                map.enforce(&mut self.mesh.verts, &HashSet::from([vi]));
+                if self.drag_undo_pushed {
+                    self.field_sym = Some(map);
                 }
             }
             if !any_dragging {
@@ -4054,23 +4035,10 @@ impl Modeler {
                     self.push_undo();
                     let brush = if shift { SculptBrush::Smooth } else { self.sculpt_brush };
                     let grab_verts = if brush == SculptBrush::Grab {
-                        let r = self.sculpt_radius.max(8.0);
                         let focal = rect.width().min(rect.height()) * 0.95;
-                        self.mesh
-                            .verts
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(vi, &v)| {
-                                let (sp, z) = self.project(v, rect, &basis)?;
-                                let d = sp.distance(press_pos);
-                                if d <= r {
-                                    let w = 0.5 * (1.0 + (PI * (d / r)).cos());
-                                    let wpp = z / focal.max(1.0);
-                                    Some((vi, v, w, wpp))
-                                } else {
-                                    None
-                                }
-                            })
+                        self.brush_targets(press_pos, rect, &basis)
+                            .into_iter()
+                            .map(|(vi, w, z)| (vi, self.mesh.verts[vi], w, z / focal.max(1.0)))
                             .collect()
                     } else {
                         Vec::new()
@@ -4080,6 +4048,7 @@ impl Modeler {
                         invert: ctrl,
                         start_screen: press_pos,
                         grab_verts,
+                        sym: self.sym_map(),
                     });
                     if brush != SculptBrush::Grab {
                         self.apply_sculpt_step(press_pos, rect, &basis);
@@ -4109,19 +4078,7 @@ impl Modeler {
                     if !vert_indices.is_empty() {
                         let start_center = self.selection_center().unwrap_or(Vec3::ZERO);
                         self.push_undo();
-                        let sel_set: HashSet<usize> = vert_indices.iter().copied().collect();
-                        self.gizmo_mirror_pairs.clear();
-                        for (enabled, m_axis) in [(self.sym_x, 0usize), (self.sym_y, 1), (self.sym_z, 2)] {
-                            if enabled {
-                                for &vi in &vert_indices {
-                                    if let Some(partner) = self.mesh.find_mirror_partner(self.mesh.verts[vi], m_axis, 0.08) {
-                                        if partner != vi && !sel_set.contains(&partner) {
-                                            self.gizmo_mirror_pairs.push((vi, partner, m_axis));
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        self.gizmo_sym = Some(self.sym_map());
                         self.gizmo_start_verts = vert_indices
                             .into_iter()
                             .map(|vi| (vi, self.mesh.verts[vi]))
@@ -4282,10 +4239,9 @@ impl Modeler {
                             self.mesh.verts[vi] = start_p + axis_vec * amount;
                         }
                     }
-                    for &(src, dst, m_axis) in &self.gizmo_mirror_pairs {
-                        if src < self.mesh.verts.len() && dst < self.mesh.verts.len() {
-                            self.mesh.verts[dst] = mirror_vec(self.mesh.verts[src], m_axis);
-                        }
+                    if let Some(map) = &self.gizmo_sym {
+                        let moved: HashSet<usize> = self.gizmo_start_verts.iter().map(|&(vi, _)| vi).collect();
+                        map.enforce(&mut self.mesh.verts, &moved);
                     }
                     let axis_name = match drag.axis {
                         0 => "X",
@@ -4298,6 +4254,7 @@ impl Modeler {
             } else {
                 self.gizmo_drag = None;
                 self.gizmo_start_verts.clear();
+                self.gizmo_sym = None;
             }
         }
 
@@ -4365,102 +4322,73 @@ impl Modeler {
         best_hit.or(best_center).map(|(fi, _)| fi)
     }
 
+    /// Vertices under the sculpt brush at `pos`: `(vertex, cosine falloff weight, view depth)`.
+    /// Only vertices facing the camera are hit (all of them in X-Ray), so a stroke on the front of
+    /// a model never deforms its back.
+    fn brush_targets(&self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Vec<(usize, f32, f32)> {
+        let r = self.sculpt_radius.max(8.0);
+        let cam = basis.0;
+        let vnorms = self.mesh.vertex_normals();
+        self.mesh
+            .verts
+            .iter()
+            .enumerate()
+            .filter(|&(vi, &v)| self.xray || vnorms[vi].dot(cam - v) > 0.0)
+            .filter_map(|(vi, &v)| {
+                let (sp, z) = self.project(v, rect, basis)?;
+                let d = sp.distance(pos);
+                (d <= r).then(|| (vi, 0.5 * (1.0 + (PI * (d / r)).cos()), z))
+            })
+            .collect()
+    }
+
     fn apply_sculpt_step(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
         let Some(stroke) = self.sculpt_stroke.as_ref() else { return };
-        let brush = stroke.brush;
-        let invert = stroke.invert;
-        let start_screen = stroke.start_screen;
-        let r = self.sculpt_radius.max(8.0);
         let strength = self.sculpt_strength.clamp(0.05, 1.0);
-        let sign = if invert { -1.0_f32 } else { 1.0_f32 };
-        let mut modified: Vec<(usize, Vec3)> = Vec::new();
-        let mut touched_set: HashSet<usize> = HashSet::new();
+        let sign = if stroke.invert { -1.0_f32 } else { 1.0_f32 };
+        let mut touched: HashSet<usize> = HashSet::new();
 
-        match brush {
+        match stroke.brush {
             SculptBrush::Grab => {
                 let (_, _, right, up) = *basis;
-                let ds = pos - start_screen;
+                let ds = pos - stroke.start_screen;
                 for &(vi, start_p, w, wpp) in &stroke.grab_verts {
                     if vi < self.mesh.verts.len() {
-                        let old = self.mesh.verts[vi];
                         let offset = (right * ds.x - up * ds.y) * (wpp * w * (0.6 + strength * 0.6));
                         self.mesh.verts[vi] = start_p + offset;
-                        modified.push((vi, old));
-                        touched_set.insert(vi);
+                        touched.insert(vi);
                     }
                 }
             }
             SculptBrush::Smooth => {
-                let mut inside = Vec::new();
-                for (vi, &v) in self.mesh.verts.iter().enumerate() {
-                    if let Some((sp, _)) = self.project(v, rect, basis) {
-                        if sp.distance(pos) <= r {
-                            inside.push(vi);
-                            modified.push((vi, v));
-                            touched_set.insert(vi);
-                        }
-                    }
-                }
-                if !inside.is_empty() {
-                    self.mesh.smooth_verts(&inside, (strength * 0.5).clamp(0.02, 0.5));
-                }
+                let inside: Vec<usize> = self.brush_targets(pos, rect, basis).into_iter().map(|(vi, ..)| vi).collect();
+                self.mesh.smooth_verts(&inside, (strength * 0.5).clamp(0.02, 0.5));
+                touched.extend(inside);
             }
-            SculptBrush::Draw | SculptBrush::Inflate | SculptBrush::Flatten | SculptBrush::Pinch => {
+            brush @ (SculptBrush::Draw | SculptBrush::Inflate | SculptBrush::Flatten | SculptBrush::Pinch) => {
+                let hits = self.brush_targets(pos, rect, basis);
                 let vnorms = self.mesh.vertex_normals();
-                let mut hits: Vec<(usize, f32)> = Vec::new();
-                let mut avg_p = Vec3::ZERO;
-                let mut avg_n = Vec3::ZERO;
-                let mut w_sum = 0.0_f32;
-                for (vi, &v) in self.mesh.verts.iter().enumerate() {
-                    if let Some((sp, _)) = self.project(v, rect, basis) {
-                        let d = sp.distance(pos);
-                        if d <= r {
-                            let w = 0.5 * (1.0 + (PI * (d / r)).cos());
-                            hits.push((vi, w));
-                            avg_p += v * w;
-                            avg_n += vnorms[vi] * w;
-                            w_sum += w;
-                        }
-                    }
-                }
+                let w_sum: f32 = hits.iter().map(|h| h.1).sum();
                 if w_sum > 1e-4 {
-                    avg_p /= w_sum;
-                    avg_n = avg_n.normalize_or(Vec3::Y);
+                    let avg_p = hits.iter().fold(Vec3::ZERO, |a, &(vi, w, _)| a + self.mesh.verts[vi] * w) / w_sum;
+                    let avg_n = hits.iter().fold(Vec3::ZERO, |a, &(vi, w, _)| a + vnorms[vi] * w).normalize_or(Vec3::Y);
                     let step = self.dist * 0.025 * strength;
-                    for (vi, w) in hits {
+                    for (vi, w, _) in hits {
                         let old = self.mesh.verts[vi];
-                        let next = match brush {
+                        self.mesh.verts[vi] = match brush {
                             SculptBrush::Draw => old + avg_n * (step * w * sign),
                             SculptBrush::Inflate => old + vnorms[vi] * (step * w * sign),
-                            SculptBrush::Flatten => {
-                                let plane_d = (old - avg_p).dot(avg_n);
-                                old - avg_n * (plane_d * (strength * 0.35 * w))
-                            }
-                            SculptBrush::Pinch => {
-                                let dir = avg_p - old;
-                                old + dir * (strength * 0.2 * w * sign)
-                            }
-                            _ => old,
+                            SculptBrush::Flatten => old - avg_n * ((old - avg_p).dot(avg_n) * strength * 0.35 * w),
+                            _ => old + (avg_p - old) * (strength * 0.2 * w * sign),
                         };
-                        self.mesh.verts[vi] = next;
-                        modified.push((vi, old));
-                        touched_set.insert(vi);
+                        touched.insert(vi);
                     }
                 }
             }
         }
 
-        // Apply live symmetry across enabled axes.
-        for (enabled, m_axis) in [(self.sym_x, 0usize), (self.sym_y, 1), (self.sym_z, 2)] {
-            if enabled {
-                for &(vi, old_pos) in &modified {
-                    if let Some(partner) = self.mesh.find_mirror_partner(old_pos, m_axis, 0.08) {
-                        if partner != vi && !touched_set.contains(&partner) {
-                            self.mesh.verts[partner] = mirror_vec(self.mesh.verts[vi], m_axis);
-                        }
-                    }
-                }
-            }
+        if let Some(stroke) = self.sculpt_stroke.as_ref() {
+            stroke.sym.enforce(&mut self.mesh.verts, &touched);
         }
     }
 
@@ -5531,12 +5459,52 @@ mod tests {
     }
 
     #[test]
-    fn mirror_face_partner_finds_twin() {
+    fn mirror_twin_faces_are_found_on_a_subdivided_cube() {
         let mut m = EditMesh::cube();
         m.subdivide_all();
         let fi = (0..m.faces.len()).find(|&i| m.face_center(i).x > 0.1 && m.face_normal(i).z > 0.9).unwrap();
-        let twin = m.mirror_face_partner(fi, 0, 0.01).unwrap();
-        assert_ne!(twin, fi);
+        let both = SymMap::build(&m.verts, &[0]).expand_faces(&m.faces, &[fi]);
+        assert_eq!(both.len(), 2);
+        let twin = both.into_iter().find(|&t| t != fi).unwrap();
         assert!((m.face_center(twin).x + m.face_center(fi).x).abs() < 1e-4);
+    }
+
+    fn is_x_symmetric(m: &EditMesh) -> bool {
+        m.verts.iter().all(|v| m.verts.iter().any(|w| w.distance(vec3(-v.x, v.y, v.z)) < 1e-4))
+    }
+
+    #[test]
+    fn auto_mirror_clips_faces_that_cross_the_plane() {
+        // A cube shifted to x in [-0.2, 0.8]: four faces straddle x = 0.
+        let mut m = EditMesh::box_at(vec3(0.3, 0.5, 0.0), Vec3::splat(1.0));
+        m.auto_mirror_x();
+        assert!(m.verts.iter().all(|v| v.x.abs() <= 0.8 + 1e-5), "no stray geometry past the mirror of +X");
+        assert!(is_x_symmetric(&m));
+        assert!(validate_mesh(&m).boundary.is_empty(), "the result is closed");
+        assert_clean(&m, "auto mirror (straddling cube)");
+        assert_eq!(m.face_paint.len(), m.faces.len());
+    }
+
+    #[test]
+    fn auto_mirror_drops_faces_lying_in_the_plane_and_keeps_tiny_detail() {
+        // Half box x in [0, 0.01]: its -X face lies in the plane and must not survive.
+        let mut m = EditMesh::box_at(vec3(0.005, 0.5, 0.0), vec3(0.01, 1.0, 1.0));
+        m.auto_mirror_x();
+        assert!(is_x_symmetric(&m));
+        assert!((0..m.faces.len()).all(|fi| m.face_normal(fi).x.abs() < 0.9 || m.face_center(fi).x.abs() > 1e-6));
+        assert!(m.verts.iter().any(|v| (v.x - 0.01).abs() < 1e-6), "detail 0.01 from the plane is kept, not snapped flat");
+        assert!(validate_mesh(&m).boundary.is_empty());
+        assert_clean(&m, "auto mirror (thin half box)");
+    }
+
+    #[test]
+    fn mirror_copy_welds_the_seam() {
+        // Half box x in [0, 1] whose -X face lies in the plane.
+        let mut m = EditMesh::box_at(vec3(0.5, 0.5, 0.0), Vec3::splat(1.0));
+        let verts_before = m.verts.len();
+        m.mirror_x_copy();
+        assert_eq!(m.verts.len(), verts_before + 4, "the 4 seam vertices are shared, not duplicated");
+        assert_eq!(m.faces.len(), 11, "the in-plane face is not copied");
+        assert!(is_x_symmetric(&m));
     }
 }

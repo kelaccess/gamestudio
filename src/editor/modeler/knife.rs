@@ -75,27 +75,6 @@ impl KnifeOutcome {
     }
 }
 
-type KMask = [bool; 3];
-const NO_MASK: KMask = [false; 3];
-
-fn mirror_mask(p: Vec3, mask: KMask) -> Vec3 {
-    (0..3).filter(|&a| mask[a]).fold(p, |q, a| mirror_vec(q, a))
-}
-
-/// Every non-empty combination of the enabled symmetry axes.
-fn knife_masks(axes: &[usize]) -> Vec<KMask> {
-    let axes: Vec<usize> = axes.iter().copied().filter(|&a| a < 3).collect();
-    (1..(1usize << axes.len()))
-        .map(|bits| {
-            let mut m = NO_MASK;
-            for (i, &a) in axes.iter().enumerate() {
-                m[a] = bits & (1 << i) != 0;
-            }
-            m
-        })
-        .collect()
-}
-
 fn same_path(a: &[Vec3], b: &[Vec3]) -> bool {
     let close = |x: &Vec3, y: &Vec3| x.distance(*y) < 1e-4;
     a.len() == b.len() && (a.iter().zip(b).all(|(x, y)| close(x, y)) || a.iter().zip(b.iter().rev()).all(|(x, y)| close(x, y)))
@@ -275,7 +254,7 @@ impl EditMesh {
     /// True when point `mid` of face `fi` is visible: it faces the view point and no other face lies
     /// between. For a mirrored pass (`mask`) the point is mapped back to the source side first, so a
     /// mirrored crossing is cut exactly when its source crossing was.
-    fn knife_visible(&self, fi: usize, mid: Vec3, view: Vec3, mask: KMask) -> bool {
+    fn knife_visible(&self, fi: usize, mid: Vec3, view: Vec3, mask: Mask) -> bool {
         let q = mirror_mask(mid, mask);
         let n = mirror_mask(self.face_normal(fi), mask);
         let to = view - q;
@@ -349,7 +328,7 @@ impl EditMesh {
     pub(super) fn knife_cut(&mut self, cam_pos: Vec3, clicks: &[KnifeClick], sym_axes: &[usize]) -> KnifeOutcome {
         let mut out = self.knife_pass(cam_pos, cam_pos, NO_MASK, clicks);
         let mut done: Vec<Vec<Vec3>> = vec![clicks.iter().map(|c| c.pos).collect()];
-        for mask in knife_masks(sym_axes) {
+        for mask in symmetry::masks(sym_axes) {
             let path: Vec<Vec3> = clicks.iter().map(|c| mirror_mask(c.pos, mask)).collect();
             if done.iter().any(|d| same_path(d, &path)) {
                 continue;
@@ -367,7 +346,7 @@ impl EditMesh {
 
     /// One cut: per segment the cutting plane passes through `plane_cam` and the two points; a face
     /// is cut where the crossing is visible from `view_cam` (seen through the mirror `mask`).
-    fn knife_pass(&mut self, plane_cam: Vec3, view_cam: Vec3, mask: KMask, clicks: &[KnifeClick]) -> KnifeOutcome {
+    fn knife_pass(&mut self, plane_cam: Vec3, view_cam: Vec3, mask: Mask, clicks: &[KnifeClick]) -> KnifeOutcome {
         let mut out = KnifeOutcome::default();
         let nv = self.verts.len();
         let mut clicks: Vec<KnifeClick> = clicks.to_vec();
@@ -848,7 +827,7 @@ impl Modeler {
             painter.line_segment([last, hp], Stroke::new(1.5_f32, with_alpha(line_col, 170)));
         }
         let hover_pos = st.hover.map(|h| h.pos);
-        for mask in knife_masks(&self.sym_axes()) {
+        for mask in symmetry::masks(&self.sym_axes()) {
             let mut path: Vec<Vec3> = st.points.iter().map(|p| mirror_mask(p.pos, mask)).collect();
             let n = path.len();
             if let Some(h) = hover_pos.filter(|_| n > 0) {

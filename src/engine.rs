@@ -438,6 +438,7 @@ impl Engine {
                 String::new()
             }
         };
+        script::arm_watchdog(&lua);
         let r = lua
             .load(src)
             .set_name(format!("@{}", self.config.main))
@@ -478,6 +479,7 @@ impl Engine {
         if run {
             if let Some(lua) = self.lua.take() {
                 let t0 = Instant::now();
+                script::arm_watchdog(&lua);
                 {
                     let mut st = self.shared.borrow_mut();
                     st.time += dt as f64;
@@ -520,6 +522,7 @@ impl Engine {
         self.shared.borrow_mut().hud.clear();
         if self.is_running() && self.state != RunState::Error {
             if let Some(lua) = self.lua.take() {
+                script::arm_watchdog(&lua);
                 let r = call_global(&lua, "draw", ()).and_then(|_| script::call_objects(&lua, "draw", None));
                 self.lua = Some(lua);
                 if let Err(e) = r {
@@ -617,6 +620,7 @@ impl Engine {
             self.shared.borrow_mut().console.warn("start the game to run Lua");
             return;
         };
+        script::arm_watchdog(&lua);
         let r = lua.load(code).set_name("=console").exec().and_then(|_| script::attach_pending(&lua));
         self.lua = Some(lua);
         if let Err(e) = r {
