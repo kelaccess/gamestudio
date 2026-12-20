@@ -1,0 +1,58 @@
+-- @name Platformer player
+-- @category Movement
+-- @about Side-view runner: A/D or arrows to run, Space to jump, with coyote time and jump buffering.
+-- @needs a character body (Inspector > Physics, kind "character")
+--
+-- How to use: attach to your player object. It runs left and right along X and
+-- stays on its starting Z line, like a classic 2D platformer. Pair it with the
+-- side-scroller camera. Change the settings below.
+
+local PlatformerPlayer = {}
+
+-- settings (change these)
+PlatformerPlayer.speed = 7          -- running speed
+PlatformerPlayer.acceleration = 40  -- how fast it reaches full speed (higher = snappier)
+PlatformerPlayer.jumpPower = 10     -- upward speed of a jump
+PlatformerPlayer.coyoteTime = 0.12  -- seconds you can still jump after running off a ledge
+PlatformerPlayer.jumpBuffer = 0.12  -- seconds a jump press is remembered before landing
+PlatformerPlayer.shortHop = 0.5     -- releasing jump early cuts the jump to this fraction
+
+function PlatformerPlayer:init()
+  self.lineZ = self.z
+  self.coyote = 0
+  self.buffer = 0
+end
+
+function PlatformerPlayer:update(dt)
+  local vx, vy = self:vel()
+  local mx = move()
+
+  -- run with smooth acceleration
+  vx = approach(vx, mx * self.speed, self.acceleration * dt)
+  if mx > 0.1 then self.ry = -90 elseif mx < -0.1 then self.ry = 90 end
+
+  -- coyote time: count down after leaving the ground
+  if self:grounded() then self.coyote = self.coyoteTime else self.coyote = self.coyote - dt end
+
+  -- jump buffer: remember the press for a short moment
+  if btnp("a") then self.buffer = self.jumpBuffer else self.buffer = self.buffer - dt end
+
+  if self.buffer > 0 and self.coyote > 0 then
+    vy = self.jumpPower
+    self.buffer, self.coyote = 0, 0
+    self.jumping = true
+    synth("jump")
+  end
+
+  -- let go of jump early for a smaller hop
+  if self.jumping and not btn("a") and vy > 0 then
+    vy = vy * self.shortHop
+    self.jumping = false
+  end
+  if vy <= 0 then self.jumping = false end
+
+  self:setVel(vx, vy, 0)
+  if math.abs(self.z - self.lineZ) > 0.01 then self.z = self.lineZ end
+end
+
+return PlatformerPlayer
