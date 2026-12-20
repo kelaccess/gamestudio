@@ -88,7 +88,11 @@ pub struct CodeEditor {
     pub want_focus: bool,
     pub has_focus: bool,
     pub line_col: (usize, usize),
+    pub open_manual_req: Option<String>,
     hl_cache: Option<(u64, f32, LayoutJob)>,
+    diag_cache: Option<(u64, String, Option<super::lua_assist::Diag>)>,
+    suggest_sel: usize,
+    suggest_dismissed: Option<(usize, usize)>,
 }
 
 const KEYWORDS: &[&str] = &[
@@ -213,6 +217,35 @@ fn char_to_byte(s: &str, ci: usize) -> usize {
     s.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(s.len())
 }
 
+fn symbol_at_char(s: &str, ci: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.is_empty() {
+        return String::new();
+    }
+    let idx = ci.min(chars.len().saturating_sub(1));
+    let is_id = |c: char| c.is_alphanumeric() || c == '_';
+    if !is_id(chars[idx]) {
+        return String::new();
+    }
+    let mut start = idx;
+    while start > 0 && is_id(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < chars.len() && is_id(chars[end]) {
+        end += 1;
+    }
+    let word: String = chars[start..end].iter().collect();
+    // Preserve `cam.` prefix so Ctrl+Click on `cam.lookAt` finds the right manual entry.
+    if start >= 4 && chars[start - 1] == '.' {
+        let prev: String = chars[start - 4..start - 1].iter().collect();
+        if prev == "cam" {
+            return format!("cam.{word}");
+        }
+    }
+    word
+}
+
 fn line_start_char(s: &str, line: usize) -> usize {
     if line <= 1 {
         return 0;
@@ -245,7 +278,11 @@ impl CodeEditor {
             want_focus: false,
             has_focus: false,
             line_col: (1, 1),
+            open_manual_req: None,
             hl_cache: None,
+            diag_cache: None,
+            suggest_sel: 0,
+            suggest_dismissed: None,
         }
     }
 
@@ -455,17 +492,46 @@ impl CodeEditor {
             self.goto_line(&path, l);
         }
 
-        // ---- error banner for this file
+        // ---- error banner for this file (runtime error first, then live Lua check)
         let tab_path = self.tabs[self.active].path.clone();
+        let is_lua = tab_path.ends_with(".lua");
         let err_here = error.filter(|e| {
             let f = e.file.trim_start_matches("./");
             !f.is_empty() && (f == tab_path || tab_path.ends_with(f))
         });
+        let live_diag = if is_lua && err_here.is_none() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&self.tabs[self.active].text, &mut h);
+            let key = std::hash::Hasher::finish(&h);
+            let cached = match &self.diag_cache {
+                Some((k, p, d)) if *k == key && p == &tab_path => d.clone(),
+                _ => {
+                    let d = super::lua_assist::check_lua(&self.tabs[self.active].text);
+                    self.diag_cache = Some((key, tab_path.clone(), d.clone()));
+                    d
+                }
+            };
+            cached
+        } else {
+            None
+        };
+        let diag_line = err_here.map(|e| e.line).or_else(|| live_diag.as_ref().map(|d| d.line));
+        let diag_is_warn = err_here.is_none() && live_diag.as_ref().is_some_and(|d| d.is_warning);
         if let Some(e) = err_here {
             let first = e.msg.lines().next().unwrap_or("");
             egui::Frame::new().fill(Color32::from_rgb(70, 40, 46)).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(egui::RichText::new(format!("line {}: {}", e.line, first)).color(RED()).monospace());
+            });
+        } else if let Some(d) = &live_diag {
+            let (bg, fg, tag) = if d.is_warning {
+                (Color32::from_rgb(66, 56, 32), YELLOW(), "hint")
+            } else {
+                (Color32::from_rgb(70, 40, 46), RED(), "error")
+            };
+            egui::Frame::new().fill(bg).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new(format!("line {} ({tag}): {}", d.line, d.message)).color(fg).monospace());
             });
         }
 
@@ -473,11 +539,48 @@ impl CodeEditor {
         let font_size = self.font_size;
         let smooth = self.smooth_caret;
         let cstyle = self.cursor;
-        let CodeEditor { tabs, active, caret, hl_cache, pending_cursor, scroll_to_caret, want_focus, line_col, .. } = self;
+        let CodeEditor { tabs, active, caret, hl_cache, pending_cursor, scroll_to_caret, want_focus, line_col, suggest_sel, suggest_dismissed, open_manual_req, .. } = self;
         let tab = &mut tabs[*active];
         let id = tab.id();
         if let Some((a, b)) = pending_cursor.take() {
             Self::set_cursor(&ctx, id, a, b);
+        }
+        // ---- context-aware autocomplete (keys handled before TextEdit consumes them)
+        let mut accept_suggest: Option<(usize, usize, String)> = None;
+        let active_suggest = if is_lua && ctx.memory(|m| m.has_focus(id)) {
+            let ci = Self::cursor_of(&ctx, id).map(|r| r.primary.index).unwrap_or(0);
+            let cur_len = tab.text.chars().count();
+            if *suggest_dismissed == Some((ci, cur_len)) {
+                None
+            } else {
+                *suggest_dismissed = None;
+                let res = super::lua_assist::suggest(&tab.text, ci);
+                res.map(|r| (ci, cur_len, r))
+            }
+        } else {
+            None
+        };
+        if let Some((ci, cur_len, ref res)) = active_suggest {
+            if *suggest_sel >= res.items.len() {
+                *suggest_sel = 0;
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                *suggest_dismissed = Some((ci, cur_len));
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                *suggest_sel = (*suggest_sel + 1) % res.items.len();
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                *suggest_sel = (*suggest_sel + res.items.len() - 1) % res.items.len();
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+                accept_suggest = Some((res.replace_start_char, ci, res.items[*suggest_sel].insert.clone()));
+            }
+        }
+        if let Some((start_c, end_c, insert)) = accept_suggest.take() {
+            let sb = char_to_byte(&tab.text, start_c);
+            let eb = char_to_byte(&tab.text, end_c);
+            tab.text.replace_range(sb..eb, &insert);
+            let new_c = start_c + insert.chars().count();
+            Self::set_cursor(&ctx, id, new_c, new_c);
+            *suggest_sel = 0;
         }
         let old_len = tab.text.chars().count();
         let mut has_focus = false;
@@ -525,6 +628,30 @@ impl CodeEditor {
                 let galley = &out.galley;
                 let gpos = out.galley_pos;
 
+                // ---- Ctrl+Click symbol lookup (opens the built-in Manual)
+                if ctx.input(|i| i.modifiers.ctrl) {
+                    if let Some(hpos) = ctx.input(|i| i.pointer.hover_pos()) {
+                        let grect = Rect::from_min_size(gpos, galley.size());
+                        if grect.contains(hpos) {
+                            let cc = galley.cursor_from_pos(hpos - gpos).ccursor.index;
+                            let word = symbol_at_char(&tab.text, cc);
+                            if !word.is_empty() && super::manual::has_symbol(&word) {
+                                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                let tp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("manual_link_tip")));
+                                let msg = format!("Ctrl+Click: manual for '{word}'");
+                                let g = tp.layout_no_wrap(msg, ui_font(11.5), TEXT());
+                                let r = Rect::from_min_size(hpos + egui::vec2(12.0, 14.0), g.size() + egui::vec2(10.0, 4.0));
+                                tp.rect_filled(r, 0.0, PANEL());
+                                tp.rect_stroke(r, 0.0, egui::Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
+                                tp.galley(r.min + egui::vec2(5.0, 2.0), g, TEXT());
+                                if ctx.input(|i| i.pointer.primary_clicked()) {
+                                    *open_manual_req = Some(word);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // gutter numbers + current/error line bands
                 let cursor_ci = out.cursor_range.map(|r| r.primary.ccursor.index);
                 let mut cur_line = 1;
@@ -541,11 +668,16 @@ impl CodeEditor {
                 for row in &galley.rows {
                     let r = row.rect.translate(gpos.to_vec2());
                     if new_line {
-                        let is_err = err_here.is_some_and(|e| e.line == line);
+                        let is_err = diag_line == Some(line);
                         let is_cur = has_focus && line == cur_line;
                         let band = Rect::from_x_y_ranges(gutter.left()..=full_w, r.y_range());
                         if is_err {
-                            bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(224, 108, 117, 40)));
+                            let col = if diag_is_warn {
+                                Color32::from_rgba_unmultiplied(230, 195, 80, 36)
+                            } else {
+                                Color32::from_rgba_unmultiplied(224, 108, 117, 40)
+                            };
+                            bands.push(egui::Shape::rect_filled(band, 0.0, col));
                         } else if is_cur && !(smooth && caret.init) {
                             bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
                         }
@@ -555,7 +687,7 @@ impl CodeEditor {
                             line.to_string(),
                             mono_font(font_size * 0.9),
                             if is_err {
-                                RED()
+                                if diag_is_warn { YELLOW() } else { RED() }
                             } else if line == cur_line {
                                 TEXT()
                             } else {
@@ -745,6 +877,63 @@ impl CodeEditor {
                 }
             });
         });
+        // ---- floating autocomplete popup anchored below the caret
+        if has_focus {
+            if let Some((ci, _, res)) = active_suggest {
+                let mut picked: Option<String> = None;
+                let anchor = egui::pos2(
+                    self.caret.target.x.min((ctx.screen_rect().right() - 360.0).max(8.0)),
+                    (self.caret.target.y + self.caret.height + 4.0).min((ctx.screen_rect().bottom() - 220.0).max(8.0)),
+                );
+                egui::Area::new(egui::Id::new("code_suggest_popup"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(anchor)
+                    .show(&ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(PANEL())
+                            .stroke(egui::Stroke::new(1.0_f32, ACCENT()))
+                            .inner_margin(egui::Margin::same(4))
+                            .show(ui, |ui| {
+                                ui.set_min_width(big(280.0, 320.0));
+                                ui.set_max_width(big(440.0, 500.0));
+                                for (i, item) in res.items.iter().enumerate() {
+                                    let sel = i == self.suggest_sel;
+                                    let row_h = big(22.0, 26.0);
+                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::click());
+                                    let p = ui.painter();
+                                    if sel {
+                                        p.rect_filled(rect, 0.0, ACCENT_DIM());
+                                        p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, row_h)), 0.0, ACCENT());
+                                    } else if resp.hovered() {
+                                        p.rect_filled(rect, 0.0, PANEL_HI());
+                                    }
+                                    let kind_col = match item.kind {
+                                        "method" | "cam" | "fn" => CYAN(),
+                                        "prop" | "setting" => GREEN(),
+                                        "kw" => ACCENT(),
+                                        _ => DIM(),
+                                    };
+                                    p.text(egui::pos2(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, item.kind, mono_font(10.5), kind_col);
+                                    p.text(egui::pos2(rect.left() + 62.0, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(12.5), if sel { TEXT() } else { SOFT() });
+                                    p.with_clip_rect(rect).text(egui::pos2(rect.right() - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(11.0), DIM());
+                                    if resp.clicked() {
+                                        picked = Some(item.insert.clone());
+                                    }
+                                }
+                                ui.label(egui::RichText::new("Tab accepts  |  Up/Down picks  |  Esc closes").font(ui_font(10.5)).color(DIM()));
+                            });
+                    });
+                if let Some(insert) = picked {
+                    let tab = &mut self.tabs[self.active];
+                    let sb = char_to_byte(&tab.text, res.replace_start_char);
+                    let eb = char_to_byte(&tab.text, ci);
+                    tab.text.replace_range(sb..eb, &insert);
+                    let new_c = res.replace_start_char + insert.chars().count();
+                    Self::set_cursor(&ctx, tab.id(), new_c, new_c);
+                    self.suggest_sel = 0;
+                }
+            }
+        }
         self.has_focus = has_focus || bar_focus;
         let _ = root;
         self.has_focus
