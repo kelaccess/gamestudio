@@ -97,6 +97,11 @@ fn fmt_num(v: f32) -> String {
     }
 }
 
+fn shade_color(c: egui::Color32, delta: i32) -> egui::Color32 {
+    let ch = |v: u8| (v as i32 + delta).clamp(0, 255) as u8;
+    egui::Color32::from_rgba_unmultiplied(ch(c.r()), ch(c.g()), ch(c.b()), c.a())
+}
+
 fn bpm_from_step_ms(step_ms: f32) -> f32 {
     60_000.0 / (step_ms.max(1.0) * 4.0)
 }
@@ -411,11 +416,27 @@ impl SynthDesigner {
         Some((idx, pos))
     }
 
-    /// Renders the chiptune synth designer inside a tab or panel.
-    pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
+    /// Renders the left controls sidebar (for Retro `SidePanel::left` or Clean 2-pane).
+    pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
         let ctx = ui.ctx().clone();
+        let snippet = self.current_snippet();
+        self.draw_sidebar(ui, engine, &ctx, &snippet);
+    }
+
+    /// Renders the right main editor pane (piano-roll timeline or single-SFX preview).
+    pub fn main_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
+        let ctx = ui.ctx().clone();
+        let snippet = self.current_snippet();
+        match self.mode {
+            Mode::Timeline => self.draw_timeline_pane(ui, engine, &ctx, &snippet),
+            Mode::Single => self.draw_single_pane(ui, engine, &ctx, &snippet),
+        }
+    }
+
+    /// Renders the chiptune synth designer inside a tab or panel (Clean mode 2-pane).
+    pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
         let full = ui.available_rect_before_wrap();
-        let sidebar_w = big(236.0, 248.0).min((full.width() * 0.42).max(170.0));
+        let sidebar_w = big(252.0, 268.0).min((full.width() * 0.42).max(200.0));
         let left_rect = egui::Rect::from_min_size(full.min, egui::vec2(sidebar_w, full.height()));
         let right_rect = egui::Rect::from_min_max(
             egui::pos2(full.min.x + sidebar_w, full.min.y),
@@ -429,10 +450,8 @@ impl SynthDesigner {
         painter.vline(
             left_rect.right(),
             full.y_range(),
-            egui::Stroke::new(1.0_f32, BORDER()),
+            egui::Stroke::new(if pico() { 2.0_f32 } else { 1.0_f32 }, BORDER()),
         );
-
-        let snippet = self.current_snippet();
 
         // Left sidebar
         let pad = big(8.0, 10.0);
@@ -443,7 +462,7 @@ impl SynthDesigner {
                 .layout(egui::Layout::top_down(egui::Align::LEFT)),
         );
         left_ui.set_clip_rect(left_rect);
-        self.draw_sidebar(&mut left_ui, engine, &ctx, &snippet);
+        self.left_panel(&mut left_ui, engine);
 
         // Right main pane
         let right_inner = right_rect.shrink2(egui::vec2(pad + 2.0, pad));
@@ -453,10 +472,7 @@ impl SynthDesigner {
                 .layout(egui::Layout::top_down(egui::Align::LEFT)),
         );
         right_ui.set_clip_rect(right_rect);
-        match self.mode {
-            Mode::Timeline => self.draw_timeline_pane(&mut right_ui, engine, &ctx, &snippet),
-            Mode::Single => self.draw_single_pane(&mut right_ui, engine, &ctx, &snippet),
-        }
+        self.main_panel(&mut right_ui, engine);
 
         // Advance parent cursor past the allocated two-pane rect
         ui.allocate_rect(full, egui::Sense::hover());
@@ -469,27 +485,37 @@ impl SynthDesigner {
         ctx: &egui::Context,
         snippet: &str,
     ) {
+        let is_pico = pico();
         egui::ScrollArea::vertical()
             .id_salt("synth_sidebar_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 style::panel_header(ui, "SYNTH", true);
-                ui.add_space(4.0);
+                ui.add_space(6.0);
 
-                // Mode toggle
-                ui.label(egui::RichText::new("Mode").font(ui_font(11.5)).color(DIM()));
+                // Prominent, unclipped Timeline | Sliders toggle
                 ui.horizontal(|ui| {
-                    let modes = [(Mode::Timeline, "Timeline"), (Mode::Single, "Single SFX")];
-                    let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                    let modes = [(Mode::Timeline, "Timeline"), (Mode::Single, "Sliders")];
+                    let gap = 6.0;
+                    let btn_w = ((ui.available_width() - gap) * 0.5).max(76.0);
+                    let btn_h = big(32.0, 36.0);
+                    ui.spacing_mut().item_spacing.x = gap;
                     for (m, label) in modes {
                         let active = self.mode == m;
+                        let stroke = if is_pico {
+                            egui::Stroke::new(2.0_f32, if active { STROKE() } else { BORDER() })
+                        } else {
+                            egui::Stroke::new(1.0_f32, if active { ACCENT() } else { BORDER() })
+                        };
                         let btn = egui::Button::new(
                             egui::RichText::new(label)
-                                .font(ui_font(12.0))
+                                .font(ui_font(14.0))
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { ACCENT() } else { PANEL_HI() })
-                        .min_size(egui::vec2(btn_w, big(24.0, 28.0)));
+                        .stroke(stroke)
+                        .corner_radius(egui::CornerRadius::ZERO)
+                        .min_size(egui::vec2(btn_w, btn_h));
                         if ui.add(btn).clicked() {
                             self.mode = m;
                             if m == Mode::Single {
@@ -499,16 +525,17 @@ impl SynthDesigner {
                     }
                 });
 
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
                 // Presets
-                ui.label(egui::RichText::new("Presets").font(ui_font(11.5)).color(DIM()));
+                ui.label(egui::RichText::new("Presets").font(ui_font(14.0)).color(DIM()));
+                ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     for &name in PRESETS {
                         let active = self.preset_name == name;
                         let btn = egui::Button::new(
                             egui::RichText::new(name)
-                                .font(ui_font(11.5))
+                                .font(ui_font(14.0))
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { ACCENT() } else { PANEL_HI() });
@@ -531,16 +558,17 @@ impl SynthDesigner {
                     }
                 });
 
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
                 // Waveform selector
-                ui.label(egui::RichText::new("Waveform").font(ui_font(11.5)).color(DIM()));
+                ui.label(egui::RichText::new("Waveform").font(ui_font(14.0)).color(DIM()));
+                ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     for &(wave, label) in WAVES {
                         let active = self.synth.wave == wave;
                         let btn = egui::Button::new(
                             egui::RichText::new(label)
-                                .font(ui_font(11.5))
+                                .font(ui_font(14.0))
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { CYAN() } else { PANEL_HI() });
@@ -550,21 +578,21 @@ impl SynthDesigner {
                     }
                 });
 
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
                 // Step duration slider + BPM readout
                 let bpm = bpm_from_step_ms(self.step_ms);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Step").font(ui_font(11.5)).color(DIM()));
+                    ui.label(egui::RichText::new("Step").font(ui_font(14.0)).color(DIM()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format!("{:.0} BPM", bpm))
-                                .font(mono_font(11.5))
+                                .font(mono_font(14.0))
                                 .color(YELLOW()),
                         );
                     });
                 });
-                ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(80.0);
+                ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(80.0);
                 let step_resp = ui.add(
                     egui::Slider::new(&mut self.step_ms, 40.0..=300.0)
                         .suffix(" ms")
@@ -572,19 +600,19 @@ impl SynthDesigner {
                 );
                 drag_lock(&step_resp);
 
-                // Single SFX dials when in Single mode
+                // Single SFX dials when in Sliders mode
                 if self.mode == Mode::Single {
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("SFX Parameters")
-                            .font(ui_font(11.5))
+                            .font(ui_font(14.0))
                             .color(DIM()),
                     );
                     ui.add_space(2.0);
-                    let slider_w = (ui.available_width() - 78.0).max(60.0);
+                    let slider_w = (ui.available_width() - 96.0).max(60.0);
                     egui::Grid::new("synth_single_params")
                         .num_columns(2)
-                        .spacing([6.0, 5.0])
+                        .spacing([6.0, 6.0])
                         .show(ui, |ui| {
                             ui.spacing_mut().slider_width = slider_w;
 
@@ -592,7 +620,7 @@ impl SynthDesigner {
                                 ($label:expr, $val:expr, $range:expr, $suffix:expr) => {
                                     ui.label(
                                         egui::RichText::new($label)
-                                            .font(ui_font(11.5))
+                                            .font(ui_font(14.0))
                                             .color(SOFT()),
                                     );
                                     let resp = ui.add(
@@ -621,10 +649,10 @@ impl SynthDesigner {
 
                 // Sidebar Copy Lua button
                 let copy_btn = egui::Button::new(
-                    egui::RichText::new("Copy Lua").font(ui_font(12.5)).color(TEXT()),
+                    egui::RichText::new("Copy Lua").font(ui_font(14.0)).color(TEXT()),
                 )
                 .fill(PANEL_HI())
-                .min_size(egui::vec2(ui.available_width(), big(26.0, 30.0)));
+                .min_size(egui::vec2(ui.available_width(), big(28.0, 32.0)));
                 if tip(ui.add(copy_btn), "Copy playable Lua snippet for the active mode").clicked() {
                     ctx.copy_text(snippet.to_string());
                 }
@@ -638,13 +666,15 @@ impl SynthDesigner {
         ctx: &egui::Context,
         snippet: &str,
     ) {
+        let is_pico = pico();
+        let stroke_w = if is_pico { 2.0_f32 } else { 1.0_f32 };
         let playhead = self.playhead_step(ctx);
         let active_count = self.active_step_count();
 
         // Top toolbar
         ui.horizontal_wrapped(|ui| {
             let play_btn = egui::Button::new(
-                egui::RichText::new("Play").font(ui_font(12.5)).color(BG()),
+                egui::RichText::new("Play").font(ui_font(14.0)).color(BG()),
             )
             .fill(GREEN());
             if tip(ui.add(play_btn), "Play the 16-step sequence").clicked() {
@@ -652,7 +682,7 @@ impl SynthDesigner {
             }
 
             let clear_btn = egui::Button::new(
-                egui::RichText::new("Clear").font(ui_font(12.0)).color(TEXT()),
+                egui::RichText::new("Clear").font(ui_font(14.0)).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(clear_btn), "Clear all steps").clicked() {
@@ -661,7 +691,7 @@ impl SynthDesigner {
             }
 
             let rand_btn = egui::Button::new(
-                egui::RichText::new("Random").font(ui_font(12.0)).color(TEXT()),
+                egui::RichText::new("Random").font(ui_font(14.0)).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(rand_btn), "Generate a random pentatonic pattern").clicked() {
@@ -669,7 +699,7 @@ impl SynthDesigner {
             }
 
             let oct_dn = egui::Button::new(
-                egui::RichText::new("Oct -").font(ui_font(12.0)).color(TEXT()),
+                egui::RichText::new("Oct -").font(ui_font(14.0)).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(oct_dn), "Shift all notes down one octave").clicked() {
@@ -677,7 +707,7 @@ impl SynthDesigner {
             }
 
             let oct_up = egui::Button::new(
-                egui::RichText::new("Oct +").font(ui_font(12.0)).color(TEXT()),
+                egui::RichText::new("Oct +").font(ui_font(14.0)).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(oct_up), "Shift all notes up one octave").clicked() {
@@ -687,7 +717,7 @@ impl SynthDesigner {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(format!("{active_count}/{STEPS} steps"))
-                        .font(mono_font(12.0))
+                        .font(mono_font(14.0))
                         .color(DIM()),
                 );
             });
@@ -697,15 +727,15 @@ impl SynthDesigner {
 
         // Compute heights so the piano roll, volume strip, and bottom Lua box fit nicely
         let avail_h = ui.available_height();
-        let bottom_box_h = big(76.0, 86.0);
-        let vol_header_h = 16.0;
-        let vol_strip_h = big(64.0, 72.0);
-        let step_num_h = 16.0;
+        let bottom_box_h = big(98.0, 112.0);
+        let vol_header_h = 22.0;
+        let vol_strip_h = big(78.0, 88.0);
+        let step_num_h = 22.0;
         let min_grid_h = 200.0;
         let grid_h = (avail_h - bottom_box_h - vol_header_h - vol_strip_h - step_num_h - 18.0)
             .max(min_grid_h);
 
-        let key_axis_w = big(44.0, 50.0);
+        let key_axis_w = big(56.0, 64.0);
         let total_w = ui.available_width().max(240.0);
         let grid_w = (total_w - key_axis_w).max(160.0);
         let step_w = grid_w / STEPS as f32;
@@ -730,7 +760,7 @@ impl SynthDesigner {
                 egui::pos2(x + step_w * 0.5, hdr_rect.center().y),
                 egui::Align2::CENTER_CENTER,
                 format!("{}", s + 1),
-                mono_font(10.5),
+                mono_font(14.0),
                 col,
             );
         }
@@ -763,7 +793,7 @@ impl SynthDesigner {
             );
             let key_bg = if black { PANEL() } else { PANEL_HI() };
             p.rect_filled(key_rect, 0.0, key_bg);
-            if is_c || row_h >= 12.0 {
+            if is_c || row_h >= 16.0 {
                 let label = if is_c {
                     midi_name(midi)
                 } else {
@@ -773,7 +803,7 @@ impl SynthDesigner {
                     egui::pos2(key_rect.right() - 4.0, key_rect.center().y),
                     egui::Align2::RIGHT_CENTER,
                     label,
-                    mono_font(if is_c { 10.5 } else { 9.5 }),
+                    mono_font(14.0),
                     if is_c { ACCENT() } else if black { DIM() } else { SOFT() },
                 );
             }
@@ -795,7 +825,7 @@ impl SynthDesigner {
                 p.hline(
                     roll_rect.x_range(),
                     y1,
-                    egui::Stroke::new(1.0_f32, STROKE()),
+                    egui::Stroke::new(stroke_w, STROKE()),
                 );
             } else {
                 p.hline(
@@ -820,7 +850,10 @@ impl SynthDesigner {
             p.vline(
                 x,
                 grid_rect.y_range(),
-                egui::Stroke::new(1.0_f32, if is_bar { STROKE() } else { BORDER() }),
+                egui::Stroke::new(
+                    if is_bar { stroke_w } else { 1.0_f32 },
+                    if is_bar { STROKE() } else { BORDER() },
+                ),
             );
         }
 
@@ -846,12 +879,59 @@ impl SynthDesigner {
                         CYAN()
                     };
                     p.rect_filled(nrect, 0.0, fill);
-                    p.rect_stroke(
-                        nrect,
-                        0.0,
-                        egui::Stroke::new(1.0_f32, STROKE()),
-                        egui::StrokeKind::Inside,
-                    );
+                    if is_pico {
+                        // Beveled pixel-tile note block: 2px BORDER outline + 2px top/left highlight + 2px bottom/right shade
+                        let inner = nrect.shrink(2.0);
+                        if inner.width() >= 4.0 && inner.height() >= 4.0 {
+                            let hi = shade_color(fill, 75);
+                            let lo = shade_color(fill, -85);
+                            p.rect_filled(
+                                egui::Rect::from_min_max(
+                                    inner.min,
+                                    egui::pos2(inner.right(), inner.top() + 2.0),
+                                ),
+                                0.0,
+                                hi,
+                            );
+                            p.rect_filled(
+                                egui::Rect::from_min_max(
+                                    inner.min,
+                                    egui::pos2(inner.left() + 2.0, inner.bottom()),
+                                ),
+                                0.0,
+                                hi,
+                            );
+                            p.rect_filled(
+                                egui::Rect::from_min_max(
+                                    egui::pos2(inner.left(), inner.bottom() - 2.0),
+                                    inner.max,
+                                ),
+                                0.0,
+                                lo,
+                            );
+                            p.rect_filled(
+                                egui::Rect::from_min_max(
+                                    egui::pos2(inner.right() - 2.0, inner.top()),
+                                    inner.max,
+                                ),
+                                0.0,
+                                lo,
+                            );
+                        }
+                        p.rect_stroke(
+                            nrect,
+                            0.0,
+                            egui::Stroke::new(2.0_f32, BORDER()),
+                            egui::StrokeKind::Inside,
+                        );
+                    } else {
+                        p.rect_stroke(
+                            nrect,
+                            0.0,
+                            egui::Stroke::new(1.0_f32, STROKE()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                 }
             }
         }
@@ -876,7 +956,7 @@ impl SynthDesigner {
         p.rect_stroke(
             roll_rect,
             0.0,
-            egui::Stroke::new(1.0_f32, STROKE()),
+            egui::Stroke::new(stroke_w, STROKE()),
             egui::StrokeKind::Inside,
         );
 
@@ -923,10 +1003,10 @@ impl SynthDesigner {
 
         // Volume strip header
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Volume").font(ui_font(11.0)).color(DIM()));
+            ui.label(egui::RichText::new("Volume").font(ui_font(14.0)).color(DIM()));
             ui.label(
                 egui::RichText::new("(drag bars 0.1..1.0)")
-                    .font(ui_font(10.5))
+                    .font(ui_font(14.0))
                     .color(DIM()),
             );
         });
@@ -950,32 +1030,27 @@ impl SynthDesigner {
         );
         vp.rect_filled(axis_rect, 0.0, PANEL());
         vp.text(
-            egui::pos2(axis_rect.right() - 4.0, axis_rect.top() + 8.0),
+            egui::pos2(axis_rect.right() - 4.0, axis_rect.top() + 10.0),
             egui::Align2::RIGHT_CENTER,
             "1.0",
-            mono_font(9.5),
+            mono_font(14.0),
             DIM(),
         );
         vp.text(
-            egui::pos2(axis_rect.right() - 4.0, axis_rect.bottom() - 8.0),
+            egui::pos2(axis_rect.right() - 4.0, axis_rect.bottom() - 10.0),
             egui::Align2::RIGHT_CENTER,
             "0.1",
-            mono_font(9.5),
+            mono_font(14.0),
             DIM(),
         );
 
         for s in 0..STEPS {
             let x0 = vol_grid.left() + s as f32 * step_w;
             let bar_rect = egui::Rect::from_min_max(
-                egui::pos2(x0 + 2.0, vol_grid.top() + 2.0),
-                egui::pos2(x0 + step_w - 2.0, vol_grid.bottom() - 2.0),
+                egui::pos2(x0 + 2.0, vol_grid.top() + 3.0),
+                egui::pos2(x0 + step_w - 2.0, vol_grid.bottom() - 3.0),
             );
             let v = self.vols[s].clamp(0.1, 1.0);
-            let h = bar_rect.height() * v;
-            let filled = egui::Rect::from_min_max(
-                egui::pos2(bar_rect.left(), bar_rect.bottom() - h),
-                bar_rect.max,
-            );
             let is_play = playhead.is_some_and(|(idx, _)| idx == s);
             let active = self.notes[s].is_some();
             let col = if is_play {
@@ -989,25 +1064,55 @@ impl SynthDesigner {
             } else {
                 PANEL_HI()
             };
-            vp.rect_filled(filled, 0.0, col);
-            vp.rect_stroke(
-                filled,
-                0.0,
-                egui::Stroke::new(1.0_f32, STROKE()),
-                egui::StrokeKind::Inside,
-            );
+
+            if is_pico {
+                // Chunky stacked pixel-LED segments: 4px tall with 2px vertical gaps
+                let seg_h = 4.0_f32;
+                let gap = 2.0_f32;
+                let stride = seg_h + gap;
+                let max_segs = ((bar_rect.height() + gap) / stride).floor().max(1.0) as usize;
+                let lit_segs = ((max_segs as f32) * v).round().clamp(1.0, max_segs as f32) as usize;
+                for i in 0..lit_segs {
+                    let sy1 = bar_rect.bottom() - i as f32 * stride;
+                    let sy0 = (sy1 - seg_h).max(bar_rect.top());
+                    let seg = egui::Rect::from_min_max(
+                        egui::pos2(bar_rect.left(), sy0),
+                        egui::pos2(bar_rect.right(), sy1),
+                    );
+                    vp.rect_filled(seg, 0.0, col);
+                    vp.rect_stroke(
+                        seg,
+                        0.0,
+                        egui::Stroke::new(1.0_f32, BORDER()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            } else {
+                let h = bar_rect.height() * v;
+                let filled = egui::Rect::from_min_max(
+                    egui::pos2(bar_rect.left(), bar_rect.bottom() - h),
+                    bar_rect.max,
+                );
+                vp.rect_filled(filled, 0.0, col);
+                vp.rect_stroke(
+                    filled,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, STROKE()),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if s % 4 == 0 {
                 vp.vline(
                     x0,
                     vol_grid.y_range(),
-                    egui::Stroke::new(1.0_f32, STROKE()),
+                    egui::Stroke::new(stroke_w, STROKE()),
                 );
             }
         }
         vp.rect_stroke(
             vol_rect,
             0.0,
-            egui::Stroke::new(1.0_f32, STROKE()),
+            egui::Stroke::new(stroke_w, STROKE()),
             egui::StrokeKind::Inside,
         );
 
@@ -1030,9 +1135,10 @@ impl SynthDesigner {
         ctx: &egui::Context,
         snippet: &str,
     ) {
-        ui.horizontal(|ui| {
+        let is_pico = pico();
+        ui.horizontal_wrapped(|ui| {
             let play_btn = egui::Button::new(
-                egui::RichText::new("Play SFX").font(ui_font(12.5)).color(BG()),
+                egui::RichText::new("Play SFX").font(ui_font(14.0)).color(BG()),
             )
             .fill(GREEN());
             if tip(ui.add(play_btn), "Preview the current single sound effect").clicked() {
@@ -1046,7 +1152,7 @@ impl SynthDesigner {
                     fmt_num(self.synth.freq),
                     fmt_num(self.synth.dur)
                 ))
-                .font(mono_font(12.0))
+                .font(mono_font(14.0))
                 .color(SOFT()),
             );
         });
@@ -1079,12 +1185,15 @@ impl SynthDesigner {
                 let y = cy - samples[idx].clamp(-1.0, 1.0) * h;
                 pts.push(egui::pos2(x, y));
             }
-            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, CYAN())));
+            p.add(egui::Shape::line(
+                pts,
+                egui::Stroke::new(if is_pico { 2.0_f32 } else { 1.5_f32 }, CYAN()),
+            ));
         }
         p.rect_stroke(
             card,
             0.0,
-            egui::Stroke::new(1.0_f32, STROKE()),
+            egui::Stroke::new(if is_pico { 2.0_f32 } else { 1.0_f32 }, STROKE()),
             egui::StrokeKind::Inside,
         );
 
@@ -1100,10 +1209,10 @@ impl SynthDesigner {
         rows: usize,
     ) {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Lua snippet").font(ui_font(11.5)).color(DIM()));
+            ui.label(egui::RichText::new("Lua snippet").font(ui_font(14.0)).color(DIM()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let copy_btn = egui::Button::new(
-                    egui::RichText::new("Copy Lua").font(ui_font(11.5)).color(TEXT()),
+                    egui::RichText::new("Copy Lua").font(ui_font(14.0)).color(TEXT()),
                 )
                 .fill(PANEL_HI());
                 if tip(ui.add(copy_btn), "Copy Lua snippet to clipboard").clicked() {
@@ -1114,7 +1223,7 @@ impl SynthDesigner {
         let mut shown = snippet.to_string();
         ui.add(
             egui::TextEdit::multiline(&mut shown)
-                .font(mono_font(11.5))
+                .font(mono_font(14.0))
                 .text_color(TEXT())
                 .desired_rows(rows)
                 .desired_width(ui.available_width())

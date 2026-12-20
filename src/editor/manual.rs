@@ -384,7 +384,7 @@ impl Manual {
                             let sel = self.page == i;
                             let btn = egui::Button::new(
                                 egui::RichText::new(page.title)
-                                    .font(ui_font(12.5))
+                                    .font(ui_font(14.0))
                                     .color(if sel { TEXT() } else { SOFT() }),
                             )
                             .fill(if sel { ACCENT_DIM() } else { PANEL() })
@@ -402,7 +402,7 @@ impl Manual {
                     ui.vertical(|ui| {
                         let page = &PAGES[self.page.min(PAGES.len() - 1)];
                         ui.label(egui::RichText::new(page.title).font(ui_font(16.0)).color(ACCENT()).strong());
-                        ui.label(egui::RichText::new(page.about).font(ui_font(12.0)).color(DIM()));
+                        ui.label(egui::RichText::new(page.about).font(ui_font(14.0)).color(DIM()));
                         ui.add_space(6.0);
                         egui::ScrollArea::vertical().id_salt("manual_page_scroll").auto_shrink([false, false]).show(ui, |ui| {
                             for e in page.entries {
@@ -413,16 +413,16 @@ impl Manual {
                                     .inner_margin(egui::Margin::same(8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.label(egui::RichText::new(e.signature).font(mono_font(12.5)).color(CYAN()));
+                                        ui.label(egui::RichText::new(e.signature).font(mono_font(14.0)).color(CYAN()));
                                         ui.add_space(2.0);
-                                        ui.label(egui::RichText::new(e.summary).font(ui_font(12.5)).color(TEXT()));
+                                        ui.label(egui::RichText::new(e.summary).font(ui_font(14.0)).color(TEXT()));
                                         ui.add_space(4.0);
-                                        ui.label(egui::RichText::new(e.example).font(mono_font(11.5)).color(GREEN()));
+                                        ui.label(egui::RichText::new(e.example).font(mono_font(14.0)).color(GREEN()));
                                     });
                                 ui.add_space(6.0);
                             }
                             ui.add_space(4.0);
-                            ui.label(egui::RichText::new("Tip: hold Ctrl and click any function or property in code to jump here.").font(ui_font(11.0)).color(DIM()));
+                            ui.label(egui::RichText::new("Tip: hold Ctrl and click any function or property in code to jump here.").font(ui_font(14.0)).color(DIM()));
                         });
                     });
                 });

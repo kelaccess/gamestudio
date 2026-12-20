@@ -905,6 +905,7 @@ pub struct Modeler {
     gizmo_drag: Option<GizmoDrag>,
     gizmo_start_verts: Vec<(usize, Vec3)>,
     hovered_gizmo_axis: Option<usize>,
+    tex: Option<egui::TextureHandle>,
 }
 
 impl Default for Modeler {
@@ -931,6 +932,7 @@ impl Default for Modeler {
             gizmo_drag: None,
             gizmo_start_verts: Vec::new(),
             hovered_gizmo_axis: None,
+            tex: None,
         }
     }
 }
@@ -1263,10 +1265,10 @@ impl Modeler {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         for &(kind, label, help) in row {
                             let b = egui::Button::new(
-                                egui::RichText::new(format!("+ {label}")).font(ui_font(12.0)).color(TEXT()),
+                                egui::RichText::new(format!("+ {label}")).font(ui_font(14.0)).color(TEXT()),
                             )
                             .fill(PANEL_HI())
-                            .min_size(Vec2::new(btn_w, 24.0));
+                            .min_size(Vec2::new(btn_w, 26.0));
                             if tip(ui.add(b), help).clicked() {
                                 self.add_primitive(kind);
                             }
@@ -1276,13 +1278,13 @@ impl Modeler {
                 }
 
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new("New (replace mesh)").font(ui_font(11.0)).color(DIM()));
+                ui.label(egui::RichText::new("New (replace mesh)").font(ui_font(14.0)).color(DIM()));
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for &(kind, label, _) in &prims {
                         let b = egui::Button::new(
-                            egui::RichText::new(label).font(ui_font(11.0)).color(SOFT()),
+                            egui::RichText::new(label).font(ui_font(14.0)).color(SOFT()),
                         )
                         .fill(PANEL_HI());
                         if tip(ui.add(b), "Replace the entire mesh with this primitive").clicked() {
@@ -1304,7 +1306,7 @@ impl Modeler {
                     .unwrap_or_default();
 
                 if comps.is_empty() {
-                    ui.label(egui::RichText::new("(empty mesh)").font(ui_font(11.5)).color(DIM()));
+                    ui.label(egui::RichText::new("(empty mesh)").font(ui_font(14.0)).color(DIM()));
                 } else {
                     for (idx, (seed_face, face_count)) in comps.iter().enumerate() {
                         let selected = active_part.contains(seed_face);
@@ -1312,8 +1314,8 @@ impl Modeler {
                         let fill = if selected { ACCENT_DIM() } else { Color32::TRANSPARENT };
                         let fg = if selected { ACCENT() } else { TEXT() };
                         let resp = ui.add_sized(
-                            Vec2::new(ui.available_width(), 22.0),
-                            egui::Button::new(egui::RichText::new(label).font(ui_font(12.0)).color(fg))
+                            Vec2::new(ui.available_width(), 26.0),
+                            egui::Button::new(egui::RichText::new(label).font(ui_font(14.0)).color(fg))
                                 .fill(fill)
                                 .stroke(if selected {
                                     Stroke::new(1.0_f32, ACCENT())
@@ -1340,7 +1342,7 @@ impl Modeler {
                     }
                 }
 
-                ui.label(egui::RichText::new("Load OBJ").font(ui_font(11.5)).color(DIM()));
+                ui.label(egui::RichText::new("Load OBJ").font(ui_font(14.0)).color(DIM()));
                 let combo_label = if self.selected_obj.is_empty() {
                     "(none)".to_string()
                 } else {
@@ -1358,81 +1360,101 @@ impl Modeler {
                 let can_load = !self.selected_obj.is_empty();
                 let load_btn = egui::Button::new(
                     egui::RichText::new("Load OBJ")
-                        .font(ui_font(12.0))
+                        .font(ui_font(14.0))
                         .color(if can_load { TEXT() } else { DIM() }),
                 )
                 .fill(PANEL_HI())
-                .min_size(Vec2::new(ui.available_width(), 24.0));
+                .min_size(Vec2::new(ui.available_width(), 26.0));
                 if tip(ui.add_enabled(can_load, load_btn), "Load selected assets/*.obj into editor").clicked() {
                     let target_file = self.selected_obj.clone();
                     self.load_obj(engine, &target_file);
                 }
 
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Name").font(ui_font(11.5)).color(DIM()));
+                ui.label(egui::RichText::new("Name").font(ui_font(14.0)).color(DIM()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.name)
                         .desired_width(ui.available_width())
-                        .font(mono_font(12.0)),
+                        .font(mono_font(14.0)),
                 );
                 ui.add_space(4.0);
 
-                let half_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let save_btn = egui::Button::new(
-                        egui::RichText::new("Save OBJ").font(ui_font(11.5)).color(TEXT()),
-                    )
-                    .fill(PANEL_HI())
-                    .min_size(Vec2::new(half_w, 25.0));
-                    if tip(ui.add(save_btn), "Export mesh to assets/<name>.obj").clicked() {
-                        self.save_obj(engine);
-                    }
+                let full_w = ui.available_width().max(80.0);
+                let save_btn = egui::Button::new(
+                    egui::RichText::new("Save OBJ").font(ui_font(14.0)).color(TEXT()),
+                )
+                .fill(PANEL_HI())
+                .min_size(Vec2::new(full_w, 26.0));
+                if tip(ui.add(save_btn), "Export mesh to assets/<name>.obj").clicked() {
+                    self.save_obj(engine);
+                }
+                ui.add_space(3.0);
 
-                    let add_btn = egui::Button::new(
-                        egui::RichText::new("Add to Scene").font(ui_font(11.5)).color(BG()),
-                    )
-                    .fill(ACCENT())
-                    .min_size(Vec2::new(half_w, 25.0));
-                    if tip(ui.add(add_btn), "Save OBJ and insert it into the scene").clicked() {
-                        if let Some(rel) = self.save_obj(engine) {
-                            add_to_scene = Some(rel);
-                        }
+                let add_btn = egui::Button::new(
+                    egui::RichText::new("Add to Scene").font(ui_font(14.0)).color(BG()),
+                )
+                .fill(ACCENT())
+                .min_size(Vec2::new(full_w, 26.0));
+                if tip(ui.add(add_btn), "Save OBJ and insert it into the scene").clicked() {
+                    if let Some(rel) = self.save_obj(engine) {
+                        add_to_scene = Some(rel);
                     }
-                });
+                }
             });
 
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(&self.status).font(ui_font(11.0)).color(DIM()));
+            ui.label(egui::RichText::new(&self.status).font(ui_font(14.0)).color(DIM()));
         });
 
         add_to_scene
     }
 
     /// Center edge-to-edge 3D viewport with compact floating toolbar at top-left.
-    pub fn viewport_panel(&mut self, ui: &mut egui::Ui) {
+    pub fn viewport_panel(&mut self, ui: &mut egui::Ui, pixel_size: f32) {
         self.handle_hotkeys(ui);
         let avail = ui.available_size();
         let size = Vec2::new(avail.x.max(120.0), avail.y.max(120.0));
         let (vp_rect, vp_resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
 
-        // Draw floating toolbar first? No, draw viewport first, then paint toolbar on top
-        // so it visually floats over the 3D scene and still receives pointer clicks.
-        self.draw_viewport(ui, vp_rect);
-        let over_toolbar = self.draw_floating_toolbar(ui, vp_rect);
+        self.draw_viewport(ui, vp_rect, pixel_size);
+        let (over_toolbar, tb_bottom) = self.draw_floating_toolbar(ui, vp_rect);
+
+        // Viewport HUD stats placed below the toolbar (handles wrapping cleanly).
+        let painter = ui.painter().with_clip_rect(vp_rect);
+        let stats = format!(
+            "V:{}  F:{}  T:{}",
+            self.mesh.verts.len(),
+            self.mesh.faces.len(),
+            self.mesh.tri_count()
+        );
+        painter.text(
+            Pos2::new(vp_rect.min.x + 10.0, tb_bottom + 6.0),
+            Align2::LEFT_TOP,
+            stats,
+            mono_font(14.0),
+            TEXT(),
+        );
+        let hint = "RMB Orbit | Shift+RMB Pan | E Extrude | I Inset | 1/2/3 Mode | Ctrl+Z Undo";
+        let hint_col = with_alpha(TEXT(), 175);
+        let max_hint_w = (vp_rect.width() - 16.0).max(80.0);
+        let galley = ui.fonts(|f| f.layout(hint.to_string(), ui_font(14.0), hint_col, max_hint_w));
+        let hint_pos = Pos2::new(vp_rect.min.x + 8.0, vp_rect.max.y - 6.0 - galley.size().y);
+        painter.galley(hint_pos, galley, hint_col);
+
         if !over_toolbar {
             self.handle_viewport_input(ui, vp_rect, &vp_resp);
         }
     }
 
     /// Compact floating toolbar at top-left of the 3D viewport (matching Scene view's floating bar).
-    /// Returns true if the pointer is interacting with the toolbar.
-    fn draw_floating_toolbar(&mut self, ui: &mut egui::Ui, vp_rect: Rect) -> bool {
+    /// Returns `(pointer_over_toolbar, toolbar_bottom_y)`.
+    fn draw_floating_toolbar(&mut self, ui: &mut egui::Ui, vp_rect: Rect) -> (bool, f32) {
         let bar_rect = Rect::from_min_max(
             vp_rect.min + Vec2::new(8.0, 8.0),
-            Pos2::new(vp_rect.max.x - 8.0, (vp_rect.min.y + 42.0).min(vp_rect.max.y)),
+            Pos2::new((vp_rect.max.x - 8.0).max(vp_rect.min.x + 40.0), (vp_rect.max.y - 8.0).max(vp_rect.min.y + 40.0)),
         );
         let mut over = false;
+        let mut tb_bottom = bar_rect.min.y;
         let child_resp = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
             ui.set_clip_rect(bar_rect);
             let frame_resp = egui::Frame::new()
@@ -1441,12 +1463,12 @@ impl Modeler {
                 .corner_radius(CornerRadius::ZERO)
                 .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                         let tb_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
                             let b = egui::Button::new(
                                 egui::RichText::new(label)
-                                    .font(ui_font(11.0))
+                                    .font(ui_font(14.0))
                                     .color(if active { BG() } else { TEXT() }),
                             )
                             .fill(if active { ACCENT() } else { PANEL_HI() });
@@ -1497,7 +1519,7 @@ impl Modeler {
                         let undo_enabled = !self.undo.is_empty();
                         let undo_btn = egui::Button::new(
                             egui::RichText::new("Undo")
-                                .font(ui_font(11.0))
+                                .font(ui_font(14.0))
                                 .color(if undo_enabled { TEXT() } else { DIM() }),
                         )
                         .fill(PANEL_HI());
@@ -1508,7 +1530,7 @@ impl Modeler {
                         let redo_enabled = !self.redo_stack.is_empty();
                         let redo_btn = egui::Button::new(
                             egui::RichText::new("Redo")
-                                .font(ui_font(11.0))
+                                .font(ui_font(14.0))
                                 .color(if redo_enabled { TEXT() } else { DIM() }),
                         )
                         .fill(PANEL_HI());
@@ -1517,12 +1539,13 @@ impl Modeler {
                         }
                     });
                 });
+            tb_bottom = frame_resp.response.rect.max.y;
             if ui.rect_contains_pointer(frame_resp.response.rect) {
                 over = true;
             }
         });
         let _ = child_resp;
-        over
+        (over, tb_bottom)
     }
 
     /// Right inspector panel: Selection, Face Ops, Vertex Ops, and Mesh & Symmetry tools.
@@ -1538,8 +1561,8 @@ impl Modeler {
                     EditMode::Object => "Part",
                 };
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Mode").font(ui_font(11.5)).color(DIM()));
-                    ui.label(egui::RichText::new(mode_str).font(ui_font(11.5)).color(ACCENT()).strong());
+                    ui.label(egui::RichText::new("Mode").font(ui_font(14.0)).color(DIM()));
+                    ui.label(egui::RichText::new(mode_str).font(ui_font(14.0)).color(ACCENT()).strong());
                 });
                 let sel_summary = match self.mode {
                     EditMode::Face => self
@@ -1558,7 +1581,7 @@ impl Modeler {
                         .map(|fi| format!("Part ({} faces)", self.mesh.connected_faces(fi).len()))
                         .unwrap_or_else(|| "None".into()),
                 };
-                ui.label(egui::RichText::new(sel_summary).font(ui_font(12.0)).color(TEXT()));
+                ui.label(egui::RichText::new(sel_summary).font(ui_font(14.0)).color(TEXT()));
                 ui.label(
                     egui::RichText::new(format!(
                         "V: {}   F: {}   T: {}   Parts: {}",
@@ -1567,7 +1590,7 @@ impl Modeler {
                         self.mesh.tri_count(),
                         self.mesh.count_components()
                     ))
-                    .font(mono_font(11.0))
+                    .font(mono_font(14.0))
                     .color(DIM()),
                 );
             });
@@ -1589,14 +1612,15 @@ impl Modeler {
         });
     }
 
-    /// Renders the 3-pane modeler layout (`left_panel` ~230px | `viewport_panel` flex | `right_panel` ~260px).
+    /// Renders the 3-pane modeler layout (`left_panel` ~240px | `viewport_panel` flex | `right_panel` ~280px).
     /// Returns `Some("assets/<name>.obj")` when the user clicks "Add to Scene".
     pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
         let mut add_to_scene: Option<String> = None;
+        let pixel_size = engine.shared.borrow().world.fx.pixel.max(1.0);
         let full = ui.available_rect_before_wrap();
         let total_w = full.width().max(320.0);
-        let left_w = 230.0_f32.min(total_w * 0.28);
-        let right_w = 260.0_f32.min(total_w * 0.30);
+        let left_w = 240.0_f32.min(total_w * 0.28);
+        let right_w = 280.0_f32.min(total_w * 0.30);
 
         let left_rect = Rect::from_min_max(full.min, Pos2::new(full.min.x + left_w, full.max.y));
         let right_rect = Rect::from_min_max(Pos2::new(full.max.x - right_w, full.min.y), full.max);
@@ -1623,7 +1647,7 @@ impl Modeler {
         // Center edge-to-edge 3D viewport.
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(center_rect), |ui| {
             ui.set_clip_rect(center_rect);
-            self.viewport_panel(ui);
+            self.viewport_panel(ui, pixel_size);
         });
 
         // Right PANEL().
@@ -1653,11 +1677,11 @@ impl Modeler {
         let pair_btn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
             let b = egui::Button::new(
                 egui::RichText::new(label)
-                    .font(ui_font(11.5))
+                    .font(ui_font(14.0))
                     .color(if has_face { col } else { DIM() }),
             )
             .fill(PANEL_HI())
-            .min_size(Vec2::new(btn_w, 24.0));
+            .min_size(Vec2::new(btn_w, 26.0));
             tip(ui.add_enabled(has_face, b), help).clicked()
         };
 
@@ -1739,11 +1763,11 @@ impl Modeler {
         ui.add_space(2.0);
         let del_btn = egui::Button::new(
             egui::RichText::new("Delete Face")
-                .font(ui_font(11.5))
+                .font(ui_font(14.0))
                 .color(if has_face { RED() } else { DIM() }),
         )
         .fill(PANEL_HI())
-        .min_size(Vec2::new(ui.available_width(), 24.0));
+        .min_size(Vec2::new(ui.available_width(), 26.0));
         if tip(ui.add_enabled(has_face, del_btn), "Delete selected face (Del / X)").clicked() {
             if let Some(fi) = self.sel_face {
                 self.push_undo();
@@ -1761,7 +1785,7 @@ impl Modeler {
             let mut any_started = false;
             let mut changed = false;
 
-            ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(12.0)).color(CYAN()));
+            ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(14.0)).color(CYAN()));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -1770,7 +1794,7 @@ impl Modeler {
                     ("Y", AXIS[1], &mut v.y),
                     ("Z", AXIS[2], &mut v.z),
                 ] {
-                    ui.label(egui::RichText::new(axis).font(ui_font(11.5)).color(col).strong());
+                    ui.label(egui::RichText::new(axis).font(ui_font(14.0)).color(col).strong());
                     let resp = ui.add(egui::DragValue::new(val).speed(0.03));
                     drag_lock(&resp);
                     if resp.drag_started() {
@@ -1801,17 +1825,17 @@ impl Modeler {
         } else {
             ui.label(
                 egui::RichText::new("Switch to Vert (2) and click a vertex.")
-                    .font(ui_font(11.5))
+                    .font(ui_font(14.0))
                     .color(DIM()),
             );
         }
 
         ui.add_space(4.0);
         let merge_btn = egui::Button::new(
-            egui::RichText::new("Merge Nearby").font(ui_font(11.5)).color(TEXT()),
+            egui::RichText::new("Merge Nearby").font(ui_font(14.0)).color(TEXT()),
         )
         .fill(PANEL_HI())
-        .min_size(Vec2::new(ui.available_width(), 24.0));
+        .min_size(Vec2::new(ui.available_width(), 26.0));
         if tip(ui.add(merge_btn), "Weld nearby vertices within 0.05 distance").clicked() {
             self.push_undo();
             let count = self.mesh.weld_vertices(0.05);
@@ -1827,17 +1851,17 @@ impl Modeler {
         let pbtn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
             let b = egui::Button::new(
                 egui::RichText::new(label)
-                    .font(ui_font(11.5))
+                    .font(ui_font(14.0))
                     .color(if has_part { col } else { DIM() }),
             )
             .fill(PANEL_HI())
-            .min_size(Vec2::new(btn_w, 24.0));
+            .min_size(Vec2::new(btn_w, 26.0));
             tip(ui.add_enabled(has_part, b), help).clicked()
         };
         let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-            let b = egui::Button::new(egui::RichText::new(label).font(ui_font(11.5)).color(TEXT()))
+            let b = egui::Button::new(egui::RichText::new(label).font(ui_font(14.0)).color(TEXT()))
                 .fill(PANEL_HI())
-                .min_size(Vec2::new(btn_w, 24.0));
+                .min_size(Vec2::new(btn_w, 26.0));
             tip(ui.add(b), help).clicked()
         };
 
@@ -2151,45 +2175,65 @@ impl Modeler {
         }
     }
 
-    fn draw_viewport(&self, ui: &egui::Ui, rect: Rect) {
+    fn draw_viewport(&mut self, ui: &egui::Ui, rect: Rect, pixel_size: f32) {
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, CornerRadius::ZERO, BG());
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
-
         let basis = self.camera_basis();
 
+        let px = pixel_size.max(1.0);
+        let rw = (rect.width() / px).round().clamp(64.0, 960.0) as usize;
+        let rh = (rect.height() / px).round().clamp(48.0, 540.0) as usize;
+        let scale_x = rw as f32 / rect.width().max(1.0);
+        let scale_y = rh as f32 / rect.height().max(1.0);
+        let to_buf = |sp: Pos2, z: f32| -> (f32, f32, f32) {
+            ((sp.x - rect.min.x) * scale_x, (sp.y - rect.min.y) * scale_y, z)
+        };
+
+        let mut buf = SoftBuf::new(rw, rh, BG());
+
         // Ground grid.
-        let grid_col = with_alpha(DIM(), 65);
+        let grid_col = with_alpha(DIM(), 95);
         let grid_half = 4;
         for i in -grid_half..=grid_half {
             let k = i as f32 * 0.5;
             let a = vec3(k, 0.0, -grid_half as f32 * 0.5);
             let b = vec3(k, 0.0, grid_half as f32 * 0.5);
-            if let (Some((pa, _)), Some((pb, _))) =
+            if let (Some((pa, za)), Some((pb, zb))) =
                 (self.project(a, rect, &basis), self.project(b, rect, &basis))
             {
-                painter.line_segment([pa, pb], Stroke::new(1.0_f32, grid_col));
+                let ba = to_buf(pa, za);
+                let bb = to_buf(pb, zb);
+                if let Some((ca, cb)) = clip_line_2d((ba.0, ba.1), (bb.0, bb.1), rw as f32 - 1.0, rh as f32 - 1.0) {
+                    buf.line_blend(ca.0.round() as i32, ca.1.round() as i32, cb.0.round() as i32, cb.1.round() as i32, grid_col);
+                }
             }
             let c = vec3(-grid_half as f32 * 0.5, 0.0, k);
             let d = vec3(grid_half as f32 * 0.5, 0.0, k);
-            if let (Some((pc, _)), Some((pd, _))) =
+            if let (Some((pc, zc)), Some((pd, zd))) =
                 (self.project(c, rect, &basis), self.project(d, rect, &basis))
             {
-                painter.line_segment([pc, pd], Stroke::new(1.0_f32, grid_col));
+                let bc = to_buf(pc, zc);
+                let bd = to_buf(pd, zd);
+                if let Some((ca, cb)) = clip_line_2d((bc.0, bc.1), (bd.0, bd.1), rw as f32 - 1.0, rh as f32 - 1.0) {
+                    buf.line_blend(ca.0.round() as i32, ca.1.round() as i32, cb.0.round() as i32, cb.1.round() as i32, grid_col);
+                }
             }
         }
 
-        // World origin axes.
+        // World origin RGB axes.
         let axis_len = 1.2_f32;
         for (dir, col) in [
-            (vec3(axis_len, 0.0, 0.0), with_alpha(AXIS[0], 140)),
-            (vec3(0.0, axis_len, 0.0), with_alpha(AXIS[1], 140)),
-            (vec3(0.0, 0.0, axis_len), with_alpha(AXIS[2], 140)),
+            (vec3(axis_len, 0.0, 0.0), with_alpha(AXIS[0], 175)),
+            (vec3(0.0, axis_len, 0.0), with_alpha(AXIS[1], 175)),
+            (vec3(0.0, 0.0, axis_len), with_alpha(AXIS[2], 175)),
         ] {
-            if let (Some((po, _)), Some((pe, _))) =
+            if let (Some((po, zo)), Some((pe, ze))) =
                 (self.project(Vec3::ZERO, rect, &basis), self.project(dir, rect, &basis))
             {
-                painter.line_segment([po, pe], Stroke::new(1.2_f32, col));
+                let bo = to_buf(po, zo);
+                let be = to_buf(pe, ze);
+                if let Some((ca, cb)) = clip_line_2d((bo.0, bo.1), (be.0, be.1), rw as f32 - 1.0, rh as f32 - 1.0) {
+                    buf.line_blend(ca.0.round() as i32, ca.1.round() as i32, cb.0.round() as i32, cb.1.round() as i32, col);
+                }
             }
         }
 
@@ -2203,10 +2247,11 @@ impl Modeler {
             HashSet::new()
         };
 
-        // Collect faces to draw.
+        // Rasterize Z-buffered shaded faces and 1px Bresenham edges.
         let cam_pos = basis.0;
         let light_dir = vec3(0.55, 0.85, 0.6).normalize();
-        let mut draw_faces: Vec<(f32, usize, Vec<Pos2>, f32)> = Vec::with_capacity(self.mesh.faces.len());
+        let base_col = SOFT();
+        let edge_col = BORDER();
 
         for (fi, f) in self.mesh.faces.iter().enumerate() {
             if f.len() < 3 {
@@ -2218,12 +2263,10 @@ impl Modeler {
                 continue;
             }
             let mut pts = Vec::with_capacity(f.len());
-            let mut z_sum = 0.0;
             let mut ok = true;
             for &vi in f {
                 if let Some((sp, z)) = self.project(self.mesh.verts[vi], rect, &basis) {
-                    pts.push(sp);
-                    z_sum += z;
+                    pts.push(to_buf(sp, z));
                 } else {
                     ok = false;
                     break;
@@ -2232,39 +2275,65 @@ impl Modeler {
             if !ok {
                 continue;
             }
-            let shade = 0.35 + 0.65 * n.dot(light_dir).max(0.0);
-            draw_faces.push((z_sum / (pts.len() as f32), fi, pts, shade));
-        }
 
-        // Painter's algorithm: farthest first.
-        draw_faces.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-        let base_col = SOFT();
-        let edge_col = BORDER();
-        for (_, fi, pts, shade) in draw_faces {
             let selected = (self.mode == EditMode::Face && self.sel_face == Some(fi))
                 || (self.mode == EditMode::Object && part_set.contains(&fi));
+
             if self.wireframe {
                 let col = if selected { ACCENT() } else { TEXT() };
-                let width = if selected { 2.0_f32 } else { 1.0_f32 };
-                let n = pts.len();
-                for i in 0..n {
-                    painter.line_segment([pts[i], pts[(i + 1) % n]], Stroke::new(width, col));
+                let count = pts.len();
+                for i in 0..count {
+                    let a = pts[i];
+                    let b = pts[(i + 1) % count];
+                    if let Some((ca, cb)) = clip_line_depth(a, b, rw as f32 - 1.0, rh as f32 - 1.0) {
+                        buf.line_depth(ca, cb, 0.002, col);
+                    }
                 }
             } else {
+                let shade = 0.35 + 0.65 * n.dot(light_dir).max(0.0);
                 let fill = if selected {
                     scale_color(ACCENT(), shade.max(0.55))
                 } else {
                     scale_color(base_col, shade)
                 };
-                let stroke = if selected {
-                    Stroke::new(2.0_f32, ACCENT())
-                } else {
-                    Stroke::new(1.0_f32, edge_col)
-                };
-                painter.add(Shape::convex_polygon(pts, fill, stroke));
+                for i in 1..(pts.len() - 1) {
+                    buf.fill_triangle(pts[0], pts[i], pts[i + 1], fill);
+                }
+                let e_col = if selected { ACCENT() } else { edge_col };
+                let e_bias = if selected { 0.01 } else { 0.004 };
+                let count = pts.len();
+                for i in 0..count {
+                    let a = pts[i];
+                    let b = pts[(i + 1) % count];
+                    if let Some((ca, cb)) = clip_line_depth(a, b, rw as f32 - 1.0, rh as f32 - 1.0) {
+                        buf.line_depth(ca, cb, e_bias, e_col);
+                    }
+                }
             }
         }
+
+        // Upload low-res buffer with nearest-neighbor sampling and paint across viewport rect.
+        let img = buf.into_color_image();
+        let ctx = ui.ctx();
+        let tex_id = match &mut self.tex {
+            Some(tex) => {
+                tex.set(img, egui::TextureOptions::NEAREST);
+                tex.id()
+            }
+            None => {
+                let tex = ctx.load_texture("modeler_vp", img, egui::TextureOptions::NEAREST);
+                let id = tex.id();
+                self.tex = Some(tex);
+                id
+            }
+        };
+        painter.image(
+            tex_id,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
 
         // Vertex dots in Vertex mode.
         if self.mode == EditMode::Vertex {
@@ -2300,10 +2369,10 @@ impl Modeler {
                             let head = vec![pe, tip_base + perp * 4.5, tip_base - perp * 4.5];
                             painter.add(Shape::convex_polygon(head, draw_col, Stroke::NONE));
                             painter.text(
-                                pe + u * 10.0,
+                                pe + u * 12.0,
                                 Align2::CENTER_CENTER,
                                 label,
-                                ui_font(11.0),
+                                ui_font(14.0),
                                 draw_col,
                             );
                         }
@@ -2313,30 +2382,248 @@ impl Modeler {
                 painter.circle_stroke(po, 3.5_f32, Stroke::new(1.0_f32, BORDER()));
             }
         }
-
-        // Compact viewport HUD (below the floating top-left toolbar).
-        let stats = format!(
-            "V:{}  F:{}  T:{}",
-            self.mesh.verts.len(),
-            self.mesh.faces.len(),
-            self.mesh.tri_count()
-        );
-        painter.text(
-            rect.min + Vec2::new(10.0, 44.0),
-            Align2::LEFT_TOP,
-            stats,
-            mono_font(11.5),
-            TEXT(),
-        );
-        let hint = "RMB Orbit | Shift+RMB Pan | E Extrude | I Inset | 1/2/3 Mode | Ctrl+Z Undo";
-        painter.text(
-            Pos2::new(rect.min.x + 8.0, rect.max.y - 6.0),
-            Align2::LEFT_BOTTOM,
-            hint,
-            ui_font(10.5),
-            with_alpha(TEXT(), 175),
-        );
     }
+}
+
+struct SoftBuf {
+    w: usize,
+    h: usize,
+    pixels: Vec<Color32>,
+    depth: Vec<f32>,
+}
+
+impl SoftBuf {
+    fn new(w: usize, h: usize, clear: Color32) -> Self {
+        let n = w * h;
+        Self {
+            w,
+            h,
+            pixels: vec![clear; n],
+            depth: vec![f32::INFINITY; n],
+        }
+    }
+
+    #[inline]
+    fn blend_pixel(&mut self, x: i32, y: i32, col: Color32) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            let idx = y as usize * self.w + x as usize;
+            let dst = self.pixels[idx];
+            let a = col.a() as u32;
+            let inv = 255 - a;
+            let r = ((col.r() as u32 * a + dst.r() as u32 * inv) / 255) as u8;
+            let g = ((col.g() as u32 * a + dst.g() as u32 * inv) / 255) as u8;
+            let b = ((col.b() as u32 * a + dst.b() as u32 * inv) / 255) as u8;
+            self.pixels[idx] = Color32::from_rgb(r, g, b);
+        }
+    }
+
+    #[inline]
+    fn set_pixel_depth(&mut self, x: i32, y: i32, z: f32, col: Color32) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            let idx = y as usize * self.w + x as usize;
+            if z < self.depth[idx] {
+                self.depth[idx] = z;
+                self.pixels[idx] = col;
+            }
+        }
+    }
+
+    /// 1px Bresenham line blended over the buffer (for ground grid and axes).
+    fn line_blend(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: Color32) {
+        let mut x = x0;
+        let mut y = y0;
+        let dx = (x1 - x0).abs();
+        let dy = -(y1 - y0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            self.blend_pixel(x, y, col);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = err * 2;
+            if e2 >= dy {
+                if x == x1 {
+                    break;
+                }
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                if y == y1 {
+                    break;
+                }
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+
+    /// 1px Bresenham line with Z-buffer test.
+    fn line_depth(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), bias: f32, col: Color32) {
+        let x0 = a.0.round() as i32;
+        let y0 = a.1.round() as i32;
+        let x1 = b.0.round() as i32;
+        let y1 = b.1.round() as i32;
+        let steps = (x1 - x0).abs().max((y1 - y0).abs());
+        let mut x = x0;
+        let mut y = y0;
+        let dx = (x1 - x0).abs();
+        let dy = -(y1 - y0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        let mut step = 0i32;
+        loop {
+            let t = if steps > 0 { step as f32 / steps as f32 } else { 0.0 };
+            let z = a.2 + (b.2 - a.2) * t - bias;
+            self.set_pixel_depth(x, y, z, col);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = err * 2;
+            if e2 >= dy {
+                if x == x1 {
+                    break;
+                }
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                if y == y1 {
+                    break;
+                }
+                err += dx;
+                y += sy;
+            }
+            step += 1;
+        }
+    }
+
+    /// Z-buffered flat-shaded triangle using perspective-correct 1/z interpolation.
+    fn fill_triangle(&mut self, v0: (f32, f32, f32), v1: (f32, f32, f32), v2: (f32, f32, f32), col: Color32) {
+        let min_x = v0.0.min(v1.0).min(v2.0).floor().max(0.0) as i32;
+        let max_x = v0.0.max(v1.0).max(v2.0).ceil().min(self.w.saturating_sub(1) as f32) as i32;
+        let min_y = v0.1.min(v1.1).min(v2.1).floor().max(0.0) as i32;
+        let max_y = v0.1.max(v1.1).max(v2.1).ceil().min(self.h.saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+
+        let area = (v1.0 - v0.0) * (v2.1 - v0.1) - (v2.0 - v0.0) * (v1.1 - v0.1);
+        if area.abs() < 1e-4 {
+            return;
+        }
+        let inv_area = 1.0 / area;
+
+        let iz0 = 1.0 / v0.2.max(0.05);
+        let iz1 = 1.0 / v1.2.max(0.05);
+        let iz2 = 1.0 / v2.2.max(0.05);
+
+        for y in min_y..=max_y {
+            let py = y as f32 + 0.5;
+            for x in min_x..=max_x {
+                let px = x as f32 + 0.5;
+                let w0 = ((v1.0 - px) * (v2.1 - py) - (v2.0 - px) * (v1.1 - py)) * inv_area;
+                let w1 = ((v2.0 - px) * (v0.1 - py) - (v0.0 - px) * (v2.1 - py)) * inv_area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    let iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                    if iz > 0.0 {
+                        let z = 1.0 / iz;
+                        self.set_pixel_depth(x, y, z, col);
+                    }
+                }
+            }
+        }
+    }
+
+    fn into_color_image(self) -> egui::ColorImage {
+        egui::ColorImage {
+            size: [self.w, self.h],
+            pixels: self.pixels,
+        }
+    }
+}
+
+/// Liang-Barsky 2D line clip to `[0, max_x] x [0, max_y]`.
+fn clip_line_2d(a: (f32, f32), b: (f32, f32), max_x: f32, max_y: f32) -> Option<((f32, f32), (f32, f32))> {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+
+    for (p, q) in [(-dx, a.0), (dx, max_x - a.0), (-dy, a.1), (dy, max_y - a.1)] {
+        if p.abs() < 1e-6 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+
+    Some(((a.0 + dx * t0, a.1 + dy * t0), (a.0 + dx * t1, a.1 + dy * t1)))
+}
+
+/// Liang-Barsky 2D line clip preserving interpolated depth `z`.
+fn clip_line_depth(
+    a: (f32, f32, f32),
+    b: (f32, f32, f32),
+    max_x: f32,
+    max_y: f32,
+) -> Option<((f32, f32, f32), (f32, f32, f32))> {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let dz = b.2 - a.2;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+
+    for (p, q) in [(-dx, a.0), (dx, max_x - a.0), (-dy, a.1), (dy, max_y - a.1)] {
+        if p.abs() < 1e-6 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+
+    Some((
+        (a.0 + dx * t0, a.1 + dy * t0, a.2 + dz * t0),
+        (a.0 + dx * t1, a.1 + dy * t1, a.2 + dz * t1),
+    ))
 }
 
 /// Collapsible inspector section matching `panels.rs`.

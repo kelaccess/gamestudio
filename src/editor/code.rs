@@ -639,7 +639,7 @@ impl CodeEditor {
                                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                 let tp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("manual_link_tip")));
                                 let msg = format!("Ctrl+Click: manual for '{word}'");
-                                let g = tp.layout_no_wrap(msg, ui_font(11.5), TEXT());
+                                let g = tp.layout_no_wrap(msg, ui_font(14.0), TEXT());
                                 let r = Rect::from_min_size(hpos + egui::vec2(12.0, 14.0), g.size() + egui::vec2(10.0, 4.0));
                                 tp.rect_filled(r, 0.0, PANEL());
                                 tp.rect_stroke(r, 0.0, egui::Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
@@ -786,12 +786,13 @@ impl CodeEditor {
                                     (a + egui::vec2(char_w * 0.5, h - th * 0.5), b + egui::vec2(char_w * 0.5, h - th * 0.5))
                                 }
                             };
-                            let half_head = match cstyle {
-                                CursorStyle::Line => (h * 0.48).max(4.0),
-                                CursorStyle::Block => (h * 0.48).max(4.0),
-                                CursorStyle::Underline => (char_w * 0.48).max(3.0),
+                            let (cw, ch) = match cstyle {
+                                CursorStyle::Line => (2.0_f32.max(px), h),
+                                CursorStyle::Block => (char_w, h),
+                                CursorStyle::Underline => (char_w, (2.0 * px).max(2.0)),
                             };
-                            let half_tail = (half_head * 0.14).max(1.0);
+                            let half_head = (perp.x.abs() * (cw * 0.5) + perp.y.abs() * (ch * 0.5)).max(1.0);
+                            let half_tail = (half_head * 0.35).max(0.5);
                             // Soft outer halo quad
                             let mut halo = egui::Mesh::default();
                             halo.colored_vertex(hc - perp * (half_tail + 2.0), caret_c(0));
@@ -882,28 +883,31 @@ impl CodeEditor {
             if let Some((ci, _, res)) = active_suggest {
                 let mut picked: Option<String> = None;
                 let anchor = egui::pos2(
-                    self.caret.target.x.min((ctx.screen_rect().right() - 360.0).max(8.0)),
-                    (self.caret.target.y + self.caret.height + 4.0).min((ctx.screen_rect().bottom() - 220.0).max(8.0)),
+                    self.caret.target.x.min((ctx.screen_rect().right() - big(480.0, 580.0)).max(8.0)),
+                    (self.caret.target.y + self.caret.height + 4.0).min((ctx.screen_rect().bottom() - 260.0).max(8.0)),
                 );
+                let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
                 egui::Area::new(egui::Id::new("code_suggest_popup"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(anchor)
                     .show(&ctx, |ui| {
                         egui::Frame::new()
                             .fill(PANEL())
-                            .stroke(egui::Stroke::new(1.0_f32, ACCENT()))
-                            .inner_margin(egui::Margin::same(4))
+                            .stroke(egui::Stroke::new(stroke_w, ACCENT()))
+                            .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
-                                ui.set_min_width(big(280.0, 320.0));
-                                ui.set_max_width(big(440.0, 500.0));
+                                let pw = big(460.0, 560.0);
+                                ui.set_min_width(pw);
+                                ui.set_max_width(pw);
+                                let row_h = sz(14.0) + big(10.0, 12.0);
+                                let kind_col_w = ui.fonts(|f| f.layout_no_wrap("setting".into(), mono_font(14.0), TEXT()).size().x) + 12.0;
                                 for (i, item) in res.items.iter().enumerate() {
                                     let sel = i == self.suggest_sel;
-                                    let row_h = big(22.0, 26.0);
                                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::click());
                                     let p = ui.painter();
                                     if sel {
                                         p.rect_filled(rect, 0.0, ACCENT_DIM());
-                                        p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, row_h)), 0.0, ACCENT());
+                                        p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(big(2.0, 3.0), row_h)), 0.0, ACCENT());
                                     } else if resp.hovered() {
                                         p.rect_filled(rect, 0.0, PANEL_HI());
                                     }
@@ -913,14 +917,16 @@ impl CodeEditor {
                                         "kw" => ACCENT(),
                                         _ => DIM(),
                                     };
-                                    p.text(egui::pos2(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, item.kind, mono_font(10.5), kind_col);
-                                    p.text(egui::pos2(rect.left() + 62.0, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(12.5), if sel { TEXT() } else { SOFT() });
-                                    p.with_clip_rect(rect).text(egui::pos2(rect.right() - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(11.0), DIM());
+                                    let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
+                                    clip.text(egui::pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, item.kind, mono_font(14.0), kind_col);
+                                    clip.text(egui::pos2(rect.left() + 8.0 + kind_col_w, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(14.0), if sel { TEXT() } else { SOFT() });
+                                    clip.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(14.0), DIM());
                                     if resp.clicked() {
                                         picked = Some(item.insert.clone());
                                     }
                                 }
-                                ui.label(egui::RichText::new("Tab accepts  |  Up/Down picks  |  Esc closes").font(ui_font(10.5)).color(DIM()));
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new("Tab accepts | Up/Down picks | Esc closes").font(ui_font(14.0)).color(DIM()));
                             });
                     });
                 if let Some(insert) = picked {

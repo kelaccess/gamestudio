@@ -1999,14 +1999,15 @@ impl Editor {
             }
             Screen::Modeler => {
                 let mut add_path = None;
-                let left = style::pinned_panel(ctx, "p8_mod_left", egui::SidePanel::left("p8_mod_left").resizable(true).default_width(280.0).width_range(200.0..=480.0).frame(side), |ui| {
+                let px = engine.shared.borrow().world.fx.pixel.max(1.0);
+                let left = style::pinned_panel(ctx, "p8_mod_left", egui::SidePanel::left("p8_mod_left").resizable(true).default_width(300.0).width_range(220.0..=500.0).frame(side), |ui| {
                     add_path = self.modeler.left_panel(ui, engine);
                 });
                 if clicked(left.response.rect) {
                     self.focus = Panel::Modeler;
                     self.game_focus = false;
                 }
-                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(310.0).width_range(220.0..=520.0).frame(side), |ui| {
+                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(330.0).width_range(240.0..=540.0).frame(side), |ui| {
                     self.modeler.right_panel(ui);
                 });
                 if clicked(right.response.rect) {
@@ -2014,7 +2015,7 @@ impl Editor {
                     self.game_focus = false;
                 }
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(ctx, |ui| {
-                    self.modeler.viewport_panel(ui);
+                    self.modeler.viewport_panel(ui, px);
                 });
                 if let Some(p) = add_path {
                     self.add_object(engine, &p);
@@ -2024,8 +2025,15 @@ impl Editor {
                 return;
             }
             Screen::Synth => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
-                    self.synth_designer.show_contents(ui, engine);
+                let left = style::pinned_panel(ctx, "p8_synth_left", egui::SidePanel::left("p8_synth_left").resizable(true).default_width(320.0).width_range(240.0..=500.0).frame(side), |ui| {
+                    self.synth_designer.left_panel(ui, engine);
+                });
+                if clicked(left.response.rect) {
+                    self.focus = Panel::Synth;
+                    self.game_focus = false;
+                }
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(12))).show(ctx, |ui| {
+                    self.synth_designer.main_panel(ui, engine);
                 });
                 self.viewport = None;
                 return;
