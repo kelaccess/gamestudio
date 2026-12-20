@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const RATE: u32 = 44100;
+/// Longest sound `render_synth` will produce (the designer goes to 2 s; scripts can ask for more).
+const MAX_SYNTH_SECS: f32 = 10.0;
 
 #[derive(Clone)]
 struct Bytes(Arc<Vec<u8>>);
@@ -196,7 +198,8 @@ pub fn note_freq(name: &str) -> Option<f32> {
 }
 
 pub fn render_synth(s: &Synth) -> Vec<f32> {
-    let n = ((s.dur.max(0.005)) * RATE as f32) as usize;
+    let dur = if s.dur.is_finite() { s.dur.clamp(0.005, MAX_SYNTH_SECS) } else { 0.005 };
+    let n = (dur * RATE as f32) as usize;
     let mut out = Vec::with_capacity(n);
     let mut phase = 0.0f32;
     let mut noise_val = 0.0f32;
@@ -387,5 +390,18 @@ impl Audio {
         }
         self.stop_music();
         self.cache.clear();
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    #[test]
+    fn huge_or_broken_durations_stay_bounded() {
+        for dur in [1e9_f32, f32::INFINITY, f32::NAN, -5.0] {
+            let s = Synth { dur, ..Synth::default() };
+            assert!(render_synth(&s).len() <= (MAX_SYNTH_SECS * RATE as f32) as usize + 1, "dur {dur}");
+        }
     }
 }

@@ -476,8 +476,26 @@ impl Editor {
                         // OBJ files usually come with a material file and textures next to them.
                         if crate::assets::ext_of(&text) == "obj" {
                             let mtl = src.with_extension("mtl");
-                            if mtl.exists() {
-                                let _ = std::fs::copy(&mtl, dst_dir.join(mtl.file_name().unwrap()));
+                            if let Some(mtl_name) = mtl.file_name().filter(|_| mtl.exists()) {
+                                let _ = std::fs::copy(&mtl, dst_dir.join(mtl_name));
+                                // Textures the material uses (map_Kd etc.), kept at the same relative path.
+                                let base = mtl.parent().unwrap_or(Path::new("."));
+                                for line in std::fs::read_to_string(&mtl).unwrap_or_default().lines() {
+                                    let t = line.trim();
+                                    if !t.starts_with("map_") && !t.starts_with("bump") && !t.starts_with("norm") {
+                                        continue;
+                                    }
+                                    let Some(tex) = t.split_whitespace().last() else { continue };
+                                    let rel_tex = Path::new(tex);
+                                    if rel_tex.is_absolute() || rel_tex.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                                        continue;
+                                    }
+                                    let to = dst_dir.join(rel_tex);
+                                    if let Some(dir) = to.parent() {
+                                        let _ = std::fs::create_dir_all(dir);
+                                    }
+                                    let _ = std::fs::copy(base.join(rel_tex), to);
+                                }
                             }
                         }
                         let rel = Path::new("assets").join(name).display().to_string();

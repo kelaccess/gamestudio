@@ -247,7 +247,7 @@ pub(super) fn effects(lua: &Lua, g: &Table) -> LResult<()> {
             func!(lua, g, $name, |lua, v: Option<f32>| {
                 let s = sh(lua);
                 let mut st = s.borrow_mut();
-                if let Some(v) = v {
+                if let Some(v) = v.filter(|v| v.is_finite()) {
                     st.world.fx.$field = v.clamp($lo, $hi);
                 }
                 Ok(st.world.fx.$field)

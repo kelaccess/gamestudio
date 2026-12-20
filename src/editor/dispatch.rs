@@ -267,7 +267,9 @@ impl Editor {
     /// restart of the running game), handing it keyboard focus.
     fn start_game(&mut self, engine: &mut Engine, from_start: bool) {
         if self.code.any_dirty() {
-            let _ = self.code.save_all(&engine.root);
+            if let Err(e) = self.code.save_all(&engine.root) {
+                self.toast(format!("couldn't save scripts, playing the last saved version: {e}"), RED());
+            }
         }
         if from_start {
             engine.play_from_start();

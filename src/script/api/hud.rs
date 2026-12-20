@@ -40,7 +40,8 @@ pub(super) fn hud(lua: &Lua, g: &Table) -> LResult<()> {
             Value::Boolean(b) => b.to_string(),
             _ => String::new(),
         };
-        let size = size.unwrap_or_else(|| default_text_size(&st));
+        // Huge sizes crash the text renderer; nothing above a few screens tall is readable anyway.
+        let size = size.filter(|v| v.is_finite()).map_or_else(|| default_text_size(&st), |v| v.clamp(1.0, (st.screen.y * 4.0).max(64.0)));
         let align = match align.as_deref() {
             Some("center") => Align2::CENTER_TOP,
             Some("right") => Align2::RIGHT_TOP,
