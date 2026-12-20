@@ -104,6 +104,10 @@ struct EditMesh {
     /// Per-face paint tile, parallel to `faces`. Never push/remove faces directly: use
     /// `push_face_from`, `remove_face_at`, `retain_valid_faces` or `replace_faces_from` (see paint.rs).
     face_paint: Vec<FaceTile>,
+    /// Per-face, per-corner uv into the face's tile (parallel to `faces` and each face's vertex
+    /// list). Anchors the paint to the surface so vertex moves deform the picture instead of
+    /// re-projecting it; edited only through the helpers in paint.rs.
+    face_uv: Vec<Vec<[f32; 2]>>,
     /// Edge length in texels of every face tile (8, 16 or 32).
     tile_res: usize,
 }
@@ -397,8 +401,8 @@ impl EditMesh {
         let v_base = self.verts.len();
         let f_base = self.faces.len();
         self.verts.extend(other.verts);
-        for (f, tile) in other.faces.into_iter().zip(other.face_paint) {
-            self.push_face_tile(f.into_iter().map(|idx| idx + v_base).collect(), tile);
+        for ((f, tile), uvs) in other.faces.into_iter().zip(other.face_paint).zip(other.face_uv) {
+            self.push_face_with_uvs(f.into_iter().map(|idx| idx + v_base).collect(), tile, uvs);
         }
         f_base
     }
@@ -611,25 +615,10 @@ impl EditMesh {
         let mut touched = vec![false; self.faces.len()];
         self.verts[target_vi] = center;
 
-        for (fidx, f) in self.faces.iter_mut().enumerate() {
+        for (fidx, f) in self.faces.iter().enumerate() {
             touched[fidx] = f.iter().any(|vi| old_set.contains(vi));
-            for vi in f.iter_mut() {
-                if old_set.contains(vi) {
-                    *vi = target_vi;
-                }
-            }
-            // Remove consecutive duplicate vertex indices.
-            let mut dedup: Vec<usize> = Vec::with_capacity(f.len());
-            for &vi in f.iter() {
-                if dedup.last() != Some(&vi) {
-                    dedup.push(vi);
-                }
-            }
-            if dedup.len() > 1 && dedup.first() == dedup.last() {
-                dedup.pop();
-            }
-            *f = dedup;
         }
+        self.remap_face_corners(|vi| if old_set.contains(&vi) { target_vi } else { vi });
         let survivors: Vec<usize> = (0..self.faces.len()).filter(|&fi| self.faces[fi].len() >= 3).collect();
         self.retain_valid_faces();
         for (new_fi, &old_fi) in survivors.iter().enumerate() {
@@ -787,21 +776,7 @@ impl EditMesh {
         }
 
         self.verts = new_verts;
-        for f in &mut self.faces {
-            for vi in f.iter_mut() {
-                *vi = remap[*vi];
-            }
-            let mut dedup: Vec<usize> = Vec::with_capacity(f.len());
-            for &vi in f.iter() {
-                if dedup.last() != Some(&vi) {
-                    dedup.push(vi);
-                }
-            }
-            if dedup.len() > 1 && dedup.first() == dedup.last() {
-                dedup.pop();
-            }
-            *f = dedup;
-        }
+        self.remap_face_corners(|vi| remap[vi]);
         self.retain_valid_faces();
         self.prune_unused_verts();
         merged
@@ -1262,7 +1237,7 @@ impl EditMesh {
             for vi in &mut f {
                 *vi += v_base;
             }
-            self.push_face_from(f, Some(fi));
+            self.push_face_mirrored(f, Some(fi));
         }
     }
 
@@ -1389,7 +1364,7 @@ impl EditMesh {
             for vi in &mut f {
                 *vi = map[*vi];
             }
-            self.push_face_from(f, Some(fi));
+            self.push_face_mirrored(f, Some(fi));
         }
     }
 
@@ -1409,19 +1384,7 @@ impl EditMesh {
             }
         }
         if merged > 0 {
-            for f in &mut self.faces {
-                let mut dedup = Vec::with_capacity(f.len());
-                for &vi in f.iter() {
-                    let r = remap[vi];
-                    if dedup.last().copied() != Some(r) {
-                        dedup.push(r);
-                    }
-                }
-                if dedup.len() > 1 && dedup.first() == dedup.last() {
-                    dedup.pop();
-                }
-                *f = dedup;
-            }
+            self.remap_face_corners(|vi| remap[vi]);
             self.retain_valid_faces();
             self.prune_unused_verts();
         }
@@ -1587,16 +1550,13 @@ impl EditMesh {
             let center = self.face_center(fi);
 
             let mut corners = Vec::with_capacity(f.len());
-            let frame = atlas.and_then(|_| self.face_frame(fi));
-            for &vi in f {
+            let stored = atlas.map(|_| self.corner_uvs(fi));
+            for (k, &vi) in f.iter().enumerate() {
                 let d = self.verts[vi] - center;
                 let u = d.dot(tangent) + 0.5;
                 let v = d.dot(bitangent) + 0.5;
-                match (atlas, &frame) {
-                    (Some(at), Some(fr)) => {
-                        let (pu, pv) = fr.uv(self.verts[vi]);
-                        vt_list.push(at.vt(fi, pu, pv));
-                    }
+                match (atlas, &stored) {
+                    (Some(at), Some(uvs)) => vt_list.push(at.vt(fi, uvs[k][0], uvs[k][1])),
                     _ => vt_list.push([u, v]),
                 }
                 corners.push((vi + 1, vt_list.len(), vn_idx));
@@ -2249,6 +2209,8 @@ impl Modeler {
             self.target.x = 1.2;
         } else if which == "paint" {
             self.debug_paint_scene();
+        } else if which == "paint rotate" {
+            self.debug_paint_rotate_scene();
         } else if which == "paint knife" {
             self.debug_paint_knife_scene();
         } else {
@@ -2425,7 +2387,14 @@ impl Modeler {
                 engine.reload_model_assets(&path);
                 let rel = format!("assets/{safe}.obj");
                 self.selected_obj = format!("{safe}.obj");
-                self.status = if painted { format!("saved {rel} + {safe}.png/.mtl (painted)") } else { format!("saved {rel}") };
+                self.status = if painted {
+                    format!("saved {rel} + {safe}.png/.mtl (painted)")
+                } else {
+                    match Self::stale_paint_files(&assets_dir, &safe) {
+                        stale if stale.is_empty() => format!("saved {rel}"),
+                        stale => format!("saved {rel} (old paint files left unused: {})", stale.join(", ")),
+                    }
+                };
                 Some(rel)
             }
             Err(e) => {
