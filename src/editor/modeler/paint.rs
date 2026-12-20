@@ -364,6 +364,13 @@ fn next_pow2(n: u32) -> u32 {
     n.max(1).next_power_of_two()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often `ensure_synced` found `face_paint` / `face_uv` out of step with `faces` (a face op
+    /// that bypassed the helpers); tests assert it stays zero.
+    pub(super) static SYNC_FALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl EditMesh {
     pub(super) fn from_parts(verts: Vec<Vec3>, faces: Vec<Vec<usize>>) -> Self {
         let mut m = Self { verts, faces, face_paint: Vec::new(), face_uv: Vec::new(), tile_res: DEFAULT_TILE_RES };
@@ -400,8 +407,10 @@ impl EditMesh {
         }
     }
 
-    fn ensure_synced(&mut self) {
+    pub(super) fn ensure_synced(&mut self) {
         if self.face_paint.len() != self.faces.len() || self.face_uv.len() != self.faces.len() {
+            #[cfg(test)]
+            SYNC_FALLBACKS.with(|c| c.set(c.get() + 1));
             self.sync_face_attrs();
         }
     }
@@ -540,6 +549,30 @@ impl EditMesh {
         let mut uvs = uvs;
         uvs.insert(edge + 1, uv);
         self.face_uv[fi] = uvs;
+    }
+
+    /// Removes vertex `vi`: it drops out of every face (with its corner uv), faces left with fewer
+    /// than three corners go, and higher vertex indices shift down.
+    pub(super) fn remove_vertex(&mut self, vi: usize) {
+        if vi >= self.verts.len() {
+            return;
+        }
+        self.ensure_synced();
+        for fi in 0..self.faces.len() {
+            let uvs = self.corner_uvs(fi).into_owned();
+            let mut verts = Vec::with_capacity(self.faces[fi].len());
+            let mut keep = Vec::with_capacity(uvs.len());
+            for (k, &idx) in self.faces[fi].iter().enumerate() {
+                if idx != vi {
+                    verts.push(if idx > vi { idx - 1 } else { idx });
+                    keep.push(uvs[k]);
+                }
+            }
+            self.faces[fi] = verts;
+            self.face_uv[fi] = keep;
+        }
+        self.retain_valid_faces();
+        self.verts.remove(vi);
     }
 
     /// Removes a face and its tile and uvs.

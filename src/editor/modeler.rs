@@ -1661,7 +1661,7 @@ impl Default for Modeler {
             extrude_dist: 0.4,
             inset_scale: 0.75,
             bevel_width: 0.1,
-            bevel_depth: 0.0,
+            bevel_depth: 1.0,
             bevel: None,
             field_mirror: Vec::new(),
             swallow_click: false,
@@ -2767,16 +2767,7 @@ impl Modeler {
             EditMode::Vertex => {
                 if let Some(vi) = self.sel_vert.filter(|&v| v < self.mesh.verts.len()) {
                     self.push_undo();
-                    for f in &mut self.mesh.faces {
-                        f.retain(|&idx| idx != vi);
-                        for idx in f.iter_mut() {
-                            if *idx > vi {
-                                *idx -= 1;
-                            }
-                        }
-                    }
-                    self.mesh.retain_valid_faces();
-                    self.mesh.verts.remove(vi);
+                    self.mesh.remove_vertex(vi);
                     self.clamp_selection();
                     self.status = format!("deleted vertex #{vi}");
                 }
@@ -4803,6 +4794,9 @@ impl Modeler {
     }
 }
 
+/// Fraction of the depth subtracted from edge lines so they win against the coplanar faces they border.
+const EDGE_DEPTH_BIAS: f32 = 0.008;
+
 struct SoftBuf {
     w: usize,
     h: usize,
@@ -4878,7 +4872,10 @@ impl SoftBuf {
         }
     }
 
-    /// 1px Bresenham line with Z-buffer test.
+    /// 1px Bresenham line with Z-buffer test. The bias is `bias` plus a share of the depth itself:
+    /// Bresenham lands up to a pixel away from the exact edge, and the face plane's depth changes by
+    /// a depth-proportional amount per pixel, so a fixed bias lets neighbouring coplanar faces
+    /// overwrite parts of the line (broken dashes).
     fn line_depth(&mut self, a: (f32, f32, f32), b: (f32, f32, f32), bias: f32, col: Color32) {
         let x0 = a.0.round() as i32;
         let y0 = a.1.round() as i32;
@@ -4895,7 +4892,8 @@ impl SoftBuf {
         let mut step = 0i32;
         loop {
             let t = if steps > 0 { step as f32 / steps as f32 } else { 0.0 };
-            let z = a.2 + (b.2 - a.2) * t - bias;
+            let z = a.2 + (b.2 - a.2) * t;
+            let z = z - bias - z * EDGE_DEPTH_BIAS;
             self.set_pixel_depth(x, y, z, col);
             if x == x1 && y == y1 {
                 break;
@@ -5184,6 +5182,116 @@ mod tests {
             let roots: HashSet<usize> = (0..around.len()).map(|x| root(&mut parent, x)).collect();
             assert_eq!(roots.len(), 1, "vertex {v} touches more than one fan");
         }
+    }
+
+    /// Geometry problems of a mesh: open edges, bad winding, T-junctions, duplicate and degenerate faces.
+    #[derive(Default, Debug)]
+    struct MeshReport {
+        boundary: Vec<(usize, usize)>,
+        nonmanifold: usize,
+        flipped_edges: usize,
+        t_junctions: Vec<(usize, usize, usize)>,
+        duplicate_faces: usize,
+        degenerate_faces: Vec<usize>,
+    }
+
+    fn validate_mesh(m: &EditMesh) -> MeshReport {
+        let mut r = MeshReport::default();
+        let mut directed: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut undirected: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut seen_sets: HashSet<Vec<usize>> = HashSet::new();
+        for (fi, f) in m.faces.iter().enumerate() {
+            let n = f.len();
+            let distinct: HashSet<usize> = f.iter().copied().collect();
+            let area = {
+                let mut sum = Vec3::ZERO;
+                for i in 0..n {
+                    sum += m.verts[f[i]].cross(m.verts[f[(i + 1) % n]]);
+                }
+                sum.length() * 0.5
+            };
+            if n < 3 || distinct.len() != n || area < 1e-7 {
+                r.degenerate_faces.push(fi);
+            }
+            let mut key = f.clone();
+            key.sort_unstable();
+            if !seen_sets.insert(key) {
+                r.duplicate_faces += 1;
+            }
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                *directed.entry((a, b)).or_default() += 1;
+                *undirected.entry(edge_key(a, b)).or_default() += 1;
+            }
+        }
+        r.flipped_edges = directed.values().filter(|&&c| c > 1).count();
+        for (&k, &c) in &undirected {
+            match c {
+                1 => r.boundary.push(k),
+                2 => {}
+                _ => r.nonmanifold += 1,
+            }
+        }
+        r.boundary.sort_unstable();
+        for (fi, f) in m.faces.iter().enumerate() {
+            let n = f.len();
+            for i in 0..n {
+                let (pa, pb) = (m.verts[f[i]], m.verts[f[(i + 1) % n]]);
+                let ab = pb - pa;
+                let len2 = ab.length_squared();
+                if len2 < 1e-12 {
+                    continue;
+                }
+                for (vi, &p) in m.verts.iter().enumerate() {
+                    if f.contains(&vi) {
+                        continue;
+                    }
+                    let t = (p - pa).dot(ab) / len2;
+                    if t > 1e-3 && t < 1.0 - 1e-3 && (pa + ab * t).distance(p) < 1e-5 {
+                        r.t_junctions.push((fi, i, vi));
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    fn assert_clean(m: &EditMesh, label: &str) {
+        let r = validate_mesh(m);
+        assert!(r.degenerate_faces.is_empty(), "{label}: degenerate faces {:?}", r.degenerate_faces);
+        assert_eq!(r.duplicate_faces, 0, "{label}: duplicate faces");
+        assert_eq!(r.nonmanifold, 0, "{label}: non-manifold edges");
+        assert_eq!(r.flipped_edges, 0, "{label}: inconsistent winding");
+        assert!(r.t_junctions.is_empty(), "{label}: t-junctions {:?}", r.t_junctions);
+    }
+
+    #[test]
+    fn flat_bevel_meshes_validate_clean() {
+        let plane = EditMesh::grid(4, 2.0);
+        assert_clean(&plane, "plain grid");
+        let mut sub = EditMesh::plane();
+        sub.subdivide_all();
+        sub.subdivide_all();
+        assert_clean(&sub, "subdivided plane");
+        for depth in [0.0, 1.0] {
+            let mut m = EditMesh::grid(4, 2.0);
+            assert!(m.bevel_faces_depth(&[5, 6, 9, 10], 0.15, depth));
+            assert_clean(&m, &format!("flat bevel depth {depth}"));
+            assert_eq!(validate_mesh(&m).boundary.len(), 16, "only the outer rim of the grid stays open");
+        }
+        let mut m = EditMesh::grid(2, 2.0);
+        m.bevel_verts(&[1], 0.2);
+        assert_clean(&m, "bevel_verts open edge");
+        let mut m = EditMesh::grid(2, 2.0);
+        m.bevel_verts(&[0], 0.2);
+        assert_clean(&m, "bevel_verts open corner");
+        let mut m = EditMesh::grid(2, 2.0);
+        m.bevel_verts(&[4], 0.2);
+        assert_clean(&m, "bevel_verts interior");
+        let mut m = EditMesh::cube();
+        m.bevel_verts(&[6], 0.2);
+        assert_clean(&m, "bevel_verts cube");
+        assert!(validate_mesh(&m).boundary.is_empty());
     }
 
     fn assert_paint_synced(m: &EditMesh) {

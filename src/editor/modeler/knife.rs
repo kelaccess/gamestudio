@@ -527,7 +527,7 @@ impl EditMesh {
             }
         }
 
-        self.sync_face_attrs();
+        self.ensure_synced();
         let snapshot = self.paint_snapshot();
         let old = std::mem::take(&mut self.faces);
         let mut kept: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(old.len());
@@ -984,6 +984,120 @@ mod knife_tests {
                 assert!(mesh.verts[i].distance(mesh.verts[j]) > 1e-4, "duplicate verts {i} {j}");
             }
         }
+    }
+
+    fn paint_all(mut m: EditMesh) -> EditMesh {
+        for fi in 0..m.faces.len() {
+            m.face_paint[fi].edit(|px, _| {
+                for (i, p) in px.iter_mut().enumerate() {
+                    *p = [((i * 7 + fi * 31) % 256) as u8, (fi * 40 % 256) as u8, 200, 255];
+                }
+            });
+        }
+        m
+    }
+
+    fn assert_attrs_in_sync(m: &EditMesh, label: &str) {
+        assert_eq!(m.face_paint.len(), m.faces.len(), "{label}: face_paint desynced");
+        assert_eq!(m.face_uv.len(), m.faces.len(), "{label}: face_uv desynced");
+        for (fi, (f, uv)) in m.faces.iter().zip(&m.face_uv).enumerate() {
+            assert_eq!(uv.len(), f.len(), "{label}: face {fi} has {} corners but {} uvs", f.len(), uv.len());
+            assert!(uv.iter().all(|c| c[0].is_finite() && c[1].is_finite()), "{label}: face {fi} has a non-finite uv");
+        }
+    }
+
+    /// Runs `op` on a painted mesh and checks the face attributes straight away: no explicit sync
+    /// and no helper had to repair a desync on the way (`SYNC_FALLBACKS`).
+    fn check_op(label: &str, base: EditMesh, op: impl FnOnce(&mut EditMesh)) {
+        let mut m = paint_all(base);
+        assert_attrs_in_sync(&m, label);
+        paint::SYNC_FALLBACKS.with(|c| c.set(0));
+        op(&mut m);
+        assert_attrs_in_sync(&m, label);
+        assert_eq!(paint::SYNC_FALLBACKS.with(|c| c.get()), 0, "{label}: a helper had to repair a desync");
+    }
+
+    #[test]
+    fn every_face_op_keeps_paint_and_uvs_in_sync() {
+        let (m, _) = setup(0.72, 0.48);
+        let cam = m.camera_basis().0;
+        check_op("extrude", EditMesh::cube(), |m| {
+            m.extrude_face(0, 0.3);
+        });
+        check_op("inset", EditMesh::cube(), |m| {
+            m.inset_face(0, 0.5);
+        });
+        check_op("subdivide_face", EditMesh::cube(), |m| m.subdivide_face(2));
+        check_op("subdivide_all", EditMesh::cube(), |m| m.subdivide_all());
+        for depth in [0.0, 1.0] {
+            check_op("bevel faces cube", EditMesh::cube(), |m| {
+                assert!(m.bevel_faces_depth(&[4], 0.1, depth));
+            });
+            check_op("bevel faces flat", EditMesh::grid(4, 2.0), |m| {
+                assert!(m.bevel_faces_depth(&[5, 6, 9, 10], 0.15, depth));
+            });
+            check_op("bevel faces pinch", EditMesh::grid(4, 2.0), |m| {
+                assert!(m.bevel_faces_depth(&[5, 10], 0.1, depth));
+            });
+        }
+        check_op("bevel verts cube", EditMesh::cube(), |m| {
+            m.bevel_verts(&[6], 0.2);
+        });
+        check_op("bevel verts open edge", EditMesh::grid(2, 2.0), |m| {
+            m.bevel_verts(&[1], 0.2);
+        });
+        check_op("bevel verts open corner", EditMesh::grid(2, 2.0), |m| {
+            m.bevel_verts(&[0], 0.2);
+        });
+        check_op("bevel verts interior", EditMesh::grid(2, 2.0), |m| {
+            m.bevel_verts(&[4], 0.2);
+        });
+        check_op("knife sym x", EditMesh::cube(), |m| {
+            let clicks = [edge_click(m, 4, 7, 0.3), edge_click(m, 1, 2, 0.3)];
+            assert_eq!(m.knife_cut(cam, &clicks, &[0]).mirrored, 1);
+        });
+        check_op("knife plain", EditMesh::cube(), |m| {
+            let clicks = [edge_click(m, 4, 7, 0.4), edge_click(m, 5, 6, 0.4)];
+            assert_eq!(m.knife_cut(cam, &clicks, &[]).cut_faces, 1);
+        });
+        check_op("mirror_x_copy", EditMesh::cube(), |m| m.mirror_x_copy());
+        check_op("auto_mirror_x", EditMesh::cube(), |m| m.auto_mirror_x());
+        let touching = || {
+            let mut m = EditMesh::cube();
+            m.append_mesh(EditMesh::cube(), vec3(1.0, 0.0, 0.0));
+            m
+        };
+        check_op("append_mesh", EditMesh::cube(), |m| {
+            m.append_mesh(EditMesh::cube(), vec3(3.0, 0.0, 0.0));
+        });
+        check_op("weld", touching(), |m| {
+            assert!(m.weld_vertices(0.01) > 0);
+        });
+        check_op("merge by distance", touching(), |m| {
+            assert!(m.merge_by_distance(0.01) > 0);
+        });
+        check_op("pinch", EditMesh::cube(), |m| m.pinch_face_to_point(0));
+        check_op("pinch grid", EditMesh::grid(3, 2.0), |m| m.pinch_face_to_point(4));
+        check_op("delete face", EditMesh::cube(), |m| m.delete_face(0));
+        check_op("delete part", touching(), |m| m.delete_part(0));
+        check_op("delete vertex", EditMesh::cube(), |m| m.remove_vertex(0));
+        check_op("delete vertex grid", EditMesh::grid(2, 2.0), |m| m.remove_vertex(4));
+        check_op("duplicate part", EditMesh::cube(), |m| {
+            m.duplicate_part(0);
+        });
+        check_op("flip", EditMesh::cube(), |m| m.flip_normals());
+        check_op("recalc", EditMesh::cube(), |m| m.recalc_normals_outward());
+    }
+
+    #[test]
+    fn deleting_a_vertex_keeps_the_other_corner_uvs() {
+        let mut m = paint_all(EditMesh::cube());
+        let (face, uvs) = (m.faces[0].clone(), m.face_uv[0].clone());
+        let gone = face[1];
+        m.remove_vertex(gone);
+        assert_attrs_in_sync(&m, "remove_vertex");
+        assert_eq!(m.faces[0].len(), 3);
+        assert_eq!(m.face_uv[0], vec![uvs[0], uvs[2], uvs[3]]);
     }
 
     #[test]
