@@ -10,6 +10,7 @@ mod lua_assist;
 mod manual;
 mod dialogs;
 mod menu;
+pub mod modeler;
 mod palette;
 mod panels;
 pub mod projects;
@@ -39,6 +40,7 @@ pub enum Panel {
     Assets,
     Console,
     Synth,
+    Modeler,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -53,6 +55,7 @@ pub enum Screen {
     Scene,
     Code,
     Synth,
+    Modeler,
     Console,
 }
 
@@ -62,6 +65,7 @@ impl Screen {
             Panel::Viewport | Panel::Hierarchy | Panel::Inspector => Screen::Scene,
             Panel::Code | Panel::Assets => Screen::Code,
             Panel::Synth => Screen::Synth,
+            Panel::Modeler => Screen::Modeler,
             Panel::Console => Screen::Console,
         }
     }
@@ -200,6 +204,7 @@ pub struct Editor {
     api_filter: String,
     center_code: bool,
     center_synth: bool,
+    center_modeler: bool,
     /// Where the game image goes this frame (points). None = full window / separate window.
     pub viewport: Option<Rect>,
     pub game_tex: egui::TextureId,
@@ -208,6 +213,7 @@ pub struct Editor {
     /// Project viewer (File > Projects, and at startup without a project argument).
     pub projects: projects::ProjectsView,
     synth_designer: synth_panel::SynthDesigner,
+    modeler: modeler::Modeler,
     manual: manual::Manual,
     show_files: bool,
     /// Set when the app should write the project thumbnail this frame (taken by app.rs).
@@ -236,6 +242,7 @@ impl Editor {
             detached: false,
             projects: Default::default(),
             synth_designer: Default::default(),
+            modeler: Default::default(),
             manual: Default::default(),
             show_files: true,
             thumb_request: false,
@@ -275,6 +282,7 @@ impl Editor {
             api_filter: String::new(),
             center_code: false,
             center_synth: false,
+            center_modeler: false,
             viewport: None,
             game_tex,
             quit: false,
@@ -1085,8 +1093,20 @@ impl Editor {
                     self.set_focus(ctx, engine, Panel::Viewport);
                 } else {
                     self.center_code = false;
+                    self.center_modeler = false;
                     self.center_synth = true;
                     self.set_focus(ctx, engine, Panel::Synth);
+                }
+            }
+            Modeler => {
+                if self.focus == Panel::Modeler || self.center_modeler {
+                    self.center_modeler = false;
+                    self.set_focus(ctx, engine, Panel::Viewport);
+                } else {
+                    self.center_code = false;
+                    self.center_synth = false;
+                    self.center_modeler = true;
+                    self.set_focus(ctx, engine, Panel::Modeler);
                 }
             }
             ExportGame => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::ExportGame, engine)),
@@ -1505,12 +1525,13 @@ impl Editor {
                     let tabs = [
                         (Screen::Scene, &ICON_SCENE[..], "Scene: place and edit objects (Ctrl+1, Alt+Left/Right)", Panel::Viewport),
                         (Screen::Code, &ICON_CODE[..], "Code: Lua scripts and project files (Ctrl+2)", Panel::Code),
+                        (Screen::Modeler, &ICON_MODELER[..], "3D Modeler: build and export .obj models", Panel::Modeler),
                         (Screen::Synth, &ICON_SYNTH[..], "Synth: chiptune sound designer", Panel::Synth),
                         (Screen::Console, &ICON_CONSOLE[..], "Console: messages and Lua commands (Ctrl+6)", Panel::Console),
                     ];
                     let w = 44.0;
                     for (i, (scr, icon, tip, panel)) in tabs.iter().enumerate() {
-                        let rect = Rect::from_min_size(egui::pos2(full.right() - 8.0 - w * (4 - i) as f32, full.top() + 4.0), egui::vec2(w - 4.0, full.height() - 4.0));
+                        let rect = Rect::from_min_size(egui::pos2(full.right() - 8.0 - w * (5 - i) as f32, full.top() + 4.0), egui::vec2(w - 4.0, full.height() - 4.0));
                         let resp = style::tip(ui.interact(rect, egui::Id::new(("screen_tab", i)), egui::Sense::click()), tip);
                         let active = cur == *scr;
                         let p = ui.painter();
@@ -1583,8 +1604,9 @@ impl Editor {
         if pk {
             self.center_code = scr == Screen::Code;
             self.center_synth = scr == Screen::Synth;
+            self.center_modeler = scr == Screen::Modeler;
         }
-        // the retro look has no tab strip on the Scene screen and no Scene/Synth tab on the Code screen
+        // the retro look has no tab strip on the Scene screen and no Scene/Synth/Modeler tab on the Code screen
         if !pk || scr == Screen::Code {
             let strip_h = big(36.0, 38.0);
             let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), strip_h), egui::Sense::hover());
@@ -1595,9 +1617,10 @@ impl Editor {
             }
             self.code.active = self.code.active.min(self.code.tabs.len().saturating_sub(1));
 
-            // (label, dirty, kind: 0=Scene, 1=Synth, 2=Code)
+            // (label, dirty, kind: 0=Scene, 1=Synth, 3=Modeler, 2=Code)
             let mut entries: Vec<(String, bool, u8)> = vec![("Scene".into(), false, 0)];
             if !pk {
+                entries.push(("Modeler".into(), false, 3));
                 entries.push(("Synth".into(), false, 1));
             }
             let code_start = entries.len();
@@ -1613,6 +1636,7 @@ impl Editor {
             for (i, (label, dirty, kind)) in entries.iter().enumerate() {
                 let is_scene = *kind == 0;
                 let is_synth = *kind == 1;
+                let is_modeler = *kind == 3;
                 if pk && is_scene {
                     continue;
                 }
@@ -1623,8 +1647,9 @@ impl Editor {
                 x += w;
                 let resp = ui.interact(rect, egui::Id::new(("center_tab", i)), egui::Sense::click());
                 let active = match *kind {
-                    0 => !self.center_code && !self.center_synth,
+                    0 => !self.center_code && !self.center_synth && !self.center_modeler,
                     1 => self.center_synth,
+                    3 => self.center_modeler,
                     _ => self.center_code && self.code.active == i - code_start,
                 };
                 let p = ui.painter();
@@ -1674,6 +1699,8 @@ impl Editor {
                     style::tip(resp.clone(), &format!("{}  (middle-click or Ctrl+W closes it)", self.code.tabs[ci].path));
                 } else if is_synth {
                     style::tip(resp.clone(), "Synth: chiptune sound designer");
+                } else if is_modeler {
+                    style::tip(resp.clone(), "Modeler: build and export 3D .obj models");
                 } else {
                     style::tip(resp.clone(), "Scene: the 3D view (Ctrl+1)");
                 }
@@ -1695,17 +1722,25 @@ impl Editor {
             }
             if let Some(ci) = switch_code {
                 self.center_synth = false;
+                self.center_modeler = false;
                 self.center_code = true;
                 self.code.active = ci;
                 self.set_focus(&ctx, engine, Panel::Code);
             } else if let Some(kind) = switch {
                 if kind == 1 {
                     self.center_code = false;
+                    self.center_modeler = false;
                     self.center_synth = true;
                     self.set_focus(&ctx, engine, Panel::Synth);
+                } else if kind == 3 {
+                    self.center_code = false;
+                    self.center_synth = false;
+                    self.center_modeler = true;
+                    self.set_focus(&ctx, engine, Panel::Modeler);
                 } else {
                     self.center_code = false;
                     self.center_synth = false;
+                    self.center_modeler = false;
                     self.set_focus(&ctx, engine, Panel::Viewport);
                 }
             }
@@ -1714,6 +1749,25 @@ impl Editor {
         let content = ui.available_rect_before_wrap();
         let pressed = ctx.input(|i| i.pointer.primary_pressed() || i.pointer.secondary_pressed());
         let clicked_here = pressed && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| content.contains(p));
+        if self.center_modeler && !pk {
+            self.viewport = None;
+            if clicked_here {
+                self.focus = Panel::Modeler;
+                self.game_focus = false;
+            }
+            let mut add_path = None;
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
+                ui.set_clip_rect(content);
+                egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                    add_path = self.modeler.show_contents(ui, engine);
+                });
+            });
+            if let Some(p) = add_path {
+                self.add_object(engine, &p);
+                self.toast(format!("added {p}"), GREEN());
+            }
+            return;
+        }
         if self.center_synth && !pk {
             self.viewport = None;
             if clicked_here {
@@ -1933,6 +1987,18 @@ impl Editor {
                     }
                 }
             }
+            Screen::Modeler => {
+                let mut add_path = None;
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(12))).show(ctx, |ui| {
+                    add_path = self.modeler.show_contents(ui, engine);
+                });
+                if let Some(p) = add_path {
+                    self.add_object(engine, &p);
+                    self.toast(format!("added {p}"), GREEN());
+                }
+                self.viewport = None;
+                return;
+            }
             Screen::Synth => {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
                     self.synth_designer.show_contents(ui, engine);
@@ -2022,6 +2088,7 @@ fn icon_button(ui: &mut egui::Ui, rect: Rect, icon: Icon, color: Color32, enable
 // 7 x 7 pixel-art icons for the retro screen tabs
 const ICON_SCENE: [&str; 7] = ["..###..", "##...##", "#.###.#", "#..#..#", "#..#..#", "##.#.##", "..###.."];
 const ICON_CODE: [&str; 7] = ["####...", ".......", ".#####.", ".......", ".###...", ".......", "#####.."];
+const ICON_MODELER: [&str; 7] = ["..###..", ".#...#.", "#.###.#", "#..#..#", "#..#..#", ".#.#.#.", "..###.."];
 const ICON_SYNTH: [&str; 7] = ["...####", "...#..#", "...#..#", "...#..#", ".###.##", ".###.##", "......."];
 const ICON_CONSOLE: [&str; 7] = [".......", "#......", ".#.....", "..#....", ".#.....", "#..###.", "......."];
 

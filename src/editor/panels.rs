@@ -569,11 +569,69 @@ impl Editor {
         if fr.has_focus() && (key(ctx, Key::Escape) || key(ctx, Key::ArrowDown) || key(ctx, Key::Enter)) {
             fr.surrender_focus();
         }
+        let mut run_action: Option<Action> = None;
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if style::tip(ui.small_button("+ Script"), "Create a new Lua script in scripts/").clicked() {
+                run_action = Some(Action::NewScript);
+            }
+            if style::tip(ui.small_button("Import"), "Copy models, images, or sounds into this project").clicked() {
+                run_action = Some(Action::Import);
+            }
+        });
+        ui.add_space(2.0);
+
         let filter = self.asset_filter.to_lowercase();
-        let list: Vec<String> = self.files.iter().filter(|f| filter.is_empty() || f.to_lowercase().contains(&filter)).cloned().collect();
-        let n = list.len();
+        let filtering = !filter.is_empty();
+        let collapsed_id = Id::new("assets_collapsed_dirs");
+        let mut collapsed_dirs = ctx.data_mut(|d| d.get_temp_mut_or_default::<std::collections::BTreeSet<String>>(collapsed_id).clone());
+
+        let mut folders: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
+        let mut root_files: Vec<String> = Vec::new();
+        for f in &self.files {
+            if filtering && !f.to_lowercase().contains(&filter) {
+                continue;
+            }
+            if let Some((dir, rest)) = f.split_once('/') {
+                folders.entry(format!("{dir}/")).or_default().push((f.clone(), rest.to_string()));
+            } else {
+                root_files.push(f.clone());
+            }
+        }
+
+        enum AssetRow {
+            Folder { key: String, label: String, count: usize, collapsed: bool },
+            File { path: String, display: String, in_folder: bool, is_last: bool },
+        }
+
+        let mut rows: Vec<AssetRow> = Vec::new();
+        for (dir, files) in folders {
+            let count = files.len();
+            let collapsed = !filtering && collapsed_dirs.contains(&dir);
+            rows.push(AssetRow::Folder { key: dir.clone(), label: dir, count, collapsed });
+            if !collapsed {
+                for (idx, (path, display)) in files.into_iter().enumerate() {
+                    rows.push(AssetRow::File { path, display, in_folder: true, is_last: idx + 1 == count });
+                }
+            }
+        }
+        if !root_files.is_empty() {
+            let root_key = String::new();
+            let count = root_files.len();
+            let collapsed = !filtering && collapsed_dirs.contains(&root_key);
+            rows.push(AssetRow::Folder { key: root_key, label: "root".to_string(), count, collapsed });
+            if !collapsed {
+                for (idx, path) in root_files.into_iter().enumerate() {
+                    rows.push(AssetRow::File { display: path.clone(), path, in_folder: true, is_last: idx + 1 == count });
+                }
+            }
+        }
+
+        let n = rows.len();
         self.asset_sel = self.asset_sel.min(n.saturating_sub(1));
         let mut activate = None;
+        let mut toggle_dir = None;
         let mut scroll = false;
         if focused && !style::typing(&ctx) {
             if key(ctx, Key::Slash) {
@@ -588,7 +646,16 @@ impl Editor {
                 scroll = true;
             }
             if key(ctx, Key::Enter) && n > 0 {
-                activate = Some(list[self.asset_sel].clone());
+                match &rows[self.asset_sel] {
+                    AssetRow::Folder { key, .. } => {
+                        if !filtering {
+                            toggle_dir = Some(key.clone());
+                        }
+                    }
+                    AssetRow::File { path, .. } => {
+                        activate = Some(path.clone());
+                    }
+                }
             }
         }
         if n == 0 {
@@ -599,40 +666,87 @@ impl Editor {
                 format!("No file matches \"{}\".", self.asset_filter)
             };
             ui.add(egui::Label::new(RichText::new(msg).color(DIM())).wrap());
-        }
-        egui::ScrollArea::vertical().id_salt("asset_scroll").auto_shrink([false, false]).show_rows(ui, row_h(), n, |ui, range| {
-            for i in range {
-                let f = &list[i];
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h()), Sense::click());
-                let p = ui.painter();
-                if i == self.asset_sel && focused {
-                    p.rect_filled(rect, 0.0, ACCENT_DIM());
-                    p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, row_h())), 0.0, ACCENT());
-                    if scroll {
-                        resp.scroll_to_me(None);
+        } else {
+            egui::ScrollArea::vertical().id_salt("asset_scroll").auto_shrink([false, false]).show_rows(ui, row_h(), n, |ui, range| {
+                for i in range {
+                    let row = &rows[i];
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h()), Sense::click());
+                    let p = ui.painter();
+                    let is_sel = i == self.asset_sel && focused;
+                    if is_sel {
+                        p.rect_filled(rect, 0.0, ACCENT_DIM());
+                        p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, row_h())), 0.0, ACCENT());
+                        if scroll {
+                            resp.scroll_to_me(None);
+                        }
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 0.0, PANEL_HI());
                     }
-                } else if resp.hovered() {
-                    p.rect_filled(rect, 0.0, PANEL_HI());
+                    match row {
+                        AssetRow::Folder { key, label, count, collapsed } => {
+                            let arrow = if *collapsed { ">" } else { "v" };
+                            let arrow_col = if resp.hovered() { TEXT() } else { DIM() };
+                            let arrow_g = p.layout_no_wrap(arrow.to_string(), ui_font(12.5), arrow_col);
+                            let name_g = p.layout_no_wrap(label.clone(), ui_font(14.0), TEXT());
+                            let count_g = p.layout_no_wrap(count.to_string(), ui_font(12.5), DIM());
+                            let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
+                            clip.galley(egui::pos2(rect.left() + 8.0, rect.center().y - arrow_g.size().y / 2.0), arrow_g, arrow_col);
+                            clip.galley(egui::pos2(rect.left() + 22.0, rect.center().y - name_g.size().y / 2.0), name_g, TEXT());
+                            clip.galley(egui::pos2(rect.right() - 6.0 - count_g.size().x, rect.center().y - count_g.size().y / 2.0), count_g, DIM());
+                            if resp.clicked() {
+                                self.asset_sel = i;
+                                self.focus = Panel::Assets;
+                                if !filtering {
+                                    toggle_dir = Some(key.clone());
+                                }
+                            }
+                            style::tip(resp, "Click or Enter to expand or collapse folder");
+                        }
+                        AssetRow::File { path, display, in_folder, is_last } => {
+                            let text_x = if *in_folder {
+                                let guide_x = rect.left() + 13.0;
+                                let v_end = if *is_last { rect.center().y } else { rect.bottom() };
+                                p.line_segment([egui::pos2(guide_x, rect.top()), egui::pos2(guide_x, v_end)], Stroke::new(1.0_f32, BORDER()));
+                                p.line_segment([egui::pos2(guide_x, rect.center().y), egui::pos2(guide_x + 7.0, rect.center().y)], Stroke::new(1.0_f32, BORDER()));
+                                rect.left() + 25.0
+                            } else {
+                                rect.left() + 8.0
+                            };
+                            let (kind, col) = kind_of(path);
+                            // the type label only shows when it fits next to the name
+                            let name_g = p.layout_no_wrap(display.clone(), ui_font(14.5), TEXT());
+                            let kind_g = p.layout_no_wrap(kind.to_string(), ui_font(12.5), col);
+                            let indent = text_x - rect.left();
+                            let fits = indent + name_g.size().x + kind_g.size().x + 16.0 <= rect.width();
+                            let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
+                            clip.galley(egui::pos2(text_x, rect.center().y - name_g.size().y / 2.0), name_g, TEXT());
+                            if fits {
+                                clip.galley(egui::pos2(rect.right() - 6.0 - kind_g.size().x, rect.center().y - kind_g.size().y / 2.0), kind_g, col);
+                            }
+                            if resp.clicked() {
+                                self.asset_sel = i;
+                                self.focus = Panel::Assets;
+                            }
+                            if resp.double_clicked() {
+                                activate = Some(path.clone());
+                            }
+                            style::tip(resp, "Enter or double-click: open code, add a prefab or model, put a texture on the selected object, or play a sound");
+                        }
+                    }
                 }
-                let (kind, col) = kind_of(f);
-                // the type label only shows when it fits next to the name
-                let name_g = p.layout_no_wrap(f.to_string(), ui_font(14.5), TEXT());
-                let kind_g = p.layout_no_wrap(kind.to_string(), ui_font(12.5), col);
-                let fits = name_g.size().x + kind_g.size().x + 24.0 <= rect.width();
-                p.with_clip_rect(rect.intersect(p.clip_rect())).galley(egui::pos2(rect.left() + 8.0, rect.center().y - name_g.size().y / 2.0), name_g, TEXT());
-                if fits {
-                    p.galley(egui::pos2(rect.right() - 6.0 - kind_g.size().x, rect.center().y - kind_g.size().y / 2.0), kind_g, col);
-                }
-                if resp.clicked() {
-                    self.asset_sel = i;
-                    self.focus = Panel::Assets;
-                }
-                if resp.double_clicked() {
-                    activate = Some(f.clone());
-                }
-                style::tip(resp, "Enter or double-click: open code, add a prefab or model, put a texture on the selected object, or play a sound");
+            });
+        }
+        if let Some(dir) = toggle_dir {
+            if !collapsed_dirs.remove(&dir) {
+                collapsed_dirs.insert(dir);
             }
-        });
+            ctx.data_mut(|d| {
+                *d.get_temp_mut_or_default::<std::collections::BTreeSet<String>>(collapsed_id) = collapsed_dirs;
+            });
+        }
+        if let Some(a) = run_action {
+            self.run(a, ctx, engine);
+        }
         if let Some(f) = activate {
             self.activate_asset(ctx, engine, &f);
         }

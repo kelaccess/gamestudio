@@ -1,0 +1,2067 @@
+//! Simplified Blender/Blockbench-style 3D model editor that loads and exports Wavefront `.obj` files in `assets/`.
+
+use super::style::*;
+use crate::engine::Engine;
+use egui::{Align2, Color32, CornerRadius, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
+use glam::{vec3, Vec3};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::f32::consts::{PI, TAU};
+
+const MAX_UNDO: usize = 32;
+const DEFAULT_MODEL_NAME: &str = "my_model";
+const SNAP_STEP: f32 = 0.25_f32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditMode {
+    Face,
+    Vertex,
+    Object,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct GizmoDrag {
+    axis: usize,
+    start_screen: Pos2,
+    axis_screen_dir: Vec2,
+    world_per_px: f32,
+}
+
+#[derive(Clone)]
+struct EditMesh {
+    verts: Vec<Vec3>,
+    /// Polygons (tris, quads, or n-gons) with CCW outward winding.
+    faces: Vec<Vec<usize>>,
+}
+
+impl EditMesh {
+    fn cube() -> Self {
+        Self::box_at(Vec3::new(0.0, 0.5, 0.0), Vec3::splat(1.0))
+    }
+
+    fn box_at(center: Vec3, size: Vec3) -> Self {
+        let h = size * 0.5;
+        let verts = vec![
+            center + vec3(-h.x, -h.y, -h.z), // 0
+            center + vec3(h.x, -h.y, -h.z),  // 1
+            center + vec3(h.x, h.y, -h.z),   // 2
+            center + vec3(-h.x, h.y, -h.z),  // 3
+            center + vec3(-h.x, -h.y, h.z),  // 4
+            center + vec3(h.x, -h.y, h.z),   // 5
+            center + vec3(h.x, h.y, h.z),    // 6
+            center + vec3(-h.x, h.y, h.z),   // 7
+        ];
+        let faces = vec![
+            vec![4, 5, 6, 7], // +Z front
+            vec![1, 0, 3, 2], // -Z back
+            vec![5, 1, 2, 6], // +X right
+            vec![0, 4, 7, 3], // -X left
+            vec![7, 6, 2, 3], // +Y top
+            vec![0, 1, 5, 4], // -Y bottom
+        ];
+        Self { verts, faces }
+    }
+
+    fn pyramid() -> Self {
+        let verts = vec![
+            vec3(-0.5, 0.0, -0.5), // 0 back-left
+            vec3(0.5, 0.0, -0.5),  // 1 back-right
+            vec3(0.5, 0.0, 0.5),   // 2 front-right
+            vec3(-0.5, 0.0, 0.5),  // 3 front-left
+            vec3(0.0, 1.0, 0.0),   // 4 apex
+        ];
+        let faces = vec![
+            vec![0, 1, 2, 3], // -Y bottom
+            vec![3, 2, 4],    // +Z front
+            vec![2, 1, 4],    // +X right
+            vec![1, 0, 4],    // -Z back
+            vec![0, 3, 4],    // -X left
+        ];
+        Self { verts, faces }
+    }
+
+    fn cylinder(segments: usize) -> Self {
+        let segs = segments.max(3);
+        let r = 0.5_f32;
+        let mut verts = Vec::with_capacity(segs * 2);
+        for i in 0..segs {
+            let a = (i as f32 / segs as f32) * TAU;
+            let x = a.cos() * r;
+            let z = -a.sin() * r;
+            verts.push(vec3(x, 0.0, z));
+            verts.push(vec3(x, 1.0, z));
+        }
+
+        let mut faces = Vec::with_capacity(segs + 2);
+        let mut top = Vec::with_capacity(segs);
+        let mut bottom = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let n = (i + 1) % segs;
+            let b0 = i * 2;
+            let t0 = b0 + 1;
+            let b1 = n * 2;
+            let t1 = b1 + 1;
+            faces.push(vec![b0, b1, t1, t0]);
+            top.push(t0);
+            bottom.push(b0);
+        }
+        bottom.reverse();
+        faces.push(top);
+        faces.push(bottom);
+        Self { verts, faces }
+    }
+
+    fn sphere(segments: usize, rings: usize) -> Self {
+        let segs = segments.max(6);
+        let rings = rings.max(4);
+        let r = 0.5_f32;
+        let center = vec3(0.0, r, 0.0);
+
+        let mut verts = Vec::new();
+        let top_pole = 0;
+        verts.push(center + vec3(0.0, r, 0.0));
+
+        for ri in 1..rings {
+            let phi = (ri as f32 / rings as f32) * PI;
+            let y = phi.cos() * r;
+            let ring_r = phi.sin() * r;
+            for si in 0..segs {
+                let theta = (si as f32 / segs as f32) * TAU;
+                let x = theta.cos() * ring_r;
+                let z = -theta.sin() * ring_r;
+                verts.push(center + vec3(x, y, z));
+            }
+        }
+
+        let bot_pole = verts.len();
+        verts.push(center + vec3(0.0, -r, 0.0));
+
+        let mut faces = Vec::new();
+        let ring_start = |ri: usize| -> usize { 1 + (ri - 1) * segs };
+
+        // Top cap triangles.
+        let r1 = ring_start(1);
+        for si in 0..segs {
+            let n = (si + 1) % segs;
+            faces.push(vec![top_pole, r1 + si, r1 + n]);
+        }
+
+        // Middle quad bands.
+        for ri in 1..(rings - 1) {
+            let a = ring_start(ri);
+            let b = ring_start(ri + 1);
+            for si in 0..segs {
+                let n = (si + 1) % segs;
+                faces.push(vec![a + si, b + si, b + n, a + n]);
+            }
+        }
+
+        // Bottom cap triangles.
+        let rl = ring_start(rings - 1);
+        for si in 0..segs {
+            let n = (si + 1) % segs;
+            faces.push(vec![rl + si, bot_pole, rl + n]);
+        }
+
+        Self { verts, faces }
+    }
+
+    fn plane() -> Self {
+        let h = 0.8_f32;
+        let verts = vec![
+            vec3(-h, 0.0, h),
+            vec3(h, 0.0, h),
+            vec3(h, 0.0, -h),
+            vec3(-h, 0.0, -h),
+        ];
+        let faces = vec![vec![0, 1, 2, 3]];
+        Self { verts, faces }
+    }
+
+    fn append_mesh(&mut self, mut other: EditMesh, offset: Vec3) -> usize {
+        for v in &mut other.verts {
+            *v += offset;
+        }
+        let v_base = self.verts.len();
+        let f_base = self.faces.len();
+        self.verts.extend(other.verts);
+        for f in other.faces {
+            self.faces.push(f.into_iter().map(|idx| idx + v_base).collect());
+        }
+        f_base
+    }
+
+    fn next_append_offset(&self) -> Vec3 {
+        let count = self.count_components() as f32;
+        let step = (count % 5.0) - 0.5;
+        vec3(1.1 + step * 0.3, 0.0, ((count * 0.8).sin()) * 0.6)
+    }
+
+    fn count_components(&self) -> usize {
+        let mut visited = vec![false; self.faces.len()];
+        let mut count = 0;
+        for fi in 0..self.faces.len() {
+            if visited[fi] {
+                continue;
+            }
+            count += 1;
+            let comp = self.connected_faces(fi);
+            for cf in comp {
+                visited[cf] = true;
+            }
+        }
+        count
+    }
+
+    fn connected_faces(&self, seed_face: usize) -> Vec<usize> {
+        if seed_face >= self.faces.len() {
+            return Vec::new();
+        }
+        let mut vert_to_faces: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (fi, f) in self.faces.iter().enumerate() {
+            for &vi in f {
+                vert_to_faces.entry(vi).or_default().push(fi);
+            }
+        }
+        let mut visited = vec![false; self.faces.len()];
+        let mut queue = VecDeque::new();
+        let mut result = Vec::new();
+        visited[seed_face] = true;
+        queue.push_back(seed_face);
+        while let Some(fi) = queue.pop_front() {
+            result.push(fi);
+            for &vi in &self.faces[fi] {
+                if let Some(neighbors) = vert_to_faces.get(&vi) {
+                    for &nfi in neighbors {
+                        if !visited[nfi] {
+                            visited[nfi] = true;
+                            queue.push_back(nfi);
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    fn unique_verts_of_faces(&self, face_indices: &[usize]) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &fi in face_indices {
+            if let Some(f) = self.faces.get(fi) {
+                for &vi in f {
+                    if vi < self.verts.len() && seen.insert(vi) {
+                        out.push(vi);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn face_center(&self, fi: usize) -> Vec3 {
+        let f = &self.faces[fi];
+        if f.is_empty() {
+            return Vec3::ZERO;
+        }
+        let sum = f.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.verts[vi]);
+        sum / (f.len() as f32)
+    }
+
+    fn part_center(&self, seed_face: usize) -> Vec3 {
+        let faces = self.connected_faces(seed_face);
+        let verts = self.unique_verts_of_faces(&faces);
+        if verts.is_empty() {
+            return Vec3::ZERO;
+        }
+        let sum = verts.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.verts[vi]);
+        sum / (verts.len() as f32)
+    }
+
+    fn tri_count(&self) -> usize {
+        self.faces.iter().map(|f| f.len().saturating_sub(2)).sum()
+    }
+
+    /// Computes outward unit normal using Newell's method.
+    fn face_normal(&self, fi: usize) -> Vec3 {
+        let f = &self.faces[fi];
+        let n = f.len();
+        if n < 3 {
+            return Vec3::Y;
+        }
+        let mut normal = Vec3::ZERO;
+        for i in 0..n {
+            let a = self.verts[f[i]];
+            let b = self.verts[f[(i + 1) % n]];
+            normal.x += (a.y - b.y) * (a.z + b.z);
+            normal.y += (a.z - b.z) * (a.x + b.x);
+            normal.z += (a.x - b.x) * (a.y + b.y);
+        }
+        if normal.length_squared() > 1e-10 {
+            normal.normalize()
+        } else {
+            Vec3::Y
+        }
+    }
+
+    fn extrude_face(&mut self, fi: usize, dist: f32) -> Option<usize> {
+        if fi >= self.faces.len() || self.faces[fi].len() < 3 {
+            return None;
+        }
+        let normal = self.face_normal(fi);
+        let old = self.faces[fi].clone();
+        let n = old.len();
+        let mut new_indices = Vec::with_capacity(n);
+        for &vi in &old {
+            let p = self.verts[vi] + normal * dist;
+            new_indices.push(self.verts.len());
+            self.verts.push(p);
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.faces.push(vec![old[i], old[j], new_indices[j], new_indices[i]]);
+        }
+        self.faces[fi] = new_indices;
+        Some(fi)
+    }
+
+    fn inset_face(&mut self, fi: usize, scale: f32) -> Option<usize> {
+        if fi >= self.faces.len() || self.faces[fi].len() < 3 {
+            return None;
+        }
+        let center = self.face_center(fi);
+        let old = self.faces[fi].clone();
+        let n = old.len();
+        let s = scale.clamp(0.05, 0.99);
+        let mut new_indices = Vec::with_capacity(n);
+        for &vi in &old {
+            let p = center + (self.verts[vi] - center) * s;
+            new_indices.push(self.verts.len());
+            self.verts.push(p);
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.faces.push(vec![old[i], old[j], new_indices[j], new_indices[i]]);
+        }
+        self.faces[fi] = new_indices;
+        Some(fi)
+    }
+
+    fn scale_face(&mut self, fi: usize, factor: f32) {
+        if fi >= self.faces.len() {
+            return;
+        }
+        let center = self.face_center(fi);
+        let verts = self.unique_verts_of_faces(&[fi]);
+        for vi in verts {
+            self.verts[vi] = center + (self.verts[vi] - center) * factor;
+        }
+    }
+
+    fn pinch_face_to_point(&mut self, fi: usize) {
+        if fi >= self.faces.len() {
+            return;
+        }
+        let center = self.face_center(fi);
+        let old = self.faces[fi].clone();
+        if old.is_empty() {
+            return;
+        }
+        let target_vi = old[0];
+        let old_set: HashSet<usize> = old.into_iter().collect();
+        self.verts[target_vi] = center;
+
+        for f in &mut self.faces {
+            for vi in f.iter_mut() {
+                if old_set.contains(vi) {
+                    *vi = target_vi;
+                }
+            }
+            // Remove consecutive duplicate vertex indices.
+            let mut dedup: Vec<usize> = Vec::with_capacity(f.len());
+            for &vi in f.iter() {
+                if dedup.last() != Some(&vi) {
+                    dedup.push(vi);
+                }
+            }
+            if dedup.len() > 1 && dedup.first() == dedup.last() {
+                dedup.pop();
+            }
+            *f = dedup;
+        }
+        self.faces.retain(|f| f.len() >= 3);
+        self.prune_unused_verts();
+    }
+
+    fn subdivide_face(&mut self, fi: usize) {
+        if fi >= self.faces.len() || self.faces[fi].len() < 3 {
+            return;
+        }
+        let center = self.face_center(fi);
+        let center_vi = self.verts.len();
+        self.verts.push(center);
+        let old = self.faces.remove(fi);
+        let n = old.len();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            self.faces.push(vec![old[i], old[j], center_vi]);
+        }
+    }
+
+    fn subdivide_all(&mut self) {
+        if self.faces.is_empty() {
+            return;
+        }
+        let mut edge_mid: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut new_faces: Vec<Vec<usize>> = Vec::with_capacity(self.faces.len() * 4);
+
+        let old_faces = std::mem::take(&mut self.faces);
+        for f in old_faces {
+            let n = f.len();
+            if n < 3 {
+                continue;
+            }
+            let center = f.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.verts[vi]) / (n as f32);
+            let center_vi = self.verts.len();
+            self.verts.push(center);
+
+            let mut mids = Vec::with_capacity(n);
+            for i in 0..n {
+                let a = f[i];
+                let b = f[(i + 1) % n];
+                let key = if a < b { (a, b) } else { (b, a) };
+                let mid_vi = *edge_mid.entry(key).or_insert_with(|| {
+                    let m = (self.verts[a] + self.verts[b]) * 0.5;
+                    let idx = self.verts.len();
+                    self.verts.push(m);
+                    idx
+                });
+                mids.push(mid_vi);
+            }
+
+            for i in 0..n {
+                let prev_mid = mids[(i + n - 1) % n];
+                let curr_mid = mids[i];
+                new_faces.push(vec![f[i], curr_mid, center_vi, prev_mid]);
+            }
+        }
+        self.faces = new_faces;
+    }
+
+    fn move_face(&mut self, fi: usize, delta: Vec3) {
+        if fi >= self.faces.len() {
+            return;
+        }
+        let verts = self.unique_verts_of_faces(&[fi]);
+        for vi in verts {
+            self.verts[vi] += delta;
+        }
+    }
+
+    fn delete_face(&mut self, fi: usize) {
+        if fi >= self.faces.len() {
+            return;
+        }
+        self.faces.remove(fi);
+        self.prune_unused_verts();
+    }
+
+    fn duplicate_part(&mut self, seed_face: usize) -> Option<usize> {
+        let part_faces = self.connected_faces(seed_face);
+        if part_faces.is_empty() {
+            return None;
+        }
+        let part_verts = self.unique_verts_of_faces(&part_faces);
+        let mut remap = HashMap::new();
+        let offset = vec3(0.65, 0.0, 0.0);
+        for vi in part_verts {
+            let new_vi = self.verts.len();
+            self.verts.push(self.verts[vi] + offset);
+            remap.insert(vi, new_vi);
+        }
+        let new_seed = self.faces.len();
+        for fi in part_faces {
+            let nf: Vec<usize> = self.faces[fi].iter().map(|vi| remap[vi]).collect();
+            self.faces.push(nf);
+        }
+        Some(new_seed)
+    }
+
+    fn delete_part(&mut self, seed_face: usize) {
+        let to_remove: HashSet<usize> = self.connected_faces(seed_face).into_iter().collect();
+        if to_remove.is_empty() {
+            return;
+        }
+        let mut kept = Vec::with_capacity(self.faces.len() - to_remove.len());
+        for (fi, f) in self.faces.drain(..).enumerate() {
+            if !to_remove.contains(&fi) {
+                kept.push(f);
+            }
+        }
+        self.faces = kept;
+        self.prune_unused_verts();
+    }
+
+    fn weld_vertices(&mut self, threshold: f32) -> usize {
+        if self.verts.is_empty() {
+            return 0;
+        }
+        let thresh_sq = threshold * threshold;
+        let mut remap = vec![0usize; self.verts.len()];
+        let mut new_verts: Vec<Vec3> = Vec::with_capacity(self.verts.len());
+        let mut merged = 0usize;
+
+        for (i, &v) in self.verts.iter().enumerate() {
+            let mut found = None;
+            for (ni, &nv) in new_verts.iter().enumerate() {
+                if v.distance_squared(nv) <= thresh_sq {
+                    found = Some(ni);
+                    break;
+                }
+            }
+            if let Some(ni) = found {
+                remap[i] = ni;
+                merged += 1;
+            } else {
+                remap[i] = new_verts.len();
+                new_verts.push(v);
+            }
+        }
+
+        if merged == 0 {
+            return 0;
+        }
+
+        self.verts = new_verts;
+        for f in &mut self.faces {
+            for vi in f.iter_mut() {
+                *vi = remap[*vi];
+            }
+            let mut dedup: Vec<usize> = Vec::with_capacity(f.len());
+            for &vi in f.iter() {
+                if dedup.last() != Some(&vi) {
+                    dedup.push(vi);
+                }
+            }
+            if dedup.len() > 1 && dedup.first() == dedup.last() {
+                dedup.pop();
+            }
+            *f = dedup;
+        }
+        self.faces.retain(|f| f.len() >= 3);
+        self.prune_unused_verts();
+        merged
+    }
+
+    fn prune_unused_verts(&mut self) {
+        let mut used = vec![false; self.verts.len()];
+        for f in &self.faces {
+            for &vi in f {
+                if vi < used.len() {
+                    used[vi] = true;
+                }
+            }
+        }
+        let mut remap = HashMap::new();
+        let mut new_verts = Vec::with_capacity(self.verts.len());
+        for (old_idx, keep) in used.into_iter().enumerate() {
+            if keep {
+                remap.insert(old_idx, new_verts.len());
+                new_verts.push(self.verts[old_idx]);
+            }
+        }
+        self.verts = new_verts;
+        for f in &mut self.faces {
+            for vi in f.iter_mut() {
+                if let Some(&ni) = remap.get(vi) {
+                    *vi = ni;
+                }
+            }
+        }
+    }
+
+    fn mirror_x_copy(&mut self) {
+        let v_base = self.verts.len();
+        let orig_verts: Vec<Vec3> = self.verts.iter().map(|v| vec3(-v.x, v.y, v.z)).collect();
+        self.verts.extend(orig_verts);
+        let orig_faces = self.faces.clone();
+        for mut f in orig_faces {
+            f.reverse();
+            for vi in &mut f {
+                *vi += v_base;
+            }
+            self.faces.push(f);
+        }
+    }
+
+    fn ground(&mut self) {
+        if self.verts.is_empty() {
+            return;
+        }
+        let min_y = self.verts.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
+        for v in &mut self.verts {
+            v.y -= min_y;
+        }
+    }
+
+    fn center_xz(&mut self) {
+        if self.verts.is_empty() {
+            return;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        for v in &self.verts {
+            min_x = min_x.min(v.x);
+            max_x = max_x.max(v.x);
+            min_z = min_z.min(v.z);
+            max_z = max_z.max(v.z);
+        }
+        let cx = (min_x + max_x) * 0.5;
+        let cz = (min_z + max_z) * 0.5;
+        for v in &mut self.verts {
+            v.x -= cx;
+            v.z -= cz;
+        }
+    }
+
+    fn flip_normals(&mut self) {
+        for f in &mut self.faces {
+            f.reverse();
+        }
+    }
+
+    fn rotate_y_90(&mut self) {
+        for v in &mut self.verts {
+            let x = v.x;
+            let z = v.z;
+            v.x = z;
+            v.z = -x;
+        }
+    }
+
+    fn scale_uniform(&mut self, factor: f32) {
+        for v in &mut self.verts {
+            *v *= factor;
+        }
+    }
+
+    fn from_obj(text: &str) -> Result<Self, String> {
+        let mut verts = Vec::new();
+        let mut faces = Vec::new();
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let mut parts = trimmed.split_whitespace();
+            let Some(tag) = parts.next() else {
+                continue;
+            };
+            match tag {
+                "v" => {
+                    let x: f32 = parts
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| "invalid vertex x coordinate".to_string())?;
+                    let y: f32 = parts
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| "invalid vertex y coordinate".to_string())?;
+                    let z: f32 = parts
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| "invalid vertex z coordinate".to_string())?;
+                    verts.push(vec3(x, y, z));
+                }
+                "f" => {
+                    let mut indices = Vec::new();
+                    for tok in parts {
+                        let v_str = tok.split('/').next().unwrap_or("");
+                        if let Ok(raw) = v_str.parse::<isize>() {
+                            let idx = if raw > 0 {
+                                raw - 1
+                            } else if raw < 0 {
+                                verts.len() as isize + raw
+                            } else {
+                                -1
+                            };
+                            if idx >= 0 && (idx as usize) < verts.len() {
+                                indices.push(idx as usize);
+                            }
+                        }
+                    }
+                    if indices.len() >= 3 {
+                        faces.push(indices);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if verts.is_empty() || faces.is_empty() {
+            return Err("OBJ has no geometry (missing v/f data)".into());
+        }
+        Ok(Self { verts, faces })
+    }
+
+    fn to_obj(&self, name: &str) -> String {
+        let mut out = String::new();
+        out.push_str("# Exported by GameStudio Modeler\n");
+        out.push_str(&format!("o {name}\n"));
+
+        for v in &self.verts {
+            out.push_str(&format!("v {:.5} {:.5} {:.5}\n", v.x, v.y, v.z));
+        }
+
+        let mut vt_list: Vec<[f32; 2]> = Vec::new();
+        let mut vn_list: Vec<Vec3> = Vec::with_capacity(self.faces.len());
+        let mut face_defs: Vec<Vec<(usize, usize, usize)>> = Vec::with_capacity(self.faces.len());
+
+        for (fi, f) in self.faces.iter().enumerate() {
+            if f.len() < 3 {
+                continue;
+            }
+            let n = self.face_normal(fi);
+            vn_list.push(n);
+            let vn_idx = vn_list.len();
+
+            let ref_axis = if n.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+            let tangent = ref_axis.cross(n).normalize_or_zero();
+            let bitangent = n.cross(tangent).normalize_or_zero();
+            let center = self.face_center(fi);
+
+            let mut corners = Vec::with_capacity(f.len());
+            for &vi in f {
+                let d = self.verts[vi] - center;
+                let u = d.dot(tangent) + 0.5;
+                let v = d.dot(bitangent) + 0.5;
+                vt_list.push([u, v]);
+                corners.push((vi + 1, vt_list.len(), vn_idx));
+            }
+            face_defs.push(corners);
+        }
+
+        for uv in &vt_list {
+            out.push_str(&format!("vt {:.5} {:.5}\n", uv[0], uv[1]));
+        }
+        for n in &vn_list {
+            out.push_str(&format!("vn {:.5} {:.5} {:.5}\n", n.x, n.y, n.z));
+        }
+        for corners in &face_defs {
+            out.push('f');
+            for (v, vt, vn) in corners {
+                out.push_str(&format!(" {v}/{vt}/{vn}"));
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// Interactive 3D modeler panel state.
+pub struct Modeler {
+    mesh: EditMesh,
+    mode: EditMode,
+    sel_face: Option<usize>,
+    sel_vert: Option<usize>,
+    extrude_dist: f32,
+    inset_scale: f32,
+    yaw: f32,
+    pitch: f32,
+    dist: f32,
+    target: Vec3,
+    wireframe: bool,
+    snap: bool,
+    name: String,
+    selected_obj: String,
+    status: String,
+    undo: Vec<EditMesh>,
+    redo_stack: Vec<EditMesh>,
+    drag_undo_pushed: bool,
+    gizmo_drag: Option<GizmoDrag>,
+    gizmo_start_verts: Vec<(usize, Vec3)>,
+    hovered_gizmo_axis: Option<usize>,
+}
+
+impl Default for Modeler {
+    fn default() -> Self {
+        Self {
+            mesh: EditMesh::cube(),
+            mode: EditMode::Face,
+            sel_face: Some(0),
+            sel_vert: Some(0),
+            extrude_dist: 0.4,
+            inset_scale: 0.75,
+            yaw: 0.72,
+            pitch: 0.48,
+            dist: 3.6,
+            target: vec3(0.0, 0.5, 0.0),
+            wireframe: false,
+            snap: false,
+            name: DEFAULT_MODEL_NAME.into(),
+            selected_obj: String::new(),
+            status: "ready".into(),
+            undo: Vec::new(),
+            redo_stack: Vec::new(),
+            drag_undo_pushed: false,
+            gizmo_drag: None,
+            gizmo_start_verts: Vec::new(),
+            hovered_gizmo_axis: None,
+        }
+    }
+}
+
+impl Modeler {
+    fn push_undo(&mut self) {
+        if self.undo.len() >= MAX_UNDO {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.mesh.clone());
+        self.redo_stack.clear();
+    }
+
+    fn perform_undo(&mut self) {
+        if let Some(prev) = self.undo.pop() {
+            if self.redo_stack.len() >= MAX_UNDO {
+                self.redo_stack.remove(0);
+            }
+            self.redo_stack.push(self.mesh.clone());
+            self.mesh = prev;
+            self.clamp_selection();
+            self.status = "undid last edit".into();
+        }
+    }
+
+    fn perform_redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            if self.undo.len() >= MAX_UNDO {
+                self.undo.remove(0);
+            }
+            self.undo.push(self.mesh.clone());
+            self.mesh = next;
+            self.clamp_selection();
+            self.status = "redid edit".into();
+        }
+    }
+
+    fn clamp_selection(&mut self) {
+        if let Some(fi) = self.sel_face {
+            if fi >= self.mesh.faces.len() {
+                self.sel_face = if self.mesh.faces.is_empty() {
+                    None
+                } else {
+                    Some(self.mesh.faces.len() - 1)
+                };
+            }
+        }
+        if let Some(vi) = self.sel_vert {
+            if vi >= self.mesh.verts.len() {
+                self.sel_vert = if self.mesh.verts.is_empty() {
+                    None
+                } else {
+                    Some(self.mesh.verts.len() - 1)
+                };
+            }
+        }
+    }
+
+    fn replace_mesh(&mut self, mesh: EditMesh, label: &str) {
+        self.push_undo();
+        self.mesh = mesh;
+        self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+        self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
+        self.status = format!("created {label}");
+    }
+
+    fn append_primitive(&mut self, prim: EditMesh, label: &str) {
+        self.push_undo();
+        let offset = self.mesh.next_append_offset();
+        let new_face = self.mesh.append_mesh(prim, offset);
+        self.sel_face = Some(new_face);
+        self.status = format!("appended {label}");
+    }
+
+    fn sanitized_name(&self) -> String {
+        let s: String = self
+            .name
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let trimmed = s.trim_matches('_');
+        if trimmed.is_empty() {
+            DEFAULT_MODEL_NAME.into()
+        } else {
+            trimmed.into()
+        }
+    }
+
+    fn list_project_objs(&self, engine: &Engine) -> Vec<String> {
+        let dir = engine.root.join("assets");
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("obj")) == Some(true) {
+                if let Some(fname) = path.file_name().and_then(|s| s.to_str()) {
+                    names.push(fname.to_string());
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
+    fn load_obj(&mut self, engine: &Engine, filename: &str) {
+        if filename.is_empty() {
+            self.status = "no OBJ file selected".into();
+            return;
+        }
+        let path = engine.root.join("assets").join(filename);
+        match std::fs::read_to_string(&path) {
+            Ok(content) => match EditMesh::from_obj(&content) {
+                Ok(mesh) => {
+                    self.push_undo();
+                    self.mesh = mesh;
+                    self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+                    self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
+                    if let Some(stem) = std::path::Path::new(filename).file_stem().and_then(|s| s.to_str()) {
+                        self.name = stem.to_string();
+                    }
+                    self.status = format!("loaded assets/{filename}");
+                }
+                Err(e) => {
+                    self.status = format!("parse error: {e}");
+                }
+            },
+            Err(e) => {
+                self.status = format!("load failed: {e}");
+            }
+        }
+    }
+
+    fn save_obj(&mut self, engine: &mut Engine) -> Option<String> {
+        let safe = self.sanitized_name();
+        let assets_dir = engine.root.join("assets");
+        if let Err(e) = std::fs::create_dir_all(&assets_dir) {
+            self.status = format!("save failed: {e}");
+            return None;
+        }
+        let path = assets_dir.join(format!("{safe}.obj"));
+        let obj = self.mesh.to_obj(&safe);
+        match std::fs::write(&path, obj) {
+            Ok(()) => {
+                engine.rescan();
+                let rel = format!("assets/{safe}.obj");
+                self.selected_obj = format!("{safe}.obj");
+                self.status = format!("saved {rel}");
+                Some(rel)
+            }
+            Err(e) => {
+                self.status = format!("save failed: {e}");
+                None
+            }
+        }
+    }
+
+    fn selection_center(&self) -> Option<Vec3> {
+        match self.mode {
+            EditMode::Face => self
+                .sel_face
+                .filter(|&fi| fi < self.mesh.faces.len())
+                .map(|fi| self.mesh.face_center(fi)),
+            EditMode::Vertex => self
+                .sel_vert
+                .filter(|&vi| vi < self.mesh.verts.len())
+                .map(|vi| self.mesh.verts[vi]),
+            EditMode::Object => self
+                .sel_face
+                .filter(|&fi| fi < self.mesh.faces.len())
+                .map(|fi| self.mesh.part_center(fi)),
+        }
+    }
+
+    fn selection_verts(&self) -> Vec<usize> {
+        match self.mode {
+            EditMode::Face => self
+                .sel_face
+                .filter(|&fi| fi < self.mesh.faces.len())
+                .map(|fi| self.mesh.unique_verts_of_faces(&[fi]))
+                .unwrap_or_default(),
+            EditMode::Vertex => self
+                .sel_vert
+                .filter(|&vi| vi < self.mesh.verts.len())
+                .map(|vi| vec![vi])
+                .unwrap_or_default(),
+            EditMode::Object => self
+                .sel_face
+                .filter(|&fi| fi < self.mesh.faces.len())
+                .map(|fi| {
+                    let faces = self.mesh.connected_faces(fi);
+                    self.mesh.unique_verts_of_faces(&faces)
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn handle_hotkeys(&mut self, ui: &egui::Ui) {
+        if ui.ctx().wants_keyboard_input() {
+            return;
+        }
+        let mut do_undo = false;
+        let mut do_redo = false;
+        let mut do_extrude = false;
+        let mut do_inset = false;
+        let mut do_delete = false;
+        let mut set_mode: Option<EditMode> = None;
+
+        ui.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            if ctrl {
+                if i.key_pressed(egui::Key::Z) {
+                    if i.modifiers.shift {
+                        do_redo = true;
+                    } else {
+                        do_undo = true;
+                    }
+                } else if i.key_pressed(egui::Key::Y) {
+                    do_redo = true;
+                }
+            } else if !i.modifiers.alt {
+                if i.key_pressed(egui::Key::Num1) {
+                    set_mode = Some(EditMode::Face);
+                } else if i.key_pressed(egui::Key::Num2) {
+                    set_mode = Some(EditMode::Vertex);
+                } else if i.key_pressed(egui::Key::Num3) {
+                    set_mode = Some(EditMode::Object);
+                } else if i.key_pressed(egui::Key::E) {
+                    do_extrude = true;
+                } else if i.key_pressed(egui::Key::I) {
+                    do_inset = true;
+                } else if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::X) {
+                    do_delete = true;
+                }
+            }
+        });
+
+        if do_undo {
+            self.perform_undo();
+        }
+        if do_redo {
+            self.perform_redo();
+        }
+        if let Some(m) = set_mode {
+            self.mode = m;
+            self.gizmo_drag = None;
+            self.status = match m {
+                EditMode::Face => "mode: Face".into(),
+                EditMode::Vertex => "mode: Vertex".into(),
+                EditMode::Object => "mode: Part/Object".into(),
+            };
+        }
+        if do_extrude {
+            if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                self.push_undo();
+                self.sel_face = self.mesh.extrude_face(fi, self.extrude_dist);
+                self.status = format!("extruded face #{fi} by {:.2}", self.extrude_dist);
+            }
+        }
+        if do_inset {
+            if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                self.push_undo();
+                self.sel_face = self.mesh.inset_face(fi, self.inset_scale);
+                self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
+            }
+        }
+        if do_delete {
+            match self.mode {
+                EditMode::Object => {
+                    if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                        self.push_undo();
+                        self.mesh.delete_part(fi);
+                        self.clamp_selection();
+                        self.status = "deleted selected part".into();
+                    }
+                }
+                _ => {
+                    if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                        self.push_undo();
+                        self.mesh.delete_face(fi);
+                        self.clamp_selection();
+                        self.status = format!("deleted face #{fi}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Renders the 3D modeler inside a panel or window.
+    /// Returns `Some("assets/<name>.obj")` when the user clicks "Add to Scene".
+    pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
+        self.handle_hotkeys(ui);
+        let mut add_to_scene: Option<String> = None;
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(if pico() { "3D MODELER" } else { "3D modeler" })
+                    .font(ui_font(16.0))
+                    .color(ACCENT())
+                    .strong(),
+            );
+            ui.separator();
+
+            let small_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
+                let b = egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(ui_font(11.5))
+                        .color(if active { BG() } else { TEXT() }),
+                )
+                .fill(if active { ACCENT() } else { PANEL_HI() });
+                tip(ui.add(b), help).clicked()
+            };
+
+            if small_btn(ui, "Persp", false, "Perspective 3/4 view") {
+                self.yaw = 0.72;
+                self.pitch = 0.48;
+            }
+            if small_btn(ui, "Front", false, "Front view (+Z)") {
+                self.yaw = 0.0;
+                self.pitch = 0.0;
+            }
+            if small_btn(ui, "Side", false, "Side view (+X)") {
+                self.yaw = std::f32::consts::FRAC_PI_2;
+                self.pitch = 0.0;
+            }
+            if small_btn(ui, "Top", false, "Top view (+Y)") {
+                self.yaw = 0.0;
+                self.pitch = 1.44;
+            }
+            if small_btn(ui, "Reset", false, "Reset camera target and distance") {
+                self.yaw = 0.72;
+                self.pitch = 0.48;
+                self.dist = 3.6;
+                self.target = vec3(0.0, 0.5, 0.0);
+            }
+            if small_btn(ui, "Wireframe", self.wireframe, "Toggle wireframe view") {
+                self.wireframe = !self.wireframe;
+            }
+            if small_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
+                self.snap = !self.snap;
+            }
+        });
+
+        ui.add_space(4.0);
+
+        // Top toolbar: primitives and undo/redo.
+        ui.horizontal_wrapped(|ui| {
+            let prim_btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let b = egui::Button::new(egui::RichText::new(label).font(ui_font(12.0)).color(TEXT()))
+                    .fill(PANEL_HI());
+                tip(ui.add(b), help).clicked()
+            };
+            ui.label(egui::RichText::new("New:").font(ui_font(11.5)).color(DIM()));
+            if prim_btn(ui, "Cube", "Replace mesh with a unit cube") {
+                self.replace_mesh(EditMesh::cube(), "cube");
+            }
+            if prim_btn(ui, "Cylinder", "Replace mesh with a 12-segment cylinder") {
+                self.replace_mesh(EditMesh::cylinder(12), "cylinder");
+            }
+            if prim_btn(ui, "Pyramid", "Replace mesh with a pyramid") {
+                self.replace_mesh(EditMesh::pyramid(), "pyramid");
+            }
+            if prim_btn(ui, "Sphere", "Replace mesh with a UV sphere") {
+                self.replace_mesh(EditMesh::sphere(12, 8), "sphere");
+            }
+
+            ui.separator();
+            ui.label(egui::RichText::new("Add:").font(ui_font(11.5)).color(DIM()));
+            if prim_btn(ui, "+Cube", "Append a cube") {
+                self.append_primitive(EditMesh::box_at(vec3(0.0, 0.3, 0.0), Vec3::splat(0.6)), "cube");
+            }
+            if prim_btn(ui, "+Cylinder", "Append a cylinder") {
+                let mut c = EditMesh::cylinder(12);
+                c.scale_uniform(0.6);
+                self.append_primitive(c, "cylinder");
+            }
+            if prim_btn(ui, "+Pyramid", "Append a pyramid") {
+                let mut p = EditMesh::pyramid();
+                p.scale_uniform(0.6);
+                self.append_primitive(p, "pyramid");
+            }
+            if prim_btn(ui, "+Sphere", "Append a sphere") {
+                let mut s = EditMesh::sphere(12, 8);
+                s.scale_uniform(0.6);
+                self.append_primitive(s, "sphere");
+            }
+            if prim_btn(ui, "+Plane", "Append a flat plane") {
+                let mut pl = EditMesh::plane();
+                pl.scale_uniform(0.6);
+                self.append_primitive(pl, "plane");
+            }
+
+            ui.separator();
+            let undo_enabled = !self.undo.is_empty();
+            let undo_btn = egui::Button::new(
+                egui::RichText::new(format!("Undo ({})", self.undo.len()))
+                    .font(ui_font(11.5))
+                    .color(if undo_enabled { TEXT() } else { DIM() }),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add_enabled(undo_enabled, undo_btn), "Undo last edit (Ctrl+Z)").clicked() {
+                self.perform_undo();
+            }
+
+            let redo_enabled = !self.redo_stack.is_empty();
+            let redo_btn = egui::Button::new(
+                egui::RichText::new(format!("Redo ({})", self.redo_stack.len()))
+                    .font(ui_font(11.5))
+                    .color(if redo_enabled { TEXT() } else { DIM() }),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add_enabled(redo_enabled, redo_btn), "Redo edit (Ctrl+Y / Ctrl+Shift+Z)").clicked() {
+                self.perform_redo();
+            }
+        });
+
+        ui.add_space(6.0);
+
+        // Interactive 3D viewport.
+        let avail_w = ui.available_width().max(220.0);
+        let vp_h = (ui.available_height() - 220.0).clamp(220.0, 480.0);
+        let (vp_rect, vp_resp) = ui.allocate_exact_size(Vec2::new(avail_w, vp_h), Sense::click_and_drag());
+        self.handle_viewport_input(ui, vp_rect, &vp_resp);
+        self.draw_viewport(ui, vp_rect);
+
+        ui.add_space(6.0);
+
+        // Edit mode tabs.
+        ui.horizontal(|ui| {
+            for (mode, label, hint) in [
+                (EditMode::Face, "Face (1)", "Select and edit faces"),
+                (EditMode::Vertex, "Vertex (2)", "Select and move vertices"),
+                (EditMode::Object, "Part (3)", "Select and transform connected parts"),
+            ] {
+                let active = self.mode == mode;
+                let btn = egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(ui_font(12.0))
+                        .color(if active { BG() } else { TEXT() }),
+                )
+                .fill(if active { ACCENT() } else { PANEL_HI() });
+                if tip(ui.add(btn), hint).clicked() {
+                    self.mode = mode;
+                    self.gizmo_drag = None;
+                }
+            }
+        });
+
+        ui.add_space(4.0);
+
+        // Mode-specific controls.
+        match self.mode {
+            EditMode::Face => self.draw_face_controls(ui),
+            EditMode::Vertex => self.draw_vertex_controls(ui),
+            EditMode::Object => self.draw_object_controls(ui),
+        }
+
+        ui.add_space(6.0);
+        ui.separator();
+        ui.add_space(4.0);
+
+        // Load existing OBJ row.
+        let existing_objs = self.list_project_objs(engine);
+        if self.selected_obj.is_empty() {
+            if let Some(first) = existing_objs.first() {
+                self.selected_obj = first.clone();
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Load").font(ui_font(12.0)).color(DIM()));
+            let combo_label = if self.selected_obj.is_empty() {
+                "(none)".to_string()
+            } else {
+                self.selected_obj.clone()
+            };
+            egui::ComboBox::from_id_salt("modeler_obj_picker")
+                .selected_text(combo_label)
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for f in &existing_objs {
+                        ui.selectable_value(&mut self.selected_obj, f.clone(), f);
+                    }
+                });
+            let can_load = !self.selected_obj.is_empty();
+            let load_btn = egui::Button::new(
+                egui::RichText::new("Load OBJ")
+                    .font(ui_font(12.0))
+                    .color(if can_load { TEXT() } else { DIM() }),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add_enabled(can_load, load_btn), "Load selected assets/*.obj into editor").clicked() {
+                let target_file = self.selected_obj.clone();
+                self.load_obj(engine, &target_file);
+            }
+        });
+
+        ui.add_space(4.0);
+
+        // Save / Add to Scene row.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Name").font(ui_font(12.0)).color(DIM()));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .desired_width(140.0)
+                    .font(mono_font(12.5)),
+            );
+
+            let save_btn = egui::Button::new(
+                egui::RichText::new("Save OBJ").font(ui_font(12.0)).color(TEXT()),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add(save_btn), "Export mesh to assets/<name>.obj").clicked() {
+                self.save_obj(engine);
+            }
+
+            let add_btn = egui::Button::new(
+                egui::RichText::new("Add to Scene").font(ui_font(12.0)).color(BG()),
+            )
+            .fill(ACCENT());
+            if tip(ui.add(add_btn), "Save OBJ and insert it into the scene").clicked() {
+                if let Some(rel) = self.save_obj(engine) {
+                    add_to_scene = Some(rel);
+                }
+            }
+        });
+
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(&self.status).font(ui_font(11.5)).color(DIM()));
+
+        add_to_scene
+    }
+
+    fn draw_face_controls(&mut self, ui: &mut egui::Ui) {
+        let sel_label = match self.sel_face {
+            Some(fi) => format!("Face #{fi}"),
+            None => "No face".into(),
+        };
+        let has_face = self.sel_face.is_some();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(sel_label).font(ui_font(12.0)).color(ACCENT()));
+            ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
+            ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let b = egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(ui_font(11.5))
+                        .color(if has_face { TEXT() } else { DIM() }),
+                )
+                .fill(PANEL_HI());
+                tip(ui.add_enabled(has_face, b), help).clicked()
+            };
+
+            if btn(ui, "Extrude", "Extrude selected face along its normal (E)") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.sel_face = self.mesh.extrude_face(fi, self.extrude_dist);
+                    self.status = format!("extruded face #{fi} by {:.2}", self.extrude_dist);
+                }
+            }
+            if btn(ui, "Inset", "Inset face toward its center (I)") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.sel_face = self.mesh.inset_face(fi, self.inset_scale);
+                    self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
+                }
+            }
+            if btn(ui, "Scale 0.8x", "Scale selected face down by 0.8x") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.scale_face(fi, 0.8);
+                    self.status = format!("scaled face #{fi} by 0.8x");
+                }
+            }
+            if btn(ui, "Scale 1.25x", "Scale selected face up by 1.25x") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.scale_face(fi, 1.25);
+                    self.status = format!("scaled face #{fi} by 1.25x");
+                }
+            }
+            if btn(ui, "Pinch", "Collapse selected face to a single point") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.pinch_face_to_point(fi);
+                    self.clamp_selection();
+                    self.status = format!("pinched face #{fi} to point");
+                }
+            }
+            if btn(ui, "Move +", "Move selected face outward along normal (+0.2)") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    let n = self.mesh.face_normal(fi);
+                    self.mesh.move_face(fi, n * 0.2);
+                    self.status = format!("moved face #{fi} +0.2");
+                }
+            }
+            if btn(ui, "Move -", "Move selected face inward along normal (-0.2)") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    let n = self.mesh.face_normal(fi);
+                    self.mesh.move_face(fi, n * -0.2);
+                    self.status = format!("moved face #{fi} -0.2");
+                }
+            }
+            if btn(ui, "Subdivide", "Split selected face into triangles around center") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.subdivide_face(fi);
+                    self.clamp_selection();
+                    self.status = format!("subdivided face #{fi}");
+                }
+            }
+            let del_btn = egui::Button::new(
+                egui::RichText::new("Delete")
+                    .font(ui_font(11.5))
+                    .color(if has_face { RED() } else { DIM() }),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add_enabled(has_face, del_btn), "Delete selected face (Del / X)").clicked() {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.delete_face(fi);
+                    self.clamp_selection();
+                    self.status = format!("deleted face #{fi}");
+                }
+            }
+        });
+    }
+
+    fn draw_vertex_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(vi) = self.sel_vert.filter(|&i| i < self.mesh.verts.len()) {
+                let mut v = self.mesh.verts[vi];
+                let mut any_dragging = false;
+                let mut any_started = false;
+                let mut changed = false;
+
+                ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(12.0)).color(CYAN()));
+
+                for (axis, col, val) in [
+                    ("X", AXIS[0], &mut v.x),
+                    ("Y", AXIS[1], &mut v.y),
+                    ("Z", AXIS[2], &mut v.z),
+                ] {
+                    ui.label(egui::RichText::new(axis).font(ui_font(12.0)).color(col).strong());
+                    let resp = ui.add(egui::DragValue::new(val).speed(0.03));
+                    drag_lock(&resp);
+                    if resp.drag_started() {
+                        any_started = true;
+                    }
+                    if resp.dragged() {
+                        any_dragging = true;
+                    }
+                    if resp.changed() {
+                        changed = true;
+                    }
+                }
+
+                if any_started && !self.drag_undo_pushed {
+                    self.push_undo();
+                    self.drag_undo_pushed = true;
+                }
+                if changed {
+                    if !self.drag_undo_pushed && !any_dragging {
+                        self.push_undo();
+                    }
+                    self.mesh.verts[vi] = v;
+                }
+                if !any_dragging {
+                    self.drag_undo_pushed = false;
+                }
+            } else {
+                ui.label(
+                    egui::RichText::new("Click a vertex in the viewport.")
+                        .font(ui_font(12.0))
+                        .color(DIM()),
+                );
+            }
+
+            ui.separator();
+            let merge_btn = egui::Button::new(
+                egui::RichText::new("Merge").font(ui_font(11.5)).color(TEXT()),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add(merge_btn), "Weld nearby vertices within 0.05 distance").clicked() {
+                self.push_undo();
+                let count = self.mesh.weld_vertices(0.05);
+                self.clamp_selection();
+                self.status = format!("welded {count} nearby vertices");
+            }
+        });
+    }
+
+    fn draw_object_controls(&mut self, ui: &mut egui::Ui) {
+        let has_part = self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
+        ui.horizontal_wrapped(|ui| {
+            let pbtn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let b = egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(ui_font(11.5))
+                        .color(if has_part { TEXT() } else { DIM() }),
+                )
+                .fill(PANEL_HI());
+                tip(ui.add_enabled(has_part, b), help).clicked()
+            };
+            let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+                let b = egui::Button::new(egui::RichText::new(label).font(ui_font(11.5)).color(TEXT()))
+                    .fill(PANEL_HI());
+                tip(ui.add(b), help).clicked()
+            };
+
+            if pbtn(ui, "Duplicate", "Duplicate the selected connected part") {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    if let Some(new_seed) = self.mesh.duplicate_part(fi) {
+                        self.sel_face = Some(new_seed);
+                        self.status = "duplicated selected part".into();
+                    }
+                }
+            }
+            let del_btn = egui::Button::new(
+                egui::RichText::new("Delete Part")
+                    .font(ui_font(11.5))
+                    .color(if has_part { RED() } else { DIM() }),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add_enabled(has_part, del_btn), "Delete selected connected part (Del / X)").clicked() {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.delete_part(fi);
+                    self.clamp_selection();
+                    self.status = "deleted selected part".into();
+                }
+            }
+            if btn(ui, "Subdivide All", "Subdivide all faces into quads using shared edge midpoints") {
+                self.push_undo();
+                self.mesh.subdivide_all();
+                self.clamp_selection();
+                self.status = "subdivided all faces".into();
+            }
+            if btn(ui, "Mirror X", "Append a mirrored symmetry copy across X = 0") {
+                self.push_undo();
+                self.mesh.mirror_x_copy();
+                self.status = "mirrored symmetry copy across X".into();
+            }
+            if btn(ui, "Ground", "Shift mesh vertically so min Y = 0") {
+                self.push_undo();
+                self.mesh.ground();
+                self.status = "grounded mesh to y = 0".into();
+            }
+            if btn(ui, "Center XZ", "Center mesh bounding box on X = 0, Z = 0") {
+                self.push_undo();
+                self.mesh.center_xz();
+                self.status = "centered mesh on XZ".into();
+            }
+            if btn(ui, "Flip Normals", "Reverse winding of every face") {
+                self.push_undo();
+                self.mesh.flip_normals();
+                self.status = "flipped face normals".into();
+            }
+            if btn(ui, "Rotate Y 90", "Rotate mesh 90 degrees around Y axis") {
+                self.push_undo();
+                self.mesh.rotate_y_90();
+                self.status = "rotated mesh 90 deg around Y".into();
+            }
+        });
+    }
+
+    fn camera_basis(&self) -> (Vec3, Vec3, Vec3, Vec3) {
+        let cp = self.pitch.cos();
+        let cam_pos =
+            self.target + vec3(cp * self.yaw.sin(), self.pitch.sin(), cp * self.yaw.cos()) * self.dist;
+        let forward = (self.target - cam_pos).normalize_or_zero();
+        let right = forward.cross(Vec3::Y).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        (cam_pos, forward, right, up)
+    }
+
+    fn project(&self, p: Vec3, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Option<(Pos2, f32)> {
+        let (cam_pos, forward, right, up) = *basis;
+        let rel = p - cam_pos;
+        let z = rel.dot(forward);
+        if z <= 0.05 {
+            return None;
+        }
+        let x = rel.dot(right);
+        let y = rel.dot(up);
+        let focal = rect.width().min(rect.height()) * 0.95;
+        let c = rect.center();
+        Some((Pos2::new(c.x + (x / z) * focal, c.y - (y / z) * focal), z))
+    }
+
+    fn gizmo_axes(&self) -> [(usize, Vec3, Color32, &'static str); 3] {
+        [
+            (0, Vec3::X, AXIS[0], "X"),
+            (1, Vec3::Y, AXIS[1], "Y"),
+            (2, Vec3::Z, AXIS[2], "Z"),
+        ]
+    }
+
+    fn gizmo_length(&self) -> f32 {
+        (self.dist * 0.22).clamp(0.45, 2.5)
+    }
+
+    fn hit_test_gizmo(
+        &self,
+        pos: Pos2,
+        rect: Rect,
+        basis: &(Vec3, Vec3, Vec3, Vec3),
+    ) -> Option<(usize, Vec2, f32)> {
+        let origin = self.selection_center()?;
+        let len = self.gizmo_length();
+        let (po, _) = self.project(origin, rect, basis)?;
+
+        let mut best: Option<(usize, f32, Vec2, f32)> = None;
+        for (axis, dir, _, _) in self.gizmo_axes() {
+            if let Some((pe, _)) = self.project(origin + dir * len, rect, basis) {
+                let d_seg = dist_to_segment(pos, po, pe);
+                let d_tip = pos.distance(pe);
+                let hit_d = d_seg.min(d_tip * 0.8);
+                let screen_vec = pe - po;
+                let screen_len = screen_vec.length();
+                if screen_len > 4.0 && hit_d < 14.0 && best.map_or(true, |(_, bd, _, _)| hit_d < bd) {
+                    best = Some((axis, hit_d, screen_vec / screen_len, len / screen_len));
+                }
+            }
+        }
+        best.map(|(axis, _, dir, wpp)| (axis, dir, wpp))
+    }
+
+    fn handle_viewport_input(&mut self, ui: &egui::Ui, rect: Rect, resp: &egui::Response) {
+        let basis = self.camera_basis();
+        let shift = ui.input(|i| i.modifiers.shift);
+        let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+
+        // Update hovered gizmo axis for visual feedback.
+        if self.gizmo_drag.is_none() {
+            self.hovered_gizmo_axis = resp
+                .hover_pos()
+                .and_then(|hp| self.hit_test_gizmo(hp, rect, &basis).map(|(a, _, _)| a));
+        }
+
+        // Orbit / Pan with RMB or MMB.
+        let orbit_or_pan = resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle);
+        if orbit_or_pan {
+            let d = resp.drag_delta();
+            if shift {
+                let (_, _, right, up) = basis;
+                let pan_scale = self.dist * 0.002;
+                self.target += (-right * d.x + up * d.y) * pan_scale;
+            } else {
+                self.yaw -= d.x * 0.01;
+                self.pitch = (self.pitch + d.y * 0.01).clamp(-1.45, 1.45);
+            }
+        }
+
+        // Scroll zoom.
+        if resp.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.01 {
+                self.dist = (self.dist * (1.0 - scroll * 0.0025)).clamp(0.8, 24.0);
+            }
+        }
+
+        // Start gizmo drag on LMB.
+        if resp.drag_started_by(PointerButton::Primary) {
+            if let Some(press_pos) = ui.input(|i| i.pointer.press_origin()) {
+                if let Some((axis, axis_screen_dir, world_per_px)) =
+                    self.hit_test_gizmo(press_pos, rect, &basis)
+                {
+                    let vert_indices = self.selection_verts();
+                    if !vert_indices.is_empty() {
+                        self.push_undo();
+                        self.gizmo_start_verts = vert_indices
+                            .into_iter()
+                            .map(|vi| (vi, self.mesh.verts[vi]))
+                            .collect();
+                        self.gizmo_drag = Some(GizmoDrag {
+                            axis,
+                            start_screen: press_pos,
+                            axis_screen_dir,
+                            world_per_px,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Active gizmo drag update.
+        if let Some(drag) = self.gizmo_drag {
+            if resp.dragged_by(PointerButton::Primary) {
+                if let Some(cur_pos) = resp.interact_pointer_pos() {
+                    let delta_screen = cur_pos - drag.start_screen;
+                    let raw = delta_screen.dot(drag.axis_screen_dir) * drag.world_per_px;
+                    let amount = if self.snap || ctrl {
+                        (raw / SNAP_STEP).round() * SNAP_STEP
+                    } else {
+                        raw
+                    };
+                    let axis_vec = match drag.axis {
+                        0 => Vec3::X,
+                        1 => Vec3::Y,
+                        _ => Vec3::Z,
+                    };
+                    for &(vi, start_p) in &self.gizmo_start_verts {
+                        if vi < self.mesh.verts.len() {
+                            self.mesh.verts[vi] = start_p + axis_vec * amount;
+                        }
+                    }
+                    let axis_name = match drag.axis {
+                        0 => "X",
+                        1 => "Y",
+                        _ => "Z",
+                    };
+                    let snap_tag = if self.snap || ctrl { " [snap]" } else { "" };
+                    self.status = format!("moved along {axis_name}: {amount:+.2}{snap_tag}");
+                }
+            } else {
+                self.gizmo_drag = None;
+                self.gizmo_start_verts.clear();
+            }
+        }
+
+        // LMB click picks face / vertex / connected part.
+        if resp.clicked_by(PointerButton::Primary) {
+            if let Some(click_pos) = resp.interact_pointer_pos() {
+                // Ignore click right on gizmo arrow center.
+                if self.hit_test_gizmo(click_pos, rect, &basis).is_none() {
+                    match self.mode {
+                        EditMode::Face => self.pick_face(click_pos, rect, &basis),
+                        EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis),
+                        EditMode::Object => self.pick_part(click_pos, rect, &basis),
+                    }
+                }
+            }
+        }
+    }
+
+    fn find_picked_face(&self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Option<usize> {
+        let cam_pos = basis.0;
+        let mut best_hit: Option<(usize, f32)> = None;
+        let mut best_center: Option<(usize, f32)> = None;
+
+        for (fi, f) in self.mesh.faces.iter().enumerate() {
+            if f.len() < 3 {
+                continue;
+            }
+            let n = self.mesh.face_normal(fi);
+            let center = self.mesh.face_center(fi);
+            if n.dot(cam_pos - center) <= 0.0 {
+                continue;
+            }
+
+            let mut pts = Vec::with_capacity(f.len());
+            let mut z_sum = 0.0;
+            let mut visible = true;
+            for &vi in f {
+                if let Some((sp, z)) = self.project(self.mesh.verts[vi], rect, basis) {
+                    pts.push(sp);
+                    z_sum += z;
+                } else {
+                    visible = false;
+                    break;
+                }
+            }
+            if !visible {
+                continue;
+            }
+            let z_avg = z_sum / (pts.len() as f32);
+            if point_in_poly(pos, &pts) && best_hit.map_or(true, |(_, bz)| z_avg < bz) {
+                best_hit = Some((fi, z_avg));
+            }
+            if let Some((sc, _)) = self.project(center, rect, basis) {
+                let d = sc.distance(pos);
+                if d < 28.0 && best_center.map_or(true, |(_, bd)| d < bd) {
+                    best_center = Some((fi, d));
+                }
+            }
+        }
+        best_hit.or(best_center).map(|(fi, _)| fi)
+    }
+
+    fn pick_face(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
+        if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+            self.sel_face = Some(fi);
+            self.status = format!("selected face #{fi}");
+        }
+    }
+
+    fn pick_part(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
+        if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+            self.sel_face = Some(fi);
+            let count = self.mesh.connected_faces(fi).len();
+            self.status = format!("selected part ({count} faces)");
+        }
+    }
+
+    fn pick_vertex(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
+        let mut best: Option<(usize, f32)> = None;
+        for (vi, &v) in self.mesh.verts.iter().enumerate() {
+            if let Some((sp, _)) = self.project(v, rect, basis) {
+                let d = sp.distance(pos);
+                if d < 18.0 && best.map_or(true, |(_, bd)| d < bd) {
+                    best = Some((vi, d));
+                }
+            }
+        }
+        if let Some((vi, _)) = best {
+            self.sel_vert = Some(vi);
+            self.status = format!("selected vertex #{vi}");
+        }
+    }
+
+    fn draw_viewport(&self, ui: &egui::Ui, rect: Rect) {
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, CornerRadius::ZERO, BG());
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, STROKE()), StrokeKind::Inside);
+
+        let basis = self.camera_basis();
+
+        // Ground grid.
+        let grid_col = with_alpha(DIM(), 65);
+        let grid_half = 4;
+        for i in -grid_half..=grid_half {
+            let k = i as f32 * 0.5;
+            let a = vec3(k, 0.0, -grid_half as f32 * 0.5);
+            let b = vec3(k, 0.0, grid_half as f32 * 0.5);
+            if let (Some((pa, _)), Some((pb, _))) =
+                (self.project(a, rect, &basis), self.project(b, rect, &basis))
+            {
+                painter.line_segment([pa, pb], Stroke::new(1.0_f32, grid_col));
+            }
+            let c = vec3(-grid_half as f32 * 0.5, 0.0, k);
+            let d = vec3(grid_half as f32 * 0.5, 0.0, k);
+            if let (Some((pc, _)), Some((pd, _))) =
+                (self.project(c, rect, &basis), self.project(d, rect, &basis))
+            {
+                painter.line_segment([pc, pd], Stroke::new(1.0_f32, grid_col));
+            }
+        }
+
+        // World origin axes.
+        let axis_len = 1.2_f32;
+        for (dir, col) in [
+            (vec3(axis_len, 0.0, 0.0), with_alpha(AXIS[0], 140)),
+            (vec3(0.0, axis_len, 0.0), with_alpha(AXIS[1], 140)),
+            (vec3(0.0, 0.0, axis_len), with_alpha(AXIS[2], 140)),
+        ] {
+            if let (Some((po, _)), Some((pe, _))) =
+                (self.project(Vec3::ZERO, rect, &basis), self.project(dir, rect, &basis))
+            {
+                painter.line_segment([po, pe], Stroke::new(1.2_f32, col));
+            }
+        }
+
+        // Highlighted connected part faces in Object/Part mode.
+        let part_set: HashSet<usize> = if self.mode == EditMode::Object {
+            self.sel_face
+                .filter(|&fi| fi < self.mesh.faces.len())
+                .map(|fi| self.mesh.connected_faces(fi).into_iter().collect())
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+
+        // Collect faces to draw.
+        let cam_pos = basis.0;
+        let light_dir = vec3(0.55, 0.85, 0.6).normalize();
+        let mut draw_faces: Vec<(f32, usize, Vec<Pos2>, f32)> = Vec::with_capacity(self.mesh.faces.len());
+
+        for (fi, f) in self.mesh.faces.iter().enumerate() {
+            if f.len() < 3 {
+                continue;
+            }
+            let n = self.mesh.face_normal(fi);
+            let center = self.mesh.face_center(fi);
+            if !self.wireframe && n.dot(cam_pos - center) <= 0.0 {
+                continue;
+            }
+            let mut pts = Vec::with_capacity(f.len());
+            let mut z_sum = 0.0;
+            let mut ok = true;
+            for &vi in f {
+                if let Some((sp, z)) = self.project(self.mesh.verts[vi], rect, &basis) {
+                    pts.push(sp);
+                    z_sum += z;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let shade = 0.35 + 0.65 * n.dot(light_dir).max(0.0);
+            draw_faces.push((z_sum / (pts.len() as f32), fi, pts, shade));
+        }
+
+        // Painter's algorithm: farthest first.
+        draw_faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+        let base_col = SOFT();
+        let edge_col = BORDER();
+        for (_, fi, pts, shade) in draw_faces {
+            let selected = (self.mode == EditMode::Face && self.sel_face == Some(fi))
+                || (self.mode == EditMode::Object && part_set.contains(&fi));
+            if self.wireframe {
+                let col = if selected { ACCENT() } else { TEXT() };
+                let width = if selected { 2.0_f32 } else { 1.0_f32 };
+                let n = pts.len();
+                for i in 0..n {
+                    painter.line_segment([pts[i], pts[(i + 1) % n]], Stroke::new(width, col));
+                }
+            } else {
+                let fill = if selected {
+                    scale_color(ACCENT(), shade.max(0.55))
+                } else {
+                    scale_color(base_col, shade)
+                };
+                let stroke = if selected {
+                    Stroke::new(2.0_f32, ACCENT())
+                } else {
+                    Stroke::new(1.0_f32, edge_col)
+                };
+                painter.add(Shape::convex_polygon(pts, fill, stroke));
+            }
+        }
+
+        // Vertex dots in Vertex mode.
+        if self.mode == EditMode::Vertex {
+            for (vi, &v) in self.mesh.verts.iter().enumerate() {
+                if let Some((sp, _)) = self.project(v, rect, &basis) {
+                    let selected = self.sel_vert == Some(vi);
+                    let r = if selected { 5.0_f32 } else { 3.0_f32 };
+                    let col = if selected { CYAN() } else { TEXT() };
+                    painter.circle_filled(sp, r, col);
+                    painter.circle_stroke(sp, r, Stroke::new(1.0_f32, BORDER()));
+                }
+            }
+        }
+
+        // Draw 3D axis move gizmo at selection center.
+        if let Some(origin) = self.selection_center() {
+            if let Some((po, _)) = self.project(origin, rect, &basis) {
+                let len = self.gizmo_length();
+                let active_axis = self.gizmo_drag.map(|d| d.axis).or(self.hovered_gizmo_axis);
+                for (axis, dir, col, label) in self.gizmo_axes() {
+                    if let Some((pe, _)) = self.project(origin + dir * len, rect, &basis) {
+                        let is_hot = active_axis == Some(axis);
+                        let draw_col = if is_hot { Color32::WHITE } else { col };
+                        let width = if is_hot { 3.5_f32 } else { 2.5_f32 };
+                        painter.line_segment([po, pe], Stroke::new(width, draw_col));
+
+                        let sdir = pe - po;
+                        let slen = sdir.length();
+                        if slen > 4.0 {
+                            let u = sdir / slen;
+                            let perp = Vec2::new(-u.y, u.x);
+                            let tip_base = pe - u * 10.0;
+                            let head = vec![pe, tip_base + perp * 4.5, tip_base - perp * 4.5];
+                            painter.add(Shape::convex_polygon(head, draw_col, Stroke::NONE));
+                            painter.text(
+                                pe + u * 10.0,
+                                Align2::CENTER_CENTER,
+                                label,
+                                ui_font(11.0),
+                                draw_col,
+                            );
+                        }
+                    }
+                }
+                painter.circle_filled(po, 3.5_f32, Color32::WHITE);
+                painter.circle_stroke(po, 3.5_f32, Stroke::new(1.0_f32, BORDER()));
+            }
+        }
+
+        // Compact viewport HUD.
+        let stats = format!(
+            "V:{}  F:{}  T:{}",
+            self.mesh.verts.len(),
+            self.mesh.faces.len(),
+            self.mesh.tri_count()
+        );
+        painter.text(
+            rect.min + Vec2::new(8.0, 6.0),
+            Align2::LEFT_TOP,
+            stats,
+            mono_font(11.5),
+            TEXT(),
+        );
+        let hint = "RMB Orbit | Shift+RMB Pan | E Extrude | I Inset | 1/2/3 Mode | Ctrl+Z Undo";
+        painter.text(
+            Pos2::new(rect.min.x + 8.0, rect.max.y - 6.0),
+            Align2::LEFT_BOTTOM,
+            hint,
+            ui_font(10.5),
+            with_alpha(TEXT(), 175),
+        );
+    }
+}
+
+fn with_alpha(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+fn scale_color(c: Color32, factor: f32) -> Color32 {
+    let f = factor.clamp(0.0, 1.25);
+    let r = (c.r() as f32 * f).clamp(0.0, 255.0) as u8;
+    let g = (c.g() as f32 * f).clamp(0.0, 255.0) as u8;
+    let b = (c.b() as f32 * f).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(r, g, b)
+}
+
+fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len_sq = ab.length_sq();
+    if len_sq < 1e-6 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    let proj = a + ab * t;
+    p.distance(proj)
+}
+
+fn point_in_poly(p: Pos2, poly: &[Pos2]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let a = poly[i];
+        let b = poly[j];
+        let cond = (a.y > p.y) != (b.y > p.y)
+            && p.x < (b.x - a.x) * (p.y - a.y) / ((b.y - a.y) + 1e-6) + a.x;
+        if cond {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
