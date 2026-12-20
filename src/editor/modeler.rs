@@ -508,6 +508,7 @@ impl EditMesh {
         let normal = self.face_normal(fi);
         let old = self.faces[fi].clone();
         let n = old.len();
+        let parent = self.parent_paint(fi);
         let mut new_indices = Vec::with_capacity(n);
         for &vi in &old {
             let p = self.verts[vi] + normal * dist;
@@ -516,7 +517,11 @@ impl EditMesh {
         }
         for i in 0..n {
             let j = (i + 1) % n;
-            self.push_face_from(vec![old[i], old[j], new_indices[j], new_indices[i]], Some(fi));
+            let side = vec![old[i], old[j], new_indices[j], new_indices[i]];
+            match &parent {
+                Some(pp) => self.push_face_resampled(side, pp),
+                None => self.push_face_from(side, Some(fi)),
+            };
         }
         self.faces[fi] = new_indices;
         Some(fi)
@@ -530,6 +535,7 @@ impl EditMesh {
         let old = self.faces[fi].clone();
         let n = old.len();
         let s = scale.clamp(0.05, 0.99);
+        let parent = self.parent_paint(fi);
         let mut new_indices = Vec::with_capacity(n);
         for &vi in &old {
             let p = center + (self.verts[vi] - center) * s;
@@ -538,9 +544,16 @@ impl EditMesh {
         }
         for i in 0..n {
             let j = (i + 1) % n;
-            self.push_face_from(vec![old[i], old[j], new_indices[j], new_indices[i]], Some(fi));
+            let ring = vec![old[i], old[j], new_indices[j], new_indices[i]];
+            match &parent {
+                Some(pp) => self.push_face_resampled(ring, pp),
+                None => self.push_face_from(ring, Some(fi)),
+            };
         }
         self.faces[fi] = new_indices;
+        if let Some(pp) = &parent {
+            self.retile_face(fi, pp);
+        }
         Some(fi)
     }
 
@@ -566,9 +579,12 @@ impl EditMesh {
         }
         let target_vi = old[0];
         let old_set: HashSet<usize> = old.into_iter().collect();
+        let snapshot = self.paint_snapshot();
+        let mut touched = vec![false; self.faces.len()];
         self.verts[target_vi] = center;
 
-        for f in &mut self.faces {
+        for (fidx, f) in self.faces.iter_mut().enumerate() {
+            touched[fidx] = f.iter().any(|vi| old_set.contains(vi));
             for vi in f.iter_mut() {
                 if old_set.contains(vi) {
                     *vi = target_vi;
@@ -586,7 +602,13 @@ impl EditMesh {
             }
             *f = dedup;
         }
+        let survivors: Vec<usize> = (0..self.faces.len()).filter(|&fi| self.faces[fi].len() >= 3).collect();
         self.retain_valid_faces();
+        for (new_fi, &old_fi) in survivors.iter().enumerate() {
+            if touched[old_fi] {
+                self.retile_face(new_fi, &snapshot[old_fi]);
+            }
+        }
         self.prune_unused_verts();
     }
 
@@ -599,9 +621,14 @@ impl EditMesh {
         self.verts.push(center);
         let old = self.faces[fi].clone();
         let n = old.len();
+        let parent = self.parent_paint(fi);
         for i in 0..n {
             let j = (i + 1) % n;
-            self.push_face_from(vec![old[i], old[j], center_vi], Some(fi));
+            let tri = vec![old[i], old[j], center_vi];
+            match &parent {
+                Some(pp) => self.push_face_resampled(tri, pp),
+                None => self.push_face_from(tri, Some(fi)),
+            };
         }
         self.remove_face_at(fi);
     }
@@ -613,6 +640,7 @@ impl EditMesh {
         let mut edge_mid: HashMap<(usize, usize), usize> = HashMap::new();
         let mut new_faces: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(self.faces.len() * 4);
 
+        let snapshot = self.paint_snapshot();
         let old_faces = std::mem::take(&mut self.faces);
         for (fi, f) in old_faces.into_iter().enumerate() {
             let n = f.len();
@@ -643,7 +671,7 @@ impl EditMesh {
                 new_faces.push((vec![f[i], curr_mid, center_vi, prev_mid], Some(fi)));
             }
         }
-        self.replace_faces_from(new_faces);
+        self.replace_faces_resampled(&snapshot, new_faces);
     }
 
     fn move_face(&mut self, fi: usize, delta: Vec3) {
@@ -947,6 +975,7 @@ impl EditMesh {
         }
         let sel_set: HashSet<usize> = sel.iter().copied().collect();
         let emap = self.edge_faces();
+        let snapshot = self.paint_snapshot();
 
         // Group selected faces into edge-connected regions.
         let mut region: HashMap<usize, usize> = HashMap::new();
@@ -1073,9 +1102,12 @@ impl EditMesh {
                 }
             }
         }
+        for &fi in &sel {
+            self.retile_face(fi, &snapshot[fi]);
+        }
         for &(a, b, fi) in &border {
             let r = region[&fi];
-            self.push_face_from(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b], Some(fi));
+            self.push_face_resampled(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b], &snapshot[fi]);
         }
         true
     }
@@ -1102,6 +1134,7 @@ impl EditMesh {
         }
         let w = width.min(min_len * 0.45).max(1e-4);
 
+        let snapshot = self.paint_snapshot();
         let orig = self.verts.clone();
         let mut cut: HashMap<(usize, usize), usize> = HashMap::new();
         let mut cut_vert = |verts: &mut Vec<Vec3>, v: usize, u: usize| -> usize {
@@ -1156,7 +1189,7 @@ impl EditMesh {
         }
         let created: Vec<usize> = cut.values().copied().collect();
         self.verts = verts;
-        self.replace_faces_from(new_faces);
+        self.replace_faces_resampled(&snapshot, new_faces);
         let remap = self.prune_unused_verts_map();
         let mut out: Vec<usize> = created.iter().filter_map(|vi| remap.get(vi).copied()).collect();
         out.sort_unstable();

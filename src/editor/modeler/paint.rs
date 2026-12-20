@@ -10,6 +10,23 @@
 //!   - `replace_faces_from(list)`: rebuild the whole face list; each entry names its parent face
 //!     (an index into the OLD list) so the tile follows it.
 //!   - `sync_face_attrs()`: defensive pad/truncate/resample, called after undo/redo/load.
+//!
+//! Position-correct inheritance: when an op splits or reshapes a face, a child's frame covers only
+//! part of the parent (or a different region), so copying the whole tile would squash the picture.
+//! Such ops capture a `ParentPaint` (tile + the parent's `FaceFrame`, from the geometry BEFORE the
+//! op touched anything) and build each child tile by mapping every child texel to its 3D point,
+//! projecting that point into the parent frame and sampling the parent tile (nearest, clamped to
+//! the parent's bounds). Projection simply drops the component along the parent normal, so
+//! coplanar children (knife halves, subdivide pieces, inset ring and inner face, extrude cap,
+//! bevel inner faces) get the exact patch of the parent, and children perpendicular to the parent
+//! (extrude sides, bevel strips) collapse onto the parent's border and stretch its border texels
+//! across. Uniform tiles never capture a frame and stay a plain tile copy.
+//!   - `parent_paint(fi)` / `paint_snapshot()`: capture one / every face before the op.
+//!   - `push_face_resampled(verts, &parent)`: like `push_face_from` but resampled.
+//!   - `retile_face(fi, &parent)`: re-derive an existing face's tile after its vertices changed.
+//!   - `replace_faces_resampled(&snapshot, list)`: like `replace_faces_from` but resampled.
+//! `push_face_from` / `replace_faces_from` stay whole-tile copies for ops where position does not
+//! matter (duplicate, mirror, append, delete).
 
 use super::*;
 use image::RgbaImage;
@@ -53,6 +70,12 @@ impl FaceTile {
 
     pub(super) fn white(res: usize) -> Self {
         Self::solid(res, WHITE)
+    }
+
+    fn from_pixels(res: usize, px: Vec<[u8; 4]>) -> Self {
+        let first = px[0];
+        let uniform = px.iter().all(|&c| c == first).then_some(first);
+        Self { res, px: Arc::new(px), uniform }
     }
 
     pub(super) fn res(&self) -> usize {
@@ -147,6 +170,31 @@ impl FaceFrame {
     }
 }
 
+/// A face's paint as it was BEFORE an op reshaped it: the tile plus the planar frame it was mapped
+/// through. `frame` is `None` for uniform tiles (and degenerate faces), which skips resampling.
+pub(super) struct ParentPaint {
+    tile: FaceTile,
+    frame: Option<FaceFrame>,
+}
+
+impl ParentPaint {
+    /// Tile for a child whose frame is `child`: each texel is mapped to 3D, projected into this
+    /// parent's frame and sampled. Falls back to a whole-tile copy when no frames are available.
+    fn tile_for(&self, child: Option<FaceFrame>, res: usize) -> FaceTile {
+        let (Some(pf), Some(cf)) = (&self.frame, child) else { return self.tile.clone() };
+        let r = res as f32;
+        let mut px = Vec::with_capacity(res * res);
+        for y in 0..res {
+            for x in 0..res {
+                let (u, v) = ((x as f32 + 0.5) / r, 1.0 - (y as f32 + 0.5) / r);
+                let (pu, pv) = pf.uv(cf.world(u, v));
+                px.push(self.tile.sample_uv(pu.clamp(0.0, 1.0), pv.clamp(0.0, 1.0)));
+            }
+        }
+        FaceTile::from_pixels(res, px)
+    }
+}
+
 /// Atlas of every face tile with a 1 px duplicated border around each cell.
 pub(super) struct Atlas {
     pub(super) image: RgbaImage,
@@ -230,6 +278,41 @@ impl EditMesh {
         self.push_face_tile(verts, tile)
     }
 
+    /// Captures the paint of face `fi` for position-correct inheritance. Call before the op moves
+    /// any vertex of that face.
+    pub(super) fn parent_paint(&self, fi: usize) -> Option<ParentPaint> {
+        let tile = self.face_paint.get(fi)?.clone();
+        let frame = if tile.uniform().is_some() { None } else { self.face_frame(fi) };
+        Some(ParentPaint { tile, frame })
+    }
+
+    /// `parent_paint` for every face (cheap when the tiles are uniform).
+    pub(super) fn paint_snapshot(&self) -> Vec<ParentPaint> {
+        (0..self.faces.len())
+            .map(|fi| {
+                self.parent_paint(fi)
+                    .unwrap_or_else(|| ParentPaint { tile: FaceTile::white(self.tile_res), frame: None })
+            })
+            .collect()
+    }
+
+    /// Appends a face whose tile is resampled from `parent` (see the header comment).
+    pub(super) fn push_face_resampled(&mut self, verts: Vec<usize>, parent: &ParentPaint) -> usize {
+        let fi = self.push_face_tile(verts, parent.tile.clone());
+        self.retile_face(fi, parent);
+        fi
+    }
+
+    /// Re-derives the tile of face `fi` from `parent` using the face's current geometry.
+    pub(super) fn retile_face(&mut self, fi: usize, parent: &ParentPaint) {
+        self.ensure_synced();
+        if parent.frame.is_none() || fi >= self.faces.len() {
+            return;
+        }
+        let tile = parent.tile_for(self.face_frame(fi), self.tile_res);
+        self.face_paint[fi] = tile;
+    }
+
     /// Removes a face and its tile.
     pub(super) fn remove_face_at(&mut self, fi: usize) -> Vec<usize> {
         self.ensure_synced();
@@ -260,6 +343,30 @@ impl EditMesh {
             faces.push(f);
         }
         self.faces = faces;
+        self.face_paint = paint;
+        self.sync_face_attrs();
+    }
+
+    /// `replace_faces_from` with position-correct tiles: `snapshot` is `paint_snapshot()` taken
+    /// before the op, and each new face is resampled from its parent using the current geometry.
+    pub(super) fn replace_faces_resampled(&mut self, snapshot: &[ParentPaint], new_faces: Vec<(Vec<usize>, Option<usize>)>) {
+        let res = self.tile_res;
+        let mut faces = Vec::with_capacity(new_faces.len());
+        let mut parents = Vec::with_capacity(new_faces.len());
+        for (f, parent) in new_faces {
+            faces.push(f);
+            parents.push(parent);
+        }
+        self.faces = faces;
+        self.face_paint = Vec::new();
+        let mut paint = Vec::with_capacity(self.faces.len());
+        for (fi, parent) in parents.into_iter().enumerate() {
+            paint.push(match parent.and_then(|p| snapshot.get(p)) {
+                Some(pp) if pp.frame.is_some() => pp.tile_for(self.face_frame(fi), res),
+                Some(pp) => pp.tile.clone(),
+                None => FaceTile::white(res),
+            });
+        }
         self.face_paint = paint;
         self.sync_face_attrs();
     }
@@ -1313,6 +1420,103 @@ mod paint_tests {
         assert_synced(&m);
         assert_eq!(m.faces.len(), 1);
         assert_eq!(m.face_paint[0].uniform(), Some(RED));
+    }
+
+    /// Fraction of texels of `t` equal to `c`.
+    fn share(t: &FaceTile, c: [u8; 4]) -> f32 {
+        let r = t.res();
+        let n = (0..r * r).filter(|i| t.get(i % r, i / r) == c).count();
+        n as f32 / (r * r) as f32
+    }
+
+    fn paint_front_quadrants(m: &mut EditMesh) -> [[u8; 4]; 4] {
+        // Quadrant colours in tile space: [top-left, top-right, bottom-left, bottom-right].
+        let cols = [RED, BLUE, [0, 228, 54, 255], [255, 236, 39, 255]];
+        m.face_paint[0].edit(|px, res| {
+            for y in 0..res {
+                for x in 0..res {
+                    px[y * res + x] = cols[(y >= res / 2) as usize * 2 + (x >= res / 2) as usize];
+                }
+            }
+        });
+        cols
+    }
+
+    #[test]
+    fn subdivide_face_children_sample_their_own_quadrant() {
+        let mut m = EditMesh::cube();
+        let cols = paint_front_quadrants(&mut m);
+        m.subdivide_face(0);
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), 9);
+        // Each fan triangle only covers part of the picture, so it shows at most two of the four
+        // quadrant colours; a whole-tile copy would show all four.
+        for fi in 5..9 {
+            let covered = cols.iter().filter(|&&c| share(&m.face_paint[fi], c) > 0.05).count();
+            assert!(covered <= 2, "child {fi} shows {covered} colours, tile was not resampled");
+        }
+    }
+
+    #[test]
+    fn subdivide_all_quads_give_one_quadrant_each() {
+        let mut m = EditMesh::cube();
+        let cols = paint_front_quadrants(&mut m);
+        m.subdivide_all();
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), 24);
+        // The four children of the front face (parent 0) come first and sit at x/y = +-0.25.
+        let mut found = [false; 4];
+        for fi in 0..4 {
+            let c = m.face_center(fi);
+            assert!(c.z > 0.4, "child {fi} is not on the front face");
+            let want = match (c.x > 0.0, c.y > 0.5) {
+                (false, true) => 0,
+                (true, true) => 1,
+                (false, false) => 2,
+                (true, false) => 3,
+            };
+            assert!(share(&m.face_paint[fi], cols[want]) > 0.95, "child {fi} is not its own quadrant");
+            found[want] = true;
+        }
+        assert!(found.iter().all(|&f| f));
+    }
+
+    #[test]
+    fn uniform_tiles_stay_uniform_through_resampling() {
+        let mut m = painted_cube();
+        m.subdivide_all();
+        assert_synced(&m);
+        assert_eq!(m.face_paint.iter().filter(|t| t.uniform() == Some(RED)).count(), 4);
+        assert_eq!(m.face_paint.iter().filter(|t| t.is_white()).count(), 20);
+        assert!(m.inset_face(0, 0.5).is_some());
+        assert!(m.face_paint.iter().all(|t| t.uniform().is_some()));
+    }
+
+    #[test]
+    fn inset_keeps_the_picture_in_place() {
+        let mut m = EditMesh::cube();
+        let cols = paint_front_quadrants(&mut m);
+        m.inset_face(0, 0.5).unwrap();
+        assert_synced(&m);
+        // The inner face spans the middle half of the parent, so it still shows all four quadrants
+        // in equal shares instead of the full-size picture squashed in.
+        for c in cols {
+            let s = share(&m.face_paint[0], c);
+            assert!((s - 0.25).abs() < 0.1, "inner face share {s}");
+        }
+    }
+
+    #[test]
+    fn extrude_sides_stretch_the_border_texels() {
+        let mut m = EditMesh::cube();
+        let cols = paint_front_quadrants(&mut m);
+        m.extrude_face(0, 0.5).unwrap();
+        assert_synced(&m);
+        // Cap keeps the picture. The side above the parent's top edge (+Y side) carries the top
+        // row of the picture: only the two top-quadrant colours.
+        assert!(share(&m.face_paint[0], cols[2]) > 0.2);
+        let top = (6..10).find(|&fi| m.face_center(fi).y > 0.9).unwrap();
+        assert!(share(&m.face_paint[top], cols[0]) + share(&m.face_paint[top], cols[1]) > 0.95);
     }
 
     #[test]

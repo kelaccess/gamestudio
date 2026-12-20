@@ -326,6 +326,7 @@ impl EditMesh {
         }
 
         self.sync_face_attrs();
+        let snapshot = self.paint_snapshot();
         let old = std::mem::take(&mut self.faces);
         let mut kept: Vec<(Vec<usize>, Option<usize>)> = Vec::with_capacity(old.len());
         let mut extra: Vec<(Vec<usize>, Option<usize>)> = Vec::new();
@@ -367,8 +368,7 @@ impl EditMesh {
         let first_new = kept.len();
         out.new_faces = (first_new..first_new + extra.len()).collect();
         kept.extend(extra);
-        self.replace_faces_from(kept);
-        self.sync_face_attrs();
+        self.replace_faces_resampled(&snapshot, kept);
         out
     }
 }
@@ -855,5 +855,55 @@ mod knife_tests {
                 assert!(mesh.face_paint[fi].is_white(), "face {fi} should still be white");
             }
         }
+    }
+
+    #[test]
+    fn knife_halves_keep_a_half_painted_face_in_place() {
+        let (m, rect) = setup(0.0, 0.0);
+        let mut mesh = EditMesh::cube();
+        let red = [255, 0, 77, 255];
+        mesh.face_paint[0].edit(|px, res| {
+            for y in 0..res {
+                for x in 0..res {
+                    px[y * res + x] = if x < res / 2 { red } else { [255, 255, 255, 255] };
+                }
+            }
+        });
+        let clicks = [edge_click(&mesh, 4, 5, 0.5), edge_click(&mesh, 6, 7, 0.5)];
+        let out = run(&m, rect, &mut mesh, &clicks);
+        assert_eq!(out.cut_faces, 1);
+        assert_eq!(mesh.face_paint.len(), mesh.faces.len());
+        let halves = [0, out.new_faces[0]];
+        let (left, right) = if mesh.face_center(halves[0]).x < mesh.face_center(halves[1]).x {
+            (halves[0], halves[1])
+        } else {
+            (halves[1], halves[0])
+        };
+        assert_eq!(mesh.face_paint[left].uniform(), Some(red), "left half should be solid red");
+        assert!(mesh.face_paint[right].is_white(), "right half should be solid white");
+    }
+
+    #[test]
+    fn knife_off_center_cut_resamples_the_stripe() {
+        let (m, rect) = setup(0.0, 0.0);
+        let mut mesh = EditMesh::cube();
+        let red = [255, 0, 77, 255];
+        // Red stripe on the left quarter of the face only.
+        mesh.face_paint[0].edit(|px, res| {
+            for y in 0..res {
+                for x in 0..res {
+                    px[y * res + x] = if x < res / 4 { red } else { [255, 255, 255, 255] };
+                }
+            }
+        });
+        // Cut at u = 0.5: left half spans parent u in [0, 0.5], so half of it is red.
+        let clicks = [edge_click(&mesh, 4, 5, 0.5), edge_click(&mesh, 6, 7, 0.5)];
+        let out = run(&m, rect, &mut mesh, &clicks);
+        let halves = [0, out.new_faces[0]];
+        let left = if mesh.face_center(halves[0]).x < mesh.face_center(halves[1]).x { halves[0] } else { halves[1] };
+        let t = &mesh.face_paint[left];
+        let reds = (0..t.res() * t.res()).filter(|i| t.get(i % t.res(), i / t.res()) == red).count();
+        let frac = reds as f32 / (t.res() * t.res()) as f32;
+        assert!((frac - 0.5).abs() < 0.1, "stripe should fill half of the left half, got {frac}");
     }
 }
