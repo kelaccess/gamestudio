@@ -394,6 +394,54 @@ fn string_arg_call(chars: &[char], start: usize) -> Option<String> {
     Some(chars[j..i - 1].iter().collect())
 }
 
+/// Every `owner.name` / `owner:name` written in `src` (fields and methods used or assigned).
+/// Returns (name, is_method) pairs; `function owner:name(` counts as a method.
+fn members_in(chars: &[char], owner: &str, skip_at: usize) -> Vec<(String, bool)> {
+    let own: Vec<char> = owner.chars().collect();
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut i = 0;
+    while i + own.len() < chars.len() {
+        let before_ok = i == 0 || !is_ident(chars[i - 1]);
+        if before_ok && chars[i..i + own.len()] == own[..] && matches!(chars[i + own.len()], '.' | ':') {
+            let method = chars[i + own.len()] == ':';
+            let s = i + own.len() + 1;
+            let mut e = s;
+            while e < chars.len() && is_ident(chars[e]) {
+                e += 1;
+            }
+            if e > s && !(s..=e).contains(&skip_at) {
+                let name: String = chars[s..e].iter().collect();
+                let call = chars.get(e) == Some(&'(');
+                let is_method = method || call && chars[..i].iter().rev().collect::<String>().starts_with(" noitcnuf");
+                if !out.iter().any(|(n, _)| *n == name) {
+                    out.push((name, is_method));
+                }
+            }
+            i = e.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Tables used as script classes in `src` (`function Name:method(`), whose fields `self` sees.
+fn class_tables(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("function ") {
+            if let Some((name, _)) = rest.split_once(':') {
+                let name = name.trim();
+                if !name.is_empty() && name.chars().all(is_ident) && !out.iter().any(|n: &String| n == name) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 const BTN_NAMES: &[&str] = &["left", "right", "up", "down", "a", "b", "x", "y", "start", "select", "lb", "rb", "lt", "rt", "ls", "rs"];
 const KEY_NAMES: &[&str] = &[
     "space", "enter", "escape", "tab", "shift", "ctrl", "alt", "up", "down", "left", "right", "w", "a", "s", "d", "e", "q", "r", "f",
@@ -426,7 +474,10 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
         if insert == prefix || !seen.insert(insert.to_string()) {
             return;
         }
-        let Some(score) = match_score(insert, &prefix) else { return };
+        let Some(mut score) = match_score(insert, &prefix) else { return };
+        if matches!(kind, "field" | "setting") || detail.ends_with(" method") || detail == "used in this file" {
+            score += 15;
+        }
         let (is_call, args) = parse_sig(label);
         items.push((score, Suggestion { insert: insert.to_string(), label: label.to_string(), detail: detail.to_string(), kind, is_call, args }));
     };
@@ -447,6 +498,21 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
             push(n, n, what, "name");
         }
     } else if sep == Some(':') {
+        // Methods this script defines on its class are callable as self:name().
+        if owner == "self" {
+            for class in class_tables(src) {
+                for (name, is_method) in members_in(&chars, &class, start) {
+                    if is_method && !matches!(name.as_str(), "init" | "update" | "draw") {
+                        push(&name, &format!("{name}()"), &format!("{class} method"), "method");
+                    }
+                }
+            }
+        }
+        for (name, is_method) in members_in(&chars, &owner, start) {
+            if is_method {
+                push(&name, &format!("{name}()"), "used in this file", "method");
+            }
+        }
         for (name, sig, desc) in OBJ_METHODS {
             push(name, sig, desc, "method");
         }
@@ -463,14 +529,28 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
             push(name, sig, desc, "lua");
         }
     } else if sep == Some('.') && !owner.is_empty() {
-        // Any other `obj.`: object properties, plus this script's settings on `self`.
-        for (name, desc) in OBJ_PROPS {
-            push(name, name, desc, "prop");
+        // Any other `obj.`: what this file uses on it, this script's settings on `self`, then
+        // the built-in object properties.
+        // Fields this file reads or writes on the same table come first.
+        for (name, is_method) in members_in(&chars, &owner, start) {
+            if !is_method {
+                push(&name, &name, "field in this file", "field");
+            }
         }
         if owner == "self" {
             for (name, _) in crate::project::parse_script_vars(src) {
                 push(&name, &name, "script setting", "setting");
             }
+            for class in class_tables(src) {
+                for (name, is_method) in members_in(&chars, &class, start) {
+                    if !is_method {
+                        push(&name, &name, &format!("{class} setting"), "setting");
+                    }
+                }
+            }
+        }
+        for (name, desc) in OBJ_PROPS {
+            push(name, name, desc, "prop");
         }
     } else if !prefix.is_empty() && !prefix.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         for (name, sig, desc) in GLOBALS {
@@ -528,6 +608,17 @@ mod suggest_tests {
         assert!(names("rnd|").contains(&"rnd".to_string()) || names("rn|").contains(&"rnd".to_string()));
         assert!(names("circf|").contains(&"circfill".to_string()), "docs-only functions are offered");
         assert!(names("math.fl|").contains(&"floor".to_string()));
+    }
+
+    #[test]
+    fn own_fields_settings_and_methods() {
+        let src = "local P = {}\nP.jumpPower = 9\nfunction P:init()\n  self.test = false\n  self.dashLeft = 0\nend\nfunction P:dash()\nend\n";
+        let at = |tail: &str| names(&format!("{src}{tail}|"));
+        assert_eq!(at("self.te").first().map(String::as_str), Some("test"));
+        assert!(at("self.ju").contains(&"jumpPower".to_string()));
+        assert!(at("self.da").contains(&"dashLeft".to_string()));
+        assert!(at("self:da").contains(&"dash".to_string()));
+        assert!(at("P.ju").contains(&"jumpPower".to_string()));
     }
 
     #[test]
