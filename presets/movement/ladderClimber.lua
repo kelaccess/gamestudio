@@ -1,7 +1,7 @@
 -- @name Ladder climber
 -- @category Movement
 -- @about Walks relative to the camera; inside a zone tagged "ladder" W/S climb up and down instead.
--- @needs a character body, plus trigger zones tagged "ladder" placed over your ladders
+-- @needs a character body, plus trigger zones tagged "ladder" placed over your ladders (auto-added if missing)
 --
 -- How to use: attach to your player object. Add a trigger zone (Shift+0) that
 -- covers each ladder and set its Tag to "ladder" (no rotation on the zone).
@@ -20,6 +20,12 @@ local function inside(box, x, y, z)
   local bx, by, bz = box:worldPos()
   return math.abs(x - bx) <= box.sx / 2 and math.abs(y - by) <= box.sy / 2 + 0.5
     and math.abs(z - bz) <= box.sz / 2
+end
+
+function LadderClimber:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
 end
 
 function LadderClimber:update(dt)

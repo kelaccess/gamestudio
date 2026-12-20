@@ -1,7 +1,7 @@
 -- @name Knockback receiver
 -- @category Movement
 -- @about Gets bounced away (and flashes) when touching anything tagged "hazard", or when another script calls obj:knockback(...).
--- @needs a dynamic or character body
+-- @needs a dynamic or character body (auto-added if missing)
 --
 -- How to use: attach to an enemy, crate or dummy. Tag dangerous things
 -- "hazard". From any other script you can also do:
@@ -19,6 +19,9 @@ KnockbackReceiver.hazardTag = "hazard"
 KnockbackReceiver.flashColor = 0xff4040
 
 function KnockbackReceiver:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.stunLeft = 0
   self.stunned = false
   self.normalColor = self.color

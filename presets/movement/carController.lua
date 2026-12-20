@@ -1,7 +1,7 @@
 -- @name Car
 -- @category Movement
 -- @about Arcade car: W/S to accelerate and brake/reverse, A/D to steer, Space for the handbrake.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to a car-shaped object whose front points toward -Z.
 -- Steering only works while the car is moving, like a real car.
@@ -19,6 +19,9 @@ CarController.steering = 110     -- turning speed in degrees per second at full 
 CarController.grip = 6           -- higher = less sliding sideways
 
 function CarController:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.speed = 0
   self.slideX, self.slideZ = 0, 0
 end

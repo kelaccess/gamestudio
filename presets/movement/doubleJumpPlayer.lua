@@ -1,7 +1,7 @@
 -- @name Double jump player
 -- @category Movement
 -- @about Walks relative to the camera and can jump again in mid-air (or more times, if you like).
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object. Space (A) jumps; press it again
 -- in the air for extra jumps. Set airJumps to 2 for a triple jump.
@@ -16,6 +16,9 @@ DoubleJumpPlayer.airJumps = 1      -- extra jumps allowed before landing
 DoubleJumpPlayer.spin = true       -- do a little flip on air jumps
 
 function DoubleJumpPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.jumpsLeft = self.airJumps
   self.flip = 0
 end

@@ -1,7 +1,7 @@
 -- @name Platformer player
 -- @category Movement
 -- @about Side-view runner: A/D or arrows to run, Space to jump, with coyote time and jump buffering.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object. It runs left and right along X and
 -- stays on its starting Z line, like a classic 2D platformer. Pair it with the
@@ -18,6 +18,9 @@ PlatformerPlayer.jumpBuffer = 0.12  -- seconds a jump press is remembered before
 PlatformerPlayer.shortHop = 0.5     -- releasing jump early cuts the jump to this fraction
 
 function PlatformerPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.lineZ = self.z
   self.coyote = 0
   self.buffer = 0

@@ -1,7 +1,7 @@
 -- @name Top-down player
 -- @category Movement
 -- @about Walk in 8 directions on the ground with WASD/arrows or the left stick, turning to face where you go.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object. W always moves toward -Z (up the
 -- screen with the top-down camera). Hold Shift (B) to run.
@@ -15,6 +15,9 @@ TopDownPlayer.acceleration = 50 -- how quickly it speeds up and stops
 TopDownPlayer.turnSpeed = 12    -- how quickly it turns to face the movement
 
 function TopDownPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.moveX, self.moveZ = 0, 0
 end
 

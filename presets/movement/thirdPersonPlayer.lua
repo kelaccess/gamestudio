@@ -1,7 +1,7 @@
 -- @name Third-person player
 -- @category Movement
 -- @about Walk relative to the camera (W = away from the camera), turn smoothly, run and jump.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object and add a camera script such as
 -- the orbit camera or follow camera. Shift (B) runs, Space (A) jumps.
@@ -14,6 +14,12 @@ ThirdPersonPlayer.runSpeed = 10
 ThirdPersonPlayer.jumpPower = 9
 ThirdPersonPlayer.turnSpeed = 10    -- how quickly the body turns toward the walking direction
 ThirdPersonPlayer.airControl = 0.6  -- 1 = steer fully in the air, 0 = no steering
+
+function ThirdPersonPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
+end
 
 function ThirdPersonPlayer:update(dt)
   local mx, my = move()

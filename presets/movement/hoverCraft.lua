@@ -1,7 +1,7 @@
 -- @name Hover craft
 -- @category Movement
 -- @about Floats above the ground and glides with slippery momentum. W/S thrust, A/D turn, Space boosts.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to a vehicle whose front points toward -Z. It keeps
 -- hovering at a fixed height over whatever is below it, bobbing gently.
@@ -22,6 +22,12 @@ HoverCraft.tilt = 12          -- visual lean when turning, in degrees
 local function halfHeight(o)
   if o.mesh == "capsule" then return o.sy end
   return o.sy * 0.5
+end
+
+function HoverCraft:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
 end
 
 function HoverCraft:update(dt)

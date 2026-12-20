@@ -171,9 +171,14 @@ impl ProjectsView {
         let status_h = big(24.0, 28.0);
         let gap = big(12.0, 16.0);
         let pad_x = big(12.0, 16.0);
-        let card_w = big(230.0, 270.0);
-        let grid_inner_w = (screen.width() - 2.0 * pad_x).max(card_w);
-        let cols = ((grid_inner_w + gap) / (card_w + gap)).floor().max(1.0) as usize;
+        let min_card_w = big(240.0, 280.0);
+        let max_card_w = big(460.0, 520.0);
+        let avail_w = (screen.width() - 2.0 * pad_x - big(12.0, 14.0)).max(min_card_w);
+        let mut cols = ((avail_w + gap) / (min_card_w + gap)).floor().max(1.0) as usize;
+        if n > 0 && n < cols {
+            cols = n;
+        }
+        let card_w = (((avail_w - gap * (cols.saturating_sub(1) as f32)) / cols as f32).floor()).clamp(min_card_w, max_card_w);
 
         let typing_dir = ctx.memory(|m| m.has_focus(egui::Id::new("proj_dir")));
         let consume = |k: Key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));

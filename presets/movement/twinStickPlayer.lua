@@ -1,7 +1,7 @@
 -- @name Twin-stick player
 -- @category Movement
 -- @about Move with WASD or the left stick and aim separately with the mouse or the right stick.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object and use a top-down camera. The
 -- player always faces where you aim. Other scripts can read self.aimX and
@@ -14,6 +14,9 @@ TwinStickPlayer.speed = 7         -- moving speed
 TwinStickPlayer.stickDeadzone = 0.3 -- ignore tiny right stick movements
 
 function TwinStickPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.aimX, self.aimZ = 0, -1
 end
 

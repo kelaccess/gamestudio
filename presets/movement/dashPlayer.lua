@@ -1,7 +1,7 @@
 -- @name Dash player
 -- @category Movement
 -- @about Walks relative to the camera and dashes a short burst forward with Shift (B), with a cooldown.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object. Space jumps, Shift dashes in the
 -- direction you are moving (or facing). You get one dash in the air until you land.
@@ -17,6 +17,9 @@ DashPlayer.dashTime = 0.18   -- how long one dash lasts, in seconds
 DashPlayer.cooldown = 0.6    -- wait before the next dash
 
 function DashPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.dashLeft = 0
   self.dashWait = 0
   self.airDash = true

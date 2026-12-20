@@ -1,7 +1,7 @@
 -- @name First-person player
 -- @category Movement
 -- @about Complete FPS controls: mouse look, WASD to walk, Shift to run, Space to jump.
--- @needs a character body (Inspector > Physics, kind "character")
+-- @needs a character body (Inspector > Physics, kind "character") (auto-added if missing)
 --
 -- How to use: attach to your player object. It drives the camera itself, so
 -- do not add another camera script. Click the game to capture the mouse
@@ -18,6 +18,9 @@ FirstPersonPlayer.mouseSpeed = 0.15   -- look sensitivity
 FirstPersonPlayer.invertY = false
 
 function FirstPersonPlayer:init()
+  if self.bodyKind ~= "character" and self.bodyKind ~= "dynamic" then
+    self:body("character")
+  end
   self.yaw = self.ry
   self.pitch = 0
   self.visible = false -- hide our own body so it does not block the view
