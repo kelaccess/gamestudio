@@ -112,10 +112,12 @@ Files are uncommitted. **Only `presets/world/` was batch-tested** (26/26 clean, 
 `/tmp/opencode/gs/pt_world/`). The other three folders were written but their test runs died with the agents,
 so they are **unverified**: expect a few Lua errors and fix them.
 
-### Fonts: not started
+### Fonts: designed, not built
 
 Only the four original extra fonts exist (`pixel_classic`, `pixel_chunky`, `pixel_tall`, `pixel_round`) plus
-`pixel.ttf`. No new fonts were generated. `tools/` is unchanged.
+`pixel.ttf`. The second batch (six fonts) exists as **complete glyph data** in the untracked
+`tools/pixel_fonts_more.py` but was never run through the generator, so no `.ttf` files and no `FONTS`
+entries yet. `tools/pixel_fonts_extra.py` itself is unmodified. See task 3.
 
 ---
 
@@ -218,28 +220,48 @@ Fix, then document each in `docs/API.md`, then test with `--lua-at`:
 6. Optional niceties: `fileExists(path)`, `o.uvX`/`o.uvY` (texture offset, for scrolling conveyors), and
    `sky()`, `sun()`, `ambient()` returning current values when called without arguments (needed to blend day/night).
 
-### 3. More pixel fonts (easy, self-contained)
+### 3. More pixel fonts (the hard part is already done)
 
-Generate about 6 new hand-made pixel fonts (no system fonts) with `tools/pixel_fonts_extra.py` +
-`tools/ttf_pixel.py` (+ `tools/pixel_fonts.json` for metadata). Follow the existing approach exactly and keep the
-4 existing extra fonts **byte-identical** (`sha256sum` before/after). Do not modify `src/editor/pixel.ttf` or
-`tools/pixel_font.py`.
+A helper agent designed the whole second batch but died before running the generator. Its output is
+**`tools/pixel_fonts_more.py`** (untracked, commit it): six complete glyph sets, 95 printable ASCII glyphs
+each, every row rectangular (verified), plus a metadata table in exactly the same shape as the one in
+`tools/pixel_fonts_extra.py`:
 
-Distinct styles, e.g. Tiny 3x5, Bold 7x9, Terminal 8x14 (VGA-like, descenders), Serif 6x9, Wide 7x7, Slanted
-6x8. Each must cover printable ASCII 32..126, be monospace, and be readable as code: distinct `0/O`, `1/l/I`,
-clear brackets and punctuation. Output `src/editor/pixel_<short>.ttf` and preview PNGs
-(`python3 tools/pixel_fonts_extra.py --preview /tmp/opencode/gs`).
-
-Integrate by adding entries to `style::FONTS` in `src/editor/style.rs`, same shape as the existing ones:
-
-```rust
-FontInfo { name: "Tiny 3x5", about: "very compact", data: include_bytes!("pixel_tiny.ttf"), rows: R, caps: C }
+```python
+FONTS_MORE = [ (file, json name, family, psname, glyphs, glyph width, cap rows, descender rows, x-height, advance), ... ]
 ```
 
-`rows` = pixel rows per em, `caps` = cap height in pixels (both come from the generator's metadata; the editor
-snaps font sizes to whole multiples of `rows` so every pixel lands on whole screen pixels). Every `FONTS` entry
-automatically appears in View > Editor font and Preferences. Screenshot-test each:
-`--action 3 "Editor font: tiny" --action 5 "open main.lua"`.
+| File | Name | Cell | rows (em) | caps | advance |
+|---|---|---|---|---|---|
+| `pixel_tiny.ttf` | Tiny 3x5 | 3x5 + 2 descender | 8 | 3 | 4 |
+| `pixel_wide.ttf` | Wide 7x7 | 7x7 blocky | 10 | 5 | 8 |
+| `pixel_term.ttf` | Terminal 8x14 | VGA-like, 2 px stems | 14 | 7 | 8 |
+| `pixel_serif.ttf` | Serif 7x9 | typewriter slab serifs | 12 | 6 | 8 |
+| `pixel_thin.ttf` | Thin 5x9 | light | 12 | 6 | 6 |
+| `pixel_slant.ttf` | Slant 5x9 | italic (Thin sheared 2 px, 7 px wide on a 6 px advance) | 12 | 6 | 6 |
+
+`pixel_fonts_more.py` also defines `slant(base, fix, shift, extra)` and builds `SLANT` from `THIN`
+(`SLANT_FIX` is empty; use it if a hand-fixed glyph is needed). The `rows`/`caps` columns above are what
+`caps rows` in the table plus descenders give; cross-check against `tools/pixel_fonts.json` for the four
+existing fonts before trusting them (the existing entries list `rows` as rows-per-em: PICO-8 is 7, Classic is
+10, Chunky 9, Tall 11, Round 10).
+
+Steps:
+
+1. In `tools/pixel_fonts_extra.py` add `from pixel_fonts_more import FONTS_MORE` and extend `FONTS` with it
+   (append, do not reorder: the four existing fonts must come out **byte-identical**, check with `sha256sum`
+   before/after). Do not modify `src/editor/pixel.ttf` or `tools/pixel_font.py`.
+2. Run `python3 tools/pixel_fonts_extra.py --preview /tmp/opencode/gs` and look at the six new preview PNGs.
+   Judge them as code: `0/O`, `1/l/I`, `{}[]()<>=~!@#$%^&*_+|:;"',.?/`. Fix ugly glyphs in
+   `tools/pixel_fonts_more.py` (that file is data only) and regenerate. `--preview` also writes
+   `font_<name>.png` next to nothing else; `tools/pixel_fonts.json` gets the new entries automatically.
+3. Add the six to `style::FONTS` in `src/editor/style.rs`, same shape as the existing entries:
+   `FontInfo { name: "Tiny 3x5", about: "...", data: include_bytes!("pixel_tiny.ttf"), rows: 8, caps: 3 }`.
+   `rows` = pixel rows per em (the editor snaps font sizes to whole multiples of it, so a wrong value makes
+   text blurry), `caps` = cap height in pixels. Every entry automatically appears in View > Editor font and in
+   Preferences.
+4. Screenshot-test each one: `--action 3 "Editor font: tiny" --action 5 "open main.lua"` (the label is the
+   `name` field, lowercase-insensitive). Then commit.
 
 ### 4. README screenshots (do last)
 
