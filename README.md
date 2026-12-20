@@ -13,6 +13,8 @@ PICO-8 simplicity (`init` / `update` / `draw`, one-line sounds, built-in shapes)
 - Rapier physics: static / dynamic / kinematic / character bodies, raycasts, and invisible trigger zones with enter / exit events.
 - Multiple scenes per project, switched from Lua with `go("level2")` (globals survive, objects marked `keep` too).
 - Lua 5.4: a main script plus per-object scripts, hot restart when any project file changes, errors shown on screen and in the editor.
+  The API is camelCase (`findAll`, `o:setVel`, `cam.lookAt`, `onEnter`); the older snake_case names still work.
+- `namespace("s")` makes every scene object available as `s.player`, `s.myBox` without `find` calls.
 - Chiptune synth with presets, wav/ogg playback and looping music.
 - Keyboard, mouse and gamepads. OBJ, glTF/GLB and PNG/JPG import.
 
@@ -21,7 +23,11 @@ PICO-8 simplicity (`init` / `update` / `draw`, one-line sounds, built-in shapes)
 - 19 colour schemes (PICO-8, Clean dark, Nord, Game Boy, Commodore 64, Amber and Green terminal, Sweetie 16, Dracula, Gruvbox, Solarized Dark, Monokai, Catppuccin, Tokyo Night, Vaporwave, Matrix, Ocean, Forest, Coffee), any of them with either look.
 - 6 editor fonts: System plus five hand-made pixel fonts (PICO-8 3x5, Classic 5x7, Chunky 8x8, Tall 4x8, Rounded 6x8), always drawn crisp.
 - Code editor with Lua highlighting, error lines, find, go to line, auto-indent, and an animated cursor (line, block or underline).
-- Scene view with a fly camera, picking, a move gizmo, and a pixel-art toolbar to add objects.
+- Scene view with a fly camera, picking, a move gizmo, and a pixel-art toolbar to add objects (including invisible trigger zones, drawn as dashed boxes while editing).
+- Preset script library: ready-made object scripts (player controllers, cameras, pickups, doors, enemies, platforms, effects ...).
+  Pick "[preset]" in the inspector's Script field (or Objects > Add preset script, Shift+P), search, Enter: the script is copied into
+  your `scripts/` folder and attached to the selected object.
+- Scenes: a scene picker above the object list, Game > Open / New / Rename scene, and a start scene for the finished game.
 - Inspector with plain-language help for every field (shown in the status bar in the retro look).
 - Local file history: every save keeps the previous version, and File > Restore earlier version brings it back.
 - Everything is reachable from the keyboard: menus with Alt+letter, Ctrl+P finds any command, file, object or setting.
@@ -68,6 +74,8 @@ Full Lua reference: [docs/API.md](docs/API.md) (also inside the editor with F12)
 | Keys | What |
 |---|---|
 | F5 / Shift+F5 / F6 / F7 | play or restart / stop / pause / step one frame |
+| Shift+P | add a preset script to the selected object |
+| Shift+0 | add a trigger zone |
 | Ctrl+F5 | play from the start scene |
 | Ctrl+1 / Ctrl+2 | scene / code |
 | Alt+Left / Alt+Right | previous / next screen (retro look) |
@@ -102,6 +110,7 @@ Pixel fonts are generated (no dependencies) with `python3 tools/pixel_font.py` (
 src/            engine (app, render, physics, audio, input, script = Lua API, world, project)
 src/editor/     the IDE (menus, actions table, panels, code editor, scene view, styles, fonts)
 src/shaders/    scene.wgsl (3D) and post.wgsl (pixel / palette pass)
+presets/        the preset script library (one folder per category, baked into the binary by build.rs)
 docs/           API.md (Lua reference)
 examples/       techdemo (the default project)
 tools/          pixel font generators

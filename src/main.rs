@@ -12,6 +12,7 @@ mod input;
 mod mesh;
 mod palette;
 mod physics;
+mod presets;
 mod project;
 mod render;
 mod script;

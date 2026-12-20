@@ -22,6 +22,9 @@ fn field_h() -> f32 {
     big(24.0, 28.0)
 }
 
+/// Script dropdown entry that opens the preset library.
+const PRESET_OPTION: &str = "[preset]";
+
 fn key(ctx: &egui::Context, k: Key) -> bool {
     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k))
 }
@@ -601,6 +604,7 @@ impl Editor {
         let images: Vec<String> = self.files.iter().filter(|f| kind_of(f).0 == "image").cloned().collect();
         let scripts: Vec<String> = self.files.iter().filter(|f| kind_of(f).0 == "lua").cloned().collect();
         let mut open_script = None;
+        let mut open_presets = false;
         let first = std::mem::take(&mut self.inspector_focus_req);
 
         // The retro look keeps the common settings up front and folds the rest away.
@@ -637,9 +641,15 @@ impl Editor {
             }
         });
         section(ui, "Script", true, |ui| {
-            let mut opts: Vec<&str> = vec![""];
+            let mut opts: Vec<&str> = vec!["", PRESET_OPTION];
             opts.extend(scripts.iter().map(|s| s.as_str()));
+            let before = o.script.clone();
             combo_prop(ui, "File", &mut o.script, &opts, &mut changed);
+            if o.script == PRESET_OPTION {
+                // not a file: opens the searchable preset library instead
+                o.script = before;
+                open_presets = true;
+            }
             if !o.script.is_empty() {
                 prop(ui, "", |ui| {
                     if ui.button("Open in editor").clicked() {
@@ -695,6 +705,9 @@ impl Editor {
         if let Some(s) = open_script {
             let ctx = ui.ctx().clone();
             self.open_file(&ctx, engine, &s);
+        }
+        if open_presets {
+            self.palette.toggle("preset ");
         }
         if !changed {
             return;

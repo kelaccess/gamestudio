@@ -462,6 +462,54 @@ impl Editor {
         }
     }
 
+    /// Copies preset `i` into scripts/ (reusing an identical copy, else a free name) and attaches
+    /// it to the selected object; with nothing selected it just opens the copy.
+    fn use_preset(&mut self, ctx: &egui::Context, engine: &mut Engine, i: usize) {
+        let Some(p) = crate::presets::all().get(i) else { return };
+        let dir = engine.root.join("scripts");
+        let _ = std::fs::create_dir_all(&dir);
+        let stem = p.file.trim_end_matches(".lua");
+        let mut rel = String::new();
+        for n in 1..100 {
+            let name = if n == 1 { format!("{stem}.lua") } else { format!("{stem}{n}.lua") };
+            let path = dir.join(&name);
+            match std::fs::read_to_string(&path) {
+                Ok(old) if old == p.source => {
+                    rel = format!("scripts/{name}");
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => {
+                    if let Err(e) = std::fs::write(&path, p.source) {
+                        self.toast(format!("can't write {name}: {e}"), RED());
+                        return;
+                    }
+                    rel = format!("scripts/{name}");
+                    break;
+                }
+            }
+        }
+        if rel.is_empty() {
+            return;
+        }
+        engine.rescan();
+        self.refresh_files(engine, true);
+        let needs = if p.needs.is_empty() || p.needs.starts_with("nothing") { String::new() } else { format!(". Needs {}", p.needs) };
+        match self.selected.filter(|_| engine.state == RunState::Editing) {
+            Some(h) => {
+                if let Some(o) = engine.shared.borrow_mut().world.get_mut(h) {
+                    o.script = rel.clone();
+                }
+                self.touched = true;
+                self.toast(format!("attached {} ({rel}){needs}", p.name), GREEN());
+            }
+            None => {
+                self.open_file(ctx, engine, &rel);
+                self.toast(format!("added {rel}: attach it in the Inspector's Script field{needs}"), GREEN());
+            }
+        }
+    }
+
     /// Opens another scene in the editor (unsaved changes must be saved by the caller).
     pub(super) fn switch_scene(&mut self, engine: &mut Engine, name: &str) {
         if let Err(e) = engine.open_scene(name) {
@@ -948,6 +996,7 @@ impl Editor {
             AddLight => self.add_object(engine, "light"),
             AddEmpty => self.add_object(engine, "empty"),
             AddTrigger => self.add_object(engine, "trigger"),
+            AddPreset => self.palette.toggle("preset "),
             NewScene => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::NewScene, engine)),
             RenameScene => {
                 if engine.scene_name == crate::project::MAIN_SCENE {
@@ -1067,6 +1116,9 @@ impl Editor {
             for (p, ms, why, size) in history::list(&engine.root, &t.path) {
                 v.push(palette::Entry { label: format!("version {}  {}  ({why})", t.path, history::age(ms)), detail: format!("{size} bytes"), item: palette::Item::RestoreVersion(p) });
             }
+        }
+        for (i, p) in crate::presets::all().iter().enumerate() {
+            v.push(palette::Entry { label: format!("preset {}: {}", p.category, p.name), detail: p.about.clone(), item: palette::Item::Preset(i) });
         }
         for r in &self.prefs.recent {
             v.push(palette::Entry { label: format!("recent {r}"), detail: "open project".into(), item: palette::Item::OpenProject(PathBuf::from(r)) });
@@ -1195,6 +1247,7 @@ impl Editor {
                 }
                 palette::Item::AddModel(f) => self.add_object(engine, &f),
                 palette::Item::OpenProject(p) => self.open_project(engine, p),
+                palette::Item::Preset(i) => self.use_preset(ctx, engine, i),
                 palette::Item::RestoreVersion(p) => match (std::fs::read_to_string(&p), self.code.tabs.get_mut(self.code.active)) {
                     (Ok(text), Some(t)) => {
                         // keep what is in the editor now, then load the old version (unsaved until Ctrl+S)

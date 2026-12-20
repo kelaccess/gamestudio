@@ -12,6 +12,8 @@ pub enum Item {
     OpenProject(std::path::PathBuf),
     /// Load an earlier version of the active script (from the local history).
     RestoreVersion(std::path::PathBuf),
+    /// Copy a preset script (index into `presets::all()`) into scripts/ and attach it.
+    Preset(usize),
 }
 
 pub struct Entry {
@@ -82,7 +84,7 @@ impl CommandPalette {
             .filter_map(|e| fuzzy(&self.query, &format!("{} {}", e.label, e.detail)).map(|s| (s, e)))
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored.truncate(60);
+        scored.truncate(200);
         let n = scored.len();
 
         let consume = |k: Key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
