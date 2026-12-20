@@ -14,6 +14,8 @@ pub enum Item {
     RestoreVersion(std::path::PathBuf),
     /// Copy a preset script (index into `presets::all()`) into scripts/ and attach it.
     Preset(usize),
+    /// Instantiate a saved prefab (`prefabs/<name>.json`) into the current scene.
+    Prefab(String),
 }
 
 pub struct Entry {

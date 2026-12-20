@@ -30,6 +30,9 @@ fn key(ctx: &egui::Context, k: Key) -> bool {
 }
 
 fn kind_of(f: &str) -> (&'static str, Color32) {
+    if f.starts_with("prefabs/") && f.ends_with(".json") {
+        return ("prefab", GREEN());
+    }
     match crate::assets::ext_of(f).as_str() {
         "lua" => ("lua", C_LUA),
         "json" => ("json", DIM()),
@@ -601,7 +604,7 @@ impl Editor {
                 if resp.double_clicked() {
                     activate = Some(f.clone());
                 }
-                style::tip(resp, "Enter or double-click: open code, add a model, put a texture on the selected object, or play a sound");
+                style::tip(resp, "Enter or double-click: open code, add a prefab or model, put a texture on the selected object, or play a sound");
             }
         });
         if let Some(f) = activate {

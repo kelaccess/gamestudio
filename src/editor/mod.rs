@@ -1066,6 +1066,7 @@ impl Editor {
                     self.dialog = Some(d);
                 }
             }
+            AddPrefab => self.palette.toggle("prefab "),
             SynthDesigner => self.synth_designer.open = !self.synth_designer.open,
             ExportGame => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::ExportGame, engine)),
             NewScene => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::NewScene, engine)),
@@ -1190,6 +1191,9 @@ impl Editor {
         }
         for (i, p) in crate::presets::all().iter().enumerate() {
             v.push(palette::Entry { label: format!("preset {}: {}", p.category, p.name), detail: p.about.clone(), item: palette::Item::Preset(i) });
+        }
+        for name in crate::project::list_prefabs(&engine.root) {
+            v.push(palette::Entry { label: format!("prefab {name}"), detail: "add prefab to the current scene".into(), item: palette::Item::Prefab(name) });
         }
         for r in &self.prefs.recent {
             v.push(palette::Entry { label: format!("recent {r}"), detail: "open project".into(), item: palette::Item::OpenProject(PathBuf::from(r)) });
@@ -1348,6 +1352,18 @@ impl Editor {
                 palette::Item::AddModel(f) => self.add_object(engine, &f),
                 palette::Item::OpenProject(p) => self.open_project(engine, p),
                 palette::Item::Preset(i) => self.use_preset(ctx, engine, i),
+                palette::Item::Prefab(name) => {
+                    let pos = self.view.cam.pos + self.view.cam.forward() * 6.0;
+                    let pos = glam::Vec3::new((pos.x * 2.0).round() / 2.0, (pos.y.max(0.5) * 2.0).round() / 2.0, (pos.z * 2.0).round() / 2.0);
+                    match engine.instantiate_prefab(&name, pos, false) {
+                        Ok(h) => {
+                            self.selected = Some(h);
+                            self.touched = true;
+                            self.toast(format!("added prefab {name}"), GREEN());
+                        }
+                        Err(e) => self.toast(e, RED()),
+                    }
+                }
                 palette::Item::RestoreVersion(p) => match (std::fs::read_to_string(&p), self.code.tabs.get_mut(self.code.active)) {
                     (Ok(text), Some(t)) => {
                         // keep what is in the editor now, then load the old version (unsaved until Ctrl+S)
