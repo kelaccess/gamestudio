@@ -8,7 +8,23 @@ pub enum HudCmd {
     Rect { r: Rect, color: Color32, fill: bool },
     Line { a: Pos2, b: Pos2, color: Color32, width: f32 },
     Circle { c: Pos2, r: f32, color: Color32, fill: bool },
-    Text { pos: Pos2, text: String, size: f32, color: Color32, align: egui::Align2, shadow: bool },
+    /// `font`: index into `HUD_FONTS` + 1 (0 = default monospace).
+    Text { pos: Pos2, text: String, size: f32, color: Color32, align: egui::Align2, shadow: bool, font: u8 },
+}
+
+/// Game text fonts for `font(name)` (BETA, untested): Lua name and index into `editor::style::FONTS`.
+pub const HUD_FONTS: &[(&str, usize)] = &[
+    ("pico8", 1), ("classic", 2), ("chunky", 3), ("tall", 4), ("round", 5), ("tiny", 6),
+    ("wide", 7), ("term", 8), ("serif", 9), ("thin", 10), ("slant", 11),
+];
+
+/// `font(name)` value: 0 = default, else index into `HUD_FONTS` + 1. Unknown names give None.
+pub fn hud_font_id(name: &str) -> Option<u8> {
+    let n = name.trim().to_ascii_lowercase();
+    if n.is_empty() || n == "default" || n == "mono" {
+        return Some(0);
+    }
+    HUD_FONTS.iter().position(|(k, _)| *k == n).map(|i| i as u8 + 1)
 }
 
 pub struct HudRenderer {
@@ -24,6 +40,13 @@ impl HudRenderer {
         // Monospace everywhere gives a nice terminal/retro feel for game text.
         if let Some(mono) = fonts.families.get(&egui::FontFamily::Monospace).cloned() {
             fonts.families.insert(egui::FontFamily::Proportional, mono);
+        }
+        // BETA (untested): the editor's bundled pixel fonts, selectable from Lua with font(name).
+        for (key, idx) in HUD_FONTS {
+            if let Some(data) = crate::editor::style::FONTS[*idx].data {
+                fonts.font_data.insert((*key).into(), std::sync::Arc::new(egui::FontData::from_static(data)));
+                fonts.families.insert(egui::FontFamily::Name((*key).into()), vec![(*key).into(), "Hack".into()]);
+            }
         }
         ctx.set_fonts(fonts);
         Self { ctx, renderer: egui_wgpu::Renderer::new(device, format, None, 1, false), start: std::time::Instant::now() }
@@ -69,8 +92,11 @@ impl HudRenderer {
                             p.circle_stroke(*c, *r, Stroke::new(1.0_f32, *color));
                         }
                     }
-                    HudCmd::Text { pos, text, size, color, align, shadow } => {
-                        let font = FontId::monospace(*size);
+                    HudCmd::Text { pos, text, size, color, align, shadow, font } => {
+                        let font = match HUD_FONTS.get((*font as usize).wrapping_sub(1)) {
+                            Some((key, _)) => FontId::new(*size, egui::FontFamily::Name((*key).into())),
+                            None => FontId::monospace(*size),
+                        };
                         if *shadow {
                             let sh = Color32::from_black_alpha((color.a() as f32 * 0.7) as u8);
                             p.text(*pos + Vec2::new(1.0, 1.0), *align, text, font.clone(), sh);

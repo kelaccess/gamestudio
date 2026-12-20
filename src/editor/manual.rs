@@ -399,6 +399,13 @@ pub static PAGES: &[Page] = &[
                 example: "circfill(64, 64, 6, 8)\nline(0, 0, 32, 32, 7)",
             },
             Entry {
+                symbol: "font",
+                aliases: &[],
+                signature: "font(name)",
+                summary: "BETA (untested): picks the pixel font for the text() calls after it: pico8, classic, chunky, tall, round, tiny, wide, term, serif, thin or slant. font() goes back to the default. text() also takes a font name as its 7th argument for a single line.",
+                example: "function draw()\n  font(\"round\")\n  text(\"SCORE \" .. score, 4, 4, 7)\nend",
+            },
+            Entry {
                 symbol: "bar",
                 aliases: &[],
                 signature: "bar(x, y, w, h, fraction, color, bg)",
@@ -443,7 +450,7 @@ fn entry_matches(e: &Entry, q: &str) -> bool {
 }
 
 /// Entries added in the latest update (shown with a grey *new; cleared each update).
-const NEW_SYMBOLS: &[&str] = &["onScene", "print", "mouse", "lockMouse", "gravity", "scene", "namespace", "restart", "sfx", "music", "beep", "gfx", "fog", "palette", "line", "bar", "button", "screen", "rnd", "time"];
+const NEW_SYMBOLS: &[&str] = &["font", "onScene", "print", "mouse", "lockMouse", "gravity", "scene", "namespace", "restart", "sfx", "music", "beep", "gfx", "fog", "palette", "line", "bar", "button", "screen", "rnd", "time"];
 
 fn normalize(s: &str) -> String {
     s.trim().to_lowercase()

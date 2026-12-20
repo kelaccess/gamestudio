@@ -64,6 +64,8 @@ pub struct Shared {
     pub input: Input,
     pub console: Console,
     pub hud: Vec<HudCmd>,
+    /// Current game text font from `font(name)` (0 = default).
+    pub hud_font: u8,
     /// Low-res game resolution of the last frame.
     pub screen: Vec2,
     pub view_proj: Mat4,
@@ -102,6 +104,7 @@ impl Shared {
             input: Input::new(),
             console: Console::default(),
             hud: Vec::new(),
+            hud_font: 0,
             screen: Vec2::new(320.0, 180.0),
             view_proj: Mat4::IDENTITY,
             time: 0.0,

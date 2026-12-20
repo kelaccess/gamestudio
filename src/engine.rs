@@ -424,6 +424,7 @@ impl Engine {
         self.config.main = cfg.main;
         self.shared.borrow_mut().audio.stop_all();
         self.shared.borrow_mut().input.want_lock = false;
+        self.shared.borrow_mut().hud_font = 0;
         self.build_world(true);
         self.state = RunState::Playing;
         let lua = match script::new_lua(self.shared.clone(), &self.root) {
@@ -542,11 +543,11 @@ impl Engine {
                 st.hud.push(HudCmd::Rect { r, color: egui::Color32::from_rgba_unmultiplied(40, 6, 12, 235), fill: true });
                 st.hud.push(HudCmd::Rect { r, color: egui::Color32::from_rgb(255, 0, 77), fill: false });
                 let mut y = r.top() + size * 0.4;
-                st.hud.push(HudCmd::Text { pos: egui::pos2(r.left() + 6.0, y), text: "SCRIPT ERROR - fix the file and save, it restarts by itself (F5 to retry)".into(), size, color: egui::Color32::from_rgb(255, 119, 168), align: egui::Align2::LEFT_TOP, shadow: true });
+                st.hud.push(HudCmd::Text { pos: egui::pos2(r.left() + 6.0, y), text: "SCRIPT ERROR - fix the file and save, it restarts by itself (F5 to retry)".into(), size, color: egui::Color32::from_rgb(255, 119, 168), align: egui::Align2::LEFT_TOP, shadow: true, font: 0 });
                 y += size * 1.5;
                 for l in first {
                     let l: String = l.chars().take(((w - 20.0) / (size * 0.6)) as usize).collect();
-                    st.hud.push(HudCmd::Text { pos: egui::pos2(r.left() + 6.0, y), text: l.replace('\t', "  "), size, color: egui::Color32::WHITE, align: egui::Align2::LEFT_TOP, shadow: true });
+                    st.hud.push(HudCmd::Text { pos: egui::pos2(r.left() + 6.0, y), text: l.replace('\t', "  "), size, color: egui::Color32::WHITE, align: egui::Align2::LEFT_TOP, shadow: true, font: 0 });
                     y += size * 1.05;
                 }
             }

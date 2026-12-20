@@ -151,7 +151,8 @@ end
 
 ## 2D HUD (call inside `draw`)
 Coordinates are game pixels: `screen()` returns `w, h` (changes with `pixel()`).
-`text(s, x, y, color, size, align)` (`align`: `"left" "center" "right"`), `textSize()` (default size),
+`text(s, x, y, color, size, align, font)` (`align`: `"left" "center" "right"`), `textSize()` (default size),
+`font(name)` (BETA, untested) picks the pixel font for later `text()` calls: `"pico8" "classic" "chunky" "tall" "round" "tiny" "wide" "term" "serif" "thin" "slant"`, or `font()` for the default,
 `rect / rectfill(x, y, w, h, color)`, `line(x1, y1, x2, y2, color, width)`, `circ / circfill(x, y, r, color)`,
 `bar(x, y, w, h, fraction, color, bg)`, `button(label, x, y, w, h, color)` returns `true` when clicked,
 `worldToScreen(x, y, z)` returns `sx, sy` (or `nil` if behind the camera).

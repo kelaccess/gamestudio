@@ -105,3 +105,8 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 - Textures are scaled to the GPU limit at upload (`render.rs`); keep new GPU uploads going through that path.
 - Synth designer / modeler have no save prompt: `save_if_changed` runs before switching items, opening another project and quitting. Call it from any new path that replaces their content.
 - Saving `scene.json`/`game.json` over an unparseable file keeps it as `<file>.broken`.
+
+## NEXT SESSION: verify the BETA items (built, never run)
+- **Game text fonts (`font(name)`, BETA, untested):** `hud.rs` registers the editor's bundled pixel fonts in the HUD egui context (`HUD_FONTS`: pico8 classic chunky tall round tiny wide term serif thin slant -> `editor::style::FONTS` index), `hud_font_id` maps names, `Shared::hud_font` holds the current font (reset to 0 in `Engine::start`), `HudCmd::Text.font` (0 = default monospace). Lua: `font(name)` / `font()`, `text(..., align, font)` 7th arg, `button()` uses the current font. Docs: API.md line + manual entry "font" (in NEW_SYMBOLS). To verify: run a scene with `--lua-at 10 'function draw() font("round") text("HELLO", 4, 4, 7, 16) font() text("default", 4, 30, 7) end'`, screenshot, check every font name renders (pixel fonts may need integer sizes to look crisp; `FontInfo.rows` gives each font's native size), check unknown names error clearly, then remove the BETA wording in hud.rs, api/hud.rs, API.md and manual.rs.
+- **5 preset scripts marked `[Beta, untested]`:** presets/world/pendulum.lua, presets/world/floatingLabel.lua, presets/enemies/hopper.lua, presets/pickups/collectAllGoal.lua, presets/movement/autoRunner.lua. Attach each in a test scene, fix anything broken, drop the tag.
+

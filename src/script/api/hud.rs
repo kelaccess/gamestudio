@@ -24,7 +24,15 @@ pub(super) fn hud(lua: &Lua, g: &Table) -> LResult<()> {
         let st = s.borrow();
         Ok((st.screen.x, st.screen.y))
     });
-    func!(lua, g, "text", |lua, (txt, x, y, col, size, align): (Value, f32, f32, Value, Option<f32>, Option<String>)| {
+    // BETA (untested): font(name) picks the font for later text() calls; text() also takes a font name as 7th argument.
+    func!(lua, g, "font", |lua, name: Option<String>| {
+        let id = crate::hud::hud_font_id(name.as_deref().unwrap_or("")).ok_or_else(|| {
+            mlua::Error::runtime(format!("unknown font '{}' (try: {})", name.unwrap_or_default(), crate::hud::HUD_FONTS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))
+        })?;
+        sh(lua).borrow_mut().hud_font = id;
+        Ok(())
+    });
+    func!(lua, g, "text", |lua, (txt, x, y, col, size, align, font): (Value, f32, f32, Value, Option<f32>, Option<String>, Option<String>)| {
         let s = sh(lua);
         let mut st = s.borrow_mut();
         let text = match &txt {
@@ -47,7 +55,8 @@ pub(super) fn hud(lua: &Lua, g: &Table) -> LResult<()> {
             Some("right") => Align2::RIGHT_TOP,
             _ => Align2::LEFT_TOP,
         };
-        st.hud.push(HudCmd::Text { pos: Pos2::new(x, y), text, size, color: hud_color(&col, [1.0; 4]), align, shadow: true });
+        let font = font.as_deref().and_then(crate::hud::hud_font_id).unwrap_or(st.hud_font);
+        st.hud.push(HudCmd::Text { pos: Pos2::new(x, y), text, size, color: hud_color(&col, [1.0; 4]), align, shadow: true, font });
         Ok(())
     });
     func!(lua, g, "text_size", |lua, ()| Ok(default_text_size(&sh(lua).borrow())));
@@ -93,7 +102,8 @@ pub(super) fn hud(lua: &Lua, g: &Table) -> LResult<()> {
         let fill = if hover { [base[0] * 0.6 + 0.4, base[1] * 0.6 + 0.4, base[2] * 0.6 + 0.4, base[3]] } else { base };
         st.hud.push(HudCmd::Rect { r, color: color32(fill), fill: true });
         st.hud.push(HudCmd::Rect { r, color: if hover { Color32::WHITE } else { Color32::from_gray(150) }, fill: false });
-        st.hud.push(HudCmd::Text { pos: r.center(), text: label, size, color: Color32::WHITE, align: Align2::CENTER_CENTER, shadow: true });
+        let font = st.hud_font;
+        st.hud.push(HudCmd::Text { pos: r.center(), text: label, size, color: Color32::WHITE, align: Align2::CENTER_CENTER, shadow: true, font });
         Ok(hover && st.input.mbtnp(0))
     });
     func!(lua, g, "world_to_screen", |lua, (x, y, z): (f32, f32, f32)| {
