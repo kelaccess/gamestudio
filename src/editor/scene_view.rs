@@ -45,6 +45,7 @@ pub struct ViewInput<'a> {
     pub tex: egui::TextureId,
     /// Set when the user edited something (for undo).
     pub touched: &'a mut bool,
+    pub poly_counter: bool,
 }
 
 fn project(vp: Mat4, rect: Rect, p: Vec3) -> Option<Pos2> {
@@ -54,6 +55,39 @@ fn project(vp: Mat4, rect: Rect, p: Vec3) -> Option<Pos2> {
     }
     let n = c.truncate() / c.w;
     Some(egui::pos2(rect.left() + (n.x * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - n.y * 0.5) * rect.height()))
+}
+
+fn group(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Whole-scene totals (every object with a mesh, visible or not), bottom-left of the viewport.
+fn poly_counter_overlay(ui: &egui::Ui, rect: Rect, engine: &Engine) {
+    let (mut tris, mut verts, mut objs) = (0usize, 0usize, 0usize);
+    {
+        let st = engine.shared.borrow();
+        for (_, o) in st.world.iter() {
+            if let Some(m) = o.mesh.and_then(|id| st.assets.meshes.get(id)) {
+                tris += m.indices.len() / 3;
+                verts += m.vertices.len();
+                objs += 1;
+            }
+        }
+    }
+    let text = format!("Scene  {} tris  {} verts  {} objects", group(tris), group(verts), group(objs));
+    let painter = ui.painter_at(rect);
+    let g = painter.layout_no_wrap(text, ui_font(14.0), TEXT());
+    let r = Rect::from_min_size(egui::pos2(rect.left() + 10.0, rect.bottom() - 10.0 - g.size().y - 8.0), g.size() + egui::vec2(16.0, 8.0));
+    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(24, 30, 42, 170));
+    painter.galley(r.center() - g.size() / 2.0, g, TEXT());
 }
 
 fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
@@ -232,6 +266,9 @@ impl SceneView {
                 let r = Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 30.0), g.size() + egui::vec2(24.0, 12.0));
                 ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(30, 33, 39, 220));
                 ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT());
+            }
+            if v.poly_counter {
+                poly_counter_overlay(ui, rect, v.engine);
             }
             return;
         }
@@ -635,6 +672,10 @@ impl SceneView {
             if let Some(o) = v.engine.shared.borrow().world.get(h) {
                 painter.text(os + egui::vec2(10.0, -12.0), Align2::LEFT_BOTTOM, &o.name, ui_font(13.0), Color32::WHITE);
             }
+        }
+
+        if v.poly_counter {
+            poly_counter_overlay(ui, rect, v.engine);
         }
 
         if let Some(name) = looking_name {

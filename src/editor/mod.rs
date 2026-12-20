@@ -97,6 +97,19 @@ pub struct Prefs {
     /// Global 3D mouse look/orbit/pan sensitivity multiplier.
     #[serde(default = "default_look_sensitivity")]
     pub look_sensitivity: f32,
+    /// Scene polygon counter overlay in the scene viewport.
+    #[serde(default = "default_true")]
+    pub show_poly_counter: bool,
+    /// Last position and size `[x, y, w, h]` of the Manual window.
+    #[serde(default)]
+    pub manual_rect: Option<[f32; 4]>,
+    /// Last position and size `[x, y, w, h]` of the Lua API window.
+    #[serde(default)]
+    pub api_rect: Option<[f32; 4]>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_look_sensitivity() -> f32 {
@@ -105,7 +118,7 @@ fn default_look_sensitivity() -> f32 {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0 }
+        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0, show_poly_counter: true, manual_rect: None, api_rect: None }
     }
 }
 
@@ -183,6 +196,8 @@ pub struct Editor {
     show_shortcuts: bool,
     show_about: bool,
     show_prefs: bool,
+    /// Bumped on every open so the Preferences window re-centres (new egui window id).
+    prefs_opens: u32,
     pub selected: Option<Handle>,
     pub view: SceneView,
     code: code::CodeEditor,
@@ -261,6 +276,7 @@ impl Editor {
             show_shortcuts: false,
             show_about: false,
             show_prefs: false,
+            prefs_opens: 0,
             selected: None,
             view: SceneView::new(),
             code,
@@ -992,7 +1008,12 @@ impl Editor {
                 self.set_focus(ctx, engine, Panel::Code);
                 self.code.open_goto();
             }
-            Preferences => self.show_prefs = !self.show_prefs,
+            Preferences => {
+                self.show_prefs = !self.show_prefs;
+                if self.show_prefs {
+                    self.prefs_opens = self.prefs_opens.wrapping_add(1);
+                }
+            }
             PlayRestart => {
                 if self.code.any_dirty() {
                     let _ = self.code.save_all(&engine.root);
@@ -1055,6 +1076,10 @@ impl Editor {
                 drop(st);
                 self.touched = true;
                 self.toast(format!("palette: {}", names[i]), ACCENT());
+            }
+            TogglePolyCounter => {
+                self.prefs.show_poly_counter = !self.prefs.show_poly_counter;
+                self.prefs.save();
             }
             AutoRestart => {
                 self.prefs.auto_restart = !self.prefs.auto_restart;
@@ -1433,7 +1458,14 @@ impl Editor {
         if let Some(sym) = self.code.open_manual_req.take() {
             self.manual.lookup(&sym);
         }
-        self.manual.ui(ctx);
+        if let Some(r) = self.manual.ui(ctx, self.prefs.manual_rect) {
+            let new = [r.min.x, r.min.y, r.width(), r.height()];
+            let moved = self.prefs.manual_rect.map_or(true, |o| o.iter().zip(new).any(|(a, b)| (a - b).abs() > 1.0));
+            if moved && !ctx.input(|i| i.pointer.any_down()) {
+                self.prefs.manual_rect = Some(new);
+                self.prefs.save();
+            }
+        }
         self.windows(ctx, engine);
         if let Some(d) = &mut self.dialog {
             match d.show(ctx) {
@@ -1548,10 +1580,11 @@ impl Editor {
             self.focus == Panel::Synth || self.center_synth,
             self.show_files,
             modeler_active,
+            self.prefs.show_poly_counter,
         );
         let state = move |a: Action| -> (bool, Option<bool>) {
             use Action::*;
-            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk, synth, files, mod_on) = flags;
+            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk, synth, files, mod_on, polys) = flags;
             match a {
                 Undo => ((editing || mod_on) && cu, None),
                 Redo => ((editing || mod_on) && cr, None),
@@ -1563,6 +1596,7 @@ impl Editor {
                 SynthDesigner => (true, Some(synth)),
                 ToggleFiles => (true, Some(files)),
                 AutoRestart => (true, Some(auto)),
+                TogglePolyCounter => (true, Some(polys)),
                 Sub(Choice::Layout) => (!pk, None),
                 NextScreen | PrevScreen => (pk, None),
                 DetachGame => (true, Some(det)),
@@ -2039,7 +2073,7 @@ impl Editor {
         let tex = self.game_tex;
         let mut sel = self.selected;
         let mut gf = self.game_focus;
-        self.view.show(ui, content, scene_view::ViewInput { engine, selected: &mut sel, focused, typing, game_focus: &mut gf, tex, touched: &mut touched });
+        self.view.show(ui, content, scene_view::ViewInput { engine, selected: &mut sel, focused, typing, game_focus: &mut gf, tex, touched: &mut touched, poly_counter: self.prefs.show_poly_counter });
         self.selected = sel;
         self.game_focus = gf;
         if gf {

@@ -338,19 +338,26 @@ impl Manual {
         }
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context) {
+    pub fn ui(&mut self, ctx: &egui::Context, saved: Option<[f32; 4]>) -> Option<egui::Rect> {
         if !self.open {
-            return;
+            return None;
         }
         let mut open = self.open;
         let title = if pico() { "MANUAL" } else { "Manual" };
-        animated_window(
+        let (pos, size) = match saved {
+            Some(r) => {
+                let (p, s) = fit_saved_rect(ctx, r);
+                (Some(p), Some(s))
+            }
+            None => (None, Some([big(720.0, 800.0), big(480.0, 520.0)])),
+        };
+        let rect = animated_window(
             ctx,
             egui::Id::new("gs_manual"),
             title,
             &mut open,
-            None,
-            Some([big(720.0, 800.0), big(480.0, 520.0)]),
+            pos,
+            size,
             true,
             |ui| {
                 ui.horizontal(|ui| {
@@ -442,5 +449,6 @@ impl Manual {
                 });
             });
         self.open = open;
+        rect
     }
 }

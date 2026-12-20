@@ -1417,9 +1417,24 @@ pub fn animated_window(
     default_size: Option<[f32; 2]>,
     resizable: bool,
     body: impl FnOnce(&mut egui::Ui),
-) {
+) -> Option<Rect> {
+    animated_window_at(ctx, id, title, open, default_pos, default_size, resizable, false, body)
+}
+
+/// Like `animated_window`; with `center` the window uses a centred pivot at `default_pos`.
+pub fn animated_window_at(
+    ctx: &egui::Context,
+    id: egui::Id,
+    title: &str,
+    open: &mut bool,
+    default_pos: Option<[f32; 2]>,
+    default_size: Option<[f32; 2]>,
+    resizable: bool,
+    center: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) -> Option<Rect> {
     if !*open {
-        return;
+        return None;
     }
     let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
     let mut win = egui::Window::new(title)
@@ -1442,8 +1457,12 @@ pub fn animated_window(
         win = win.default_size(size);
     }
 
+    if center {
+        win = win.pivot(egui::Align2::CENTER_CENTER);
+    }
+
     let mut close_clicked = false;
-    win.show(ctx, |ui| {
+    let shown = win.show(ctx, |ui| {
         let bar_h = big(28.0, 32.0);
         let (bar_rect, bar_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_h), egui::Sense::hover());
         let bar_hover = ctx.animate_bool_with_time(id.with("bar_hover"), bar_resp.hovered(), 0.14);
@@ -1493,4 +1512,15 @@ pub fn animated_window(
     if close_clicked {
         *open = false;
     }
+    shown.map(|r| r.response.rect)
+}
+
+/// Clamp a saved window rect `[x, y, w, h]` so it stays fully on the current screen.
+pub fn fit_saved_rect(ctx: &egui::Context, r: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+    let s = ctx.screen_rect();
+    let w = r[2].clamp(200.0, (s.width() - 16.0).max(200.0));
+    let h = r[3].clamp(120.0, (s.height() - 16.0).max(120.0));
+    let x = r[0].clamp(s.left(), (s.right() - w).max(s.left()));
+    let y = r[1].clamp(s.top(), (s.bottom() - h).max(s.top()));
+    ([x, y], [w, h])
 }

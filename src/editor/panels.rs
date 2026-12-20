@@ -1534,13 +1534,20 @@ impl Editor {
         }
         if self.show_api {
             let mut open = true;
-            style::animated_window(
+            let (api_pos, api_size) = match self.prefs.api_rect {
+                Some(r) => {
+                    let (p, s) = style::fit_saved_rect(ctx, r);
+                    (p, s)
+                }
+                None => ([200.0, 70.0], [620.0, 560.0]),
+            };
+            let api_rect = style::animated_window(
                 ctx,
                 egui::Id::new("gs_lua_api"),
                 "LUA API   F12",
                 &mut open,
-                Some([200.0, 70.0]),
-                Some([620.0, 560.0]),
+                Some(api_pos),
+                Some(api_size),
                 true,
                 |ui| {
                 ui.horizontal(|ui| {
@@ -1566,6 +1573,14 @@ impl Editor {
                     }
                 });
             });
+            if let Some(r) = api_rect {
+                let new = [r.min.x, r.min.y, r.width(), r.height()];
+                let moved = self.prefs.api_rect.map_or(true, |o| o.iter().zip(new).any(|(a, b)| (a - b).abs() > 1.0));
+                if moved && !ctx.input(|i| i.pointer.any_down()) {
+                    self.prefs.api_rect = Some(new);
+                    self.prefs.save();
+                }
+            }
             self.show_api &= open;
         }
         if self.show_shortcuts {
@@ -1637,18 +1652,32 @@ impl Editor {
         if self.show_prefs {
             let mut open = true;
             let mut changed = false;
-            style::animated_window(
+            let scr = ctx.screen_rect();
+            let max_w = (scr.width() - 24.0).max(240.0);
+            let win_w = (900.0 * style::scale()).min(max_w);
+            let max_h = (scr.height() * 0.7).clamp(200.0, 600.0).min((scr.height() - 24.0).max(160.0));
+            style::animated_window_at(
                 ctx,
-                egui::Id::new("gs_prefs"),
+                egui::Id::new("gs_prefs").with(self.prefs_opens),
                 "Preferences",
                 &mut open,
-                Some([300.0, 120.0]),
-                None,
+                Some([scr.center().x, scr.center().y]),
+                Some([win_w, max_h]),
+                true,
                 true,
                 |ui| {
-                egui::Grid::new("prefs").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.set_max_width(win_w - 16.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("prefs_scroll")
+                    .max_height(max_h - 44.0)
+                    .max_width(win_w - 16.0)
+                    .auto_shrink([false, true])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| {
+                ui.set_max_width(win_w - 40.0);
+                egui::Grid::new("prefs").num_columns(2).spacing([12.0, 6.0]).max_col_width((win_w - 64.0) * 0.68).show(ui, |ui| {
                     ui.label("look");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.selectable_label(self.prefs.pico, "Retro (pixel)").clicked() && !self.prefs.pico {
                             self.prefs.pico = true;
                             changed = true;
@@ -1686,7 +1715,7 @@ impl Editor {
                     });
                     ui.end_row();
                     ui.label("cursor");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for c in super::code::CursorStyle::ALL {
                             let on = self.prefs.cursor == c.name();
                             if ui.selectable_label(on, c.label()).clicked() && !on {
@@ -1705,7 +1734,7 @@ impl Editor {
                         }
                         for s in style::SCHEMES {
                             let on = !auto && self.prefs.scheme == s.name;
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 // little swatch strip: background, panel, bar, accent, text
                                 let (r, _) = ui.allocate_exact_size(egui::vec2(60.0, 18.0), Sense::hover());
                                 for (i, c) in [s.bg, s.panel, s.bar, s.accent, s.text].iter().enumerate() {
@@ -1732,19 +1761,23 @@ impl Editor {
                     ui.label("3D sensitivity");
                     changed |= ui.add(egui::Slider::new(&mut self.prefs.look_sensitivity, 0.1..=4.0).step_by(0.05).suffix("x")).changed();
                     ui.end_row();
+                    ui.label("polygon counter");
+                    changed |= style::checkbox(ui, &mut self.prefs.show_poly_counter, "Show polygon counter").changed();
+                    ui.end_row();
                     ui.label("animated caret");
                     changed |= style::checkbox(ui, &mut self.prefs.smooth_caret, "glide + trail + pulse").changed();
                     ui.end_row();
                     ui.label("auto restart");
-                    changed |= style::checkbox(ui, &mut self.prefs.auto_restart, "restart the game when files change").changed();
+                    changed |= style::checkbox(ui, &mut self.prefs.auto_restart, "restart on file change").changed();
                     ui.end_row();
                     ui.label("layout (clean look)");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         changed |= ui.radio_value(&mut self.prefs.layout, Layout::Docked, "docked").changed();
                         changed |= ui.radio_value(&mut self.prefs.layout, Layout::Overlay, "overlay").changed();
                     });
                     ui.end_row();
                 });
+                    });
             });
             if changed {
                 self.prefs.save();
