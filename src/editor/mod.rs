@@ -4,6 +4,7 @@
 
 pub mod actions;
 mod code;
+pub mod export;
 mod history;
 mod dialogs;
 mod menu;
@@ -12,6 +13,7 @@ mod panels;
 pub mod projects;
 mod scene_view;
 pub mod style;
+pub mod synth_panel;
 
 use crate::engine::{Engine, RunState};
 use crate::project::Scene;
@@ -199,6 +201,7 @@ pub struct Editor {
     pub fullscreen_toggle: bool,
     /// Project viewer (File > Projects, and at startup without a project argument).
     pub projects: projects::ProjectsView,
+    synth_designer: synth_panel::SynthDesigner,
     /// Set when the app should write the project thumbnail this frame (taken by app.rs).
     pub thumb_request: bool,
     /// Frames until the automatic thumbnail after opening a project (0 = none pending).
@@ -224,6 +227,7 @@ impl Editor {
             visible,
             detached: false,
             projects: Default::default(),
+            synth_designer: Default::default(),
             thumb_request: false,
             thumb_countdown: 0,
             focus: Panel::Viewport,
@@ -1034,6 +1038,36 @@ impl Editor {
             AddEmpty => self.add_object(engine, "empty"),
             AddTrigger => self.add_object(engine, "trigger"),
             AddPreset => self.palette.toggle("preset "),
+            GizmoMove => {
+                self.view.gizmo = scene_view::GizmoMode::Move;
+                self.toast("move tool", ACCENT());
+            }
+            GizmoRotate => {
+                self.view.gizmo = scene_view::GizmoMode::Rotate;
+                self.toast("rotate tool", ACCENT());
+            }
+            GizmoScale => {
+                self.view.gizmo = scene_view::GizmoMode::Scale;
+                self.toast("scale tool", ACCENT());
+            }
+            SnapToGround => {
+                if let Some(h) = self.selected {
+                    if self.view.snap_to_ground(engine, h) {
+                        self.touched = true;
+                        self.toast("snapped to ground", GREEN());
+                    }
+                }
+            }
+            SavePrefab => {
+                if let Some(h) = self.selected {
+                    let name = engine.shared.borrow().world.get(h).map(|o| o.name.clone()).unwrap_or_default();
+                    let mut d = dialogs::PathDialog::new(dialogs::Kind::SavePrefab, engine);
+                    d.text = name;
+                    self.dialog = Some(d);
+                }
+            }
+            SynthDesigner => self.synth_designer.open = !self.synth_designer.open,
+            ExportGame => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::ExportGame, engine)),
             NewScene => self.dialog = Some(dialogs::PathDialog::new(dialogs::Kind::NewScene, engine)),
             RenameScene => {
                 if engine.scene_name == crate::project::MAIN_SCENE {
@@ -1267,6 +1301,7 @@ impl Editor {
         if self.show_profiler {
             self.profiler_window(ctx, engine, prof);
         }
+        self.synth_designer.ui(ctx, engine);
         self.windows(ctx, engine);
         if let Some(d) = &mut self.dialog {
             match d.show(ctx) {
@@ -1361,16 +1396,18 @@ impl Editor {
             !self.code.tabs.is_empty(),
             self.visible,
             self.prefs.pico,
+            self.synth_designer.open,
         );
         let state = move |a: Action| -> (bool, Option<bool>) {
             use Action::*;
-            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk) = flags;
+            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk, synth) = flags;
             match a {
                 Undo => (editing && cu, None),
                 Redo => (editing && cr, None),
-                Duplicate | Delete | Rename | FocusSelected | Deselect => (sel, None),
+                Duplicate | Delete | Rename | FocusSelected | Deselect | SnapToGround | SavePrefab => (sel, None),
                 CloseTab | Find | GotoLine => (tabs, None),
                 Profiler => (true, Some(prof)),
+                SynthDesigner => (true, Some(synth)),
                 AutoRestart => (true, Some(auto)),
                 Sub(Choice::Layout) => (!pk, None),
                 NextScreen | PrevScreen => (pk, None),

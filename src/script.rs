@@ -5,7 +5,7 @@ use crate::audio::{self, Synth};
 use crate::hud::HudCmd;
 use crate::palette;
 use crate::state::{Shared, SharedRc};
-use crate::world::{BodyDesc, Handle, LightDesc, Object, Style};
+use crate::world::{BodyDesc, Handle, LightDesc, Object, ScriptVar, Style};
 use egui::{Align2, Color32, Pos2, Rect};
 use glam::{Quat, Vec2, Vec3};
 use mlua::{AnyUserData, Function, Lua, MetaMethod, MultiValue, Table, UserData, UserDataMethods, Value, Variadic};
@@ -704,7 +704,7 @@ fn load_class(lua: &Lua, path: &str) -> LResult<Table> {
 /// Attaches scripts to newly spawned objects and runs their `init`.
 pub fn attach_pending(lua: &Lua) -> LResult<()> {
     loop {
-        let (h, path) = {
+        let (h, path, script_vars) = {
             let s = sh(lua);
             let mut st = s.borrow_mut();
             if st.pending_scripts.is_empty() {
@@ -712,13 +712,32 @@ pub fn attach_pending(lua: &Lua) -> LResult<()> {
             }
             let h = st.pending_scripts.remove(0);
             match st.world.get(h) {
-                Some(o) if !o.script.is_empty() => (h, o.script.clone()),
+                Some(o) if !o.script.is_empty() => (h, o.script.clone(), o.script_vars.clone()),
                 _ => continue,
             }
         };
         let class = load_class(lua, &path)?;
         let classes: Table = lua.named_registry_value("gs_class")?;
         classes.raw_set(key_of(h), class.clone())?;
+        if !script_vars.is_empty() {
+            let data: Table = lua.named_registry_value("gs_data")?;
+            let t = match data.raw_get::<Value>(key_of(h))? {
+                Value::Table(t) => t,
+                _ => {
+                    let t = lua.create_table()?;
+                    data.raw_set(key_of(h), t.clone())?;
+                    t
+                }
+            };
+            for (k, v) in script_vars {
+                let lv = match v {
+                    ScriptVar::Bool(b) => Value::Boolean(b),
+                    ScriptVar::Num(n) => Value::Number(n),
+                    ScriptVar::Str(s) => Value::String(lua.create_string(&s)?),
+                };
+                t.raw_set(k, lv)?;
+            }
+        }
         if let Some(f) = get_fn(&class, "init")? {
             f.call::<()>(LObj(h))?;
         }
@@ -1037,6 +1056,55 @@ pub fn register(lua: &Lua) -> LResult<()> {
         let h = spawn_from(lua, &kind, opts.as_ref())?;
         attach_pending(lua)?;
         Ok(LObj(h))
+    });
+    func!("spawn_prefab", |lua, (name, opts): (String, Option<Table>)| {
+        let root_h = {
+            let s = sh(lua);
+            let mut st = s.borrow_mut();
+            let mut nodes = crate::project::load_prefab(&st.root, &name).map_err(err)?;
+            if nodes.is_empty() {
+                return Err(err(format!("prefab '{name}' is empty")));
+            }
+            let root_idx = nodes.iter().position(|n| n.parent.is_none()).unwrap_or(0);
+            let mut custom_name: Option<String> = None;
+            if let Some(t) = &opts {
+                let gf = |k: &str| -> Option<f32> { t.get::<Value>(k).ok().and_then(|v| numf(&v)) };
+                let r = &mut nodes[root_idx];
+                if let Some(v) = gf("x") {
+                    r.pos[0] = v;
+                }
+                if let Some(v) = gf("y") {
+                    r.pos[1] = v;
+                }
+                if let Some(v) = gf("z") {
+                    r.pos[2] = v;
+                }
+                if let Some(v) = gf("rx") {
+                    r.rot[0] = v;
+                }
+                if let Some(v) = gf("ry") {
+                    r.rot[1] = v;
+                }
+                if let Some(v) = gf("rz") {
+                    r.rot[2] = v;
+                }
+                if let Ok(n) = t.get::<String>("name") {
+                    custom_name = Some(n);
+                }
+                if let Ok(tag) = t.get::<String>("tag") {
+                    r.tag = tag;
+                }
+            }
+            let h = crate::engine::spawn_prefab_nodes(&mut st, &nodes, true, false).map_err(err)?;
+            if let Some(n) = custom_name {
+                if let Some(o) = st.world.get_mut(h) {
+                    o.name = n;
+                }
+            }
+            h
+        };
+        attach_pending(lua)?;
+        Ok(LObj(root_h))
     });
     func!("find", |lua, name: String| Ok(sh(lua).borrow().world.find(&name).map(LObj)));
     func!("find_all", |lua, name: Option<String>| {

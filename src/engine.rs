@@ -4,7 +4,7 @@
 use crate::project::{self, GameConfig, Scene, SceneNode};
 use crate::script;
 use crate::state::{Shared, SharedRc};
-use crate::world::Object;
+use crate::world::{Handle, Object};
 use glam::Vec3;
 use mlua::Lua;
 use std::cell::RefCell;
@@ -98,6 +98,7 @@ pub fn node_to_object(n: &SceneNode) -> Object {
         camera: n.camera.clone(),
         body: n.body.clone(),
         script: n.script.clone(),
+        script_vars: n.script_vars.clone(),
         from_scene: true,
         ..Default::default()
     }
@@ -268,6 +269,7 @@ impl Engine {
                 emissive: o.emissive,
                 tile: o.tile,
                 script: o.script.clone(),
+                script_vars: o.script_vars.clone(),
                 parent: o.parent.and_then(|p| st.world.get(p)).map(|p| p.name.clone()),
                 body: o.body.clone(),
                 light: o.light.clone(),
@@ -275,6 +277,63 @@ impl Engine {
             });
         }
         Scene { objects }
+    }
+
+    /// Collects `root_h` and all its descendants as prefab nodes, with the root at `parent = None` and `pos = [0, 0, 0]`.
+    pub fn extract_prefab(&self, root_h: Handle) -> Vec<project::SceneNode> {
+        let st = self.shared.borrow();
+        if !st.world.alive(root_h) {
+            return Vec::new();
+        }
+        let mut order = Vec::new();
+        let mut queue = vec![root_h];
+        while let Some(h) = queue.first().copied() {
+            queue.remove(0);
+            order.push(h);
+            for child in st.world.children(h) {
+                if !order.contains(&child) && !queue.contains(&child) {
+                    queue.push(child);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(order.len());
+        for (i, h) in order.into_iter().enumerate() {
+            let Some(o) = st.world.get(h) else { continue };
+            let is_root = i == 0;
+            out.push(SceneNode {
+                name: o.name.clone(),
+                tag: o.tag.clone(),
+                mesh: o.mesh_src.clone(),
+                texture: o.texture_src.clone(),
+                pos: if is_root { [0.0, 0.0, 0.0] } else { o.pos.into() },
+                rot: o.rot.into(),
+                scale: o.scale.into(),
+                color: o.color,
+                visible: o.visible,
+                unlit: o.unlit,
+                emissive: o.emissive,
+                tile: o.tile,
+                script: o.script.clone(),
+                script_vars: o.script_vars.clone(),
+                parent: if is_root { None } else { o.parent.and_then(|p| st.world.get(p)).map(|p| p.name.clone()) },
+                body: o.body.clone(),
+                light: o.light.clone(),
+                camera: o.camera.clone(),
+            });
+        }
+        out
+    }
+
+    /// Loads `prefabs/<name>.json` and spawns it into the world at `pos`.
+    pub fn instantiate_prefab(&mut self, name: &str, pos: glam::Vec3, physics: bool) -> Result<Handle, String> {
+        let mut nodes = project::load_prefab(&self.root, name)?;
+        if nodes.is_empty() {
+            return Err(format!("prefab '{name}' is empty"));
+        }
+        let root_idx = nodes.iter().position(|n| n.parent.is_none()).unwrap_or(0);
+        nodes[root_idx].pos = pos.into();
+        let mut st = self.shared.borrow_mut();
+        spawn_prefab_nodes(&mut st, &nodes, physics, !physics)
     }
 
     /// Replaces the editor world with `scene` (used by editor undo/redo). Keeps env and fx.
@@ -559,6 +618,39 @@ impl Engine {
             self.shared.borrow_mut().console.error(e.to_string());
         }
     }
+}
+
+/// Spawns prefab nodes into an existing world with unique names and remapped internal parents.
+pub(crate) fn spawn_prefab_nodes(st: &mut Shared, nodes: &[SceneNode], physics: bool, from_scene: bool) -> Result<Handle, String> {
+    if nodes.is_empty() {
+        return Err("prefab is empty".into());
+    }
+    let root_idx = nodes.iter().position(|n| n.parent.is_none()).unwrap_or(0);
+    let mut handles = Vec::with_capacity(nodes.len());
+    let mut name_map: HashMap<String, Handle> = HashMap::new();
+    for n in nodes {
+        let mut obj = node_to_object(n);
+        obj.from_scene = from_scene;
+        obj.name = st.world.unique_name(if n.name.is_empty() { "object" } else { &n.name });
+        let h = st.spawn(obj, false);
+        name_map.entry(n.name.clone()).or_insert(h);
+        handles.push(h);
+    }
+    for (n, &h) in nodes.iter().zip(&handles) {
+        if let Some(pname) = &n.parent {
+            if let Some(&ph) = name_map.get(pname) {
+                if let Some(o) = st.world.get_mut(h) {
+                    o.parent = Some(ph);
+                }
+            }
+        }
+    }
+    if physics {
+        for &h in &handles {
+            st.create_body(h);
+        }
+    }
+    Ok(handles[root_idx])
 }
 
 /// Spawns the objects of a scene (parents resolved by name among them), with bodies if `physics`.

@@ -610,6 +610,22 @@ impl Editor {
     }
 
     fn activate_asset(&mut self, ctx: &egui::Context, engine: &mut Engine, f: &str) {
+        if f.starts_with("prefabs/") && f.ends_with(".json") {
+            let stem = Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if !stem.is_empty() {
+                let pos = self.view.cam.pos + self.view.cam.forward() * 6.0;
+                let pos = glam::Vec3::new((pos.x * 2.0).round() / 2.0, (pos.y.max(0.5) * 2.0).round() / 2.0, (pos.z * 2.0).round() / 2.0);
+                match engine.instantiate_prefab(stem, pos, false) {
+                    Ok(h) => {
+                        self.selected = Some(h);
+                        self.touched = true;
+                        self.toast(format!("added prefab {stem}"), GREEN());
+                    }
+                    Err(e) => self.toast(e, RED()),
+                }
+                return;
+            }
+        }
         match kind_of(f).0 {
             "lua" | "json" | "text" => self.open_file(ctx, engine, f),
             "model" => self.add_object(engine, f),
@@ -671,6 +687,7 @@ impl Editor {
         let scripts: Vec<String> = self.files.iter().filter(|f| kind_of(f).0 == "lua").cloned().collect();
         let mut open_script = None;
         let mut open_presets = false;
+        let mut match_cam = false;
         let first = std::mem::take(&mut self.inspector_focus_req);
 
         // The retro look keeps the common settings up front and folds the rest away.
@@ -722,6 +739,46 @@ impl Editor {
                         open_script = Some(o.script.clone());
                     }
                 });
+                if let Ok(src) = std::fs::read_to_string(engine.root.join(&o.script)) {
+                    let vars = crate::project::parse_script_vars(&src);
+                    if !vars.is_empty() {
+                        ui.add_space(2.0);
+                        for (name, default_val) in vars {
+                            let is_overridden = o.script_vars.contains_key(&name);
+                            let mut val = o.script_vars.get(&name).cloned().unwrap_or(default_val);
+                            let mut edited = false;
+                            let mut reset = false;
+                            ui.push_id(("script_var", &name), |ui| {
+                                prop(ui, &name, |ui| {
+                                    let w = (full_w(ui) - if is_overridden { 24.0 } else { 0.0 }).max(40.0);
+                                    match &mut val {
+                                        crate::world::ScriptVar::Bool(b) => {
+                                            edited |= style::checkbox(ui, b, "").changed();
+                                        }
+                                        crate::world::ScriptVar::Num(n) => {
+                                            let r = ui.add_sized([w, field_h()], egui::DragValue::new(n).speed(0.05).max_decimals(3));
+                                            style::drag_lock(&r);
+                                            edited |= r.changed();
+                                        }
+                                        crate::world::ScriptVar::Str(s) => {
+                                            edited |= ui.add(egui::TextEdit::singleline(s).desired_width(w)).changed();
+                                        }
+                                    }
+                                    if is_overridden && style::tip(ui.small_button("x"), "Reset to script default").clicked() {
+                                        reset = true;
+                                    }
+                                });
+                            });
+                            if reset {
+                                o.script_vars.remove(&name);
+                                changed = true;
+                            } else if edited {
+                                o.script_vars.insert(name, val);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
             }
         });
         section(ui, "Physics", !pk, |ui| {
@@ -774,6 +831,15 @@ impl Editor {
                     changed |= r.changed();
                 });
                 slider_prop(ui, "FOV", &mut c.fov, 20.0..=120.0, &mut changed);
+                prop(ui, "", |ui| {
+                    let looking = self.view.look_through == Some(h);
+                    if ui.selectable_label(looking, "Look through").clicked() {
+                        self.view.look_through = if looking { None } else { Some(h) };
+                    }
+                    if ui.button("Match editor view").clicked() {
+                        match_cam = true;
+                    }
+                });
             }
         });
         if pk {
@@ -796,32 +862,37 @@ impl Editor {
         if open_presets {
             self.palette.toggle("preset ");
         }
-        if !changed {
+        if !changed && !match_cam {
             return;
         }
-        let running = engine.state != RunState::Editing;
-        let mut st = engine.shared.borrow_mut();
-        if o.mesh_src != before_mesh {
-            o.mesh = if o.mesh_src.is_empty() { None } else { st.assets.mesh(&o.mesh_src).map_err(|e| st.console.error(e)).ok() };
-        }
-        if o.texture_src != before_tex {
-            o.texture = if o.texture_src.is_empty() { None } else { st.assets.texture(&o.texture_src).map_err(|e| st.console.error(e)).ok() };
-        }
-        let body_changed = o.body != before_body || (o.mesh_src != before_mesh && o.body.is_some());
-        o.dirty = true;
-        if body_changed && o.body.is_none() {
-            if let Some(rb) = o.rb.take() {
-                st.physics.remove_body(rb);
+        if changed {
+            let running = engine.state != RunState::Editing;
+            let mut st = engine.shared.borrow_mut();
+            if o.mesh_src != before_mesh {
+                o.mesh = if o.mesh_src.is_empty() { None } else { st.assets.mesh(&o.mesh_src).map_err(|e| st.console.error(e)).ok() };
             }
+            if o.texture_src != before_tex {
+                o.texture = if o.texture_src.is_empty() { None } else { st.assets.texture(&o.texture_src).map_err(|e| st.console.error(e)).ok() };
+            }
+            let body_changed = o.body != before_body || (o.mesh_src != before_mesh && o.body.is_some());
+            o.dirty = true;
+            if body_changed && o.body.is_none() {
+                if let Some(rb) = o.rb.take() {
+                    st.physics.remove_body(rb);
+                }
+            }
+            if let Some(slot) = st.world.get_mut(h) {
+                *slot = o;
+            }
+            if running && body_changed {
+                st.create_body(h);
+            }
+            drop(st);
+            self.touched = true;
         }
-        if let Some(slot) = st.world.get_mut(h) {
-            *slot = o;
+        if match_cam && self.view.match_camera_to_view(engine, h) {
+            self.touched = true;
         }
-        if running && body_changed {
-            st.create_body(h);
-        }
-        drop(st);
-        self.touched = true;
     }
 
     fn project_inspector(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
@@ -1550,6 +1621,28 @@ impl Editor {
                     engine.rescan();
                     self.refresh_files(engine, true);
                     self.toast(format!("renamed scene to '{name}'"), GREEN());
+                }
+            }
+            Kind::SavePrefab => {
+                let Some(h) = self.selected else {
+                    self.toast("select an object first", YELLOW());
+                    return;
+                };
+                let nodes = engine.extract_prefab(h);
+                match crate::project::save_prefab(&engine.root, &text, &nodes) {
+                    Ok(p) => {
+                        engine.rescan();
+                        self.refresh_files(engine, true);
+                        self.toast(format!("saved prefab {}", p.file_name().unwrap_or_default().to_string_lossy()), GREEN());
+                    }
+                    Err(e) => self.toast(format!("save prefab failed: {e}"), RED()),
+                }
+            }
+            Kind::ExportGame => {
+                let dst = dialogs::expand(&text);
+                match super::export::export_game(&engine.root, &dst) {
+                    Ok(p) => self.toast(format!("exported game to {}", p.display()), GREEN()),
+                    Err(e) => self.toast(format!("export failed: {e}"), RED()),
                 }
             }
             Kind::Import => {

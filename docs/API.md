@@ -17,7 +17,8 @@ a string `"#ff8800"` / `"#ff880080"`, or a table `{r, g, b, a}` (0-1 or 0-255).
 ## Objects
 | Function | |
 |---|---|
-| `spawn(kind, opts)` | `kind`: `"cube" "sphere" "plane" "cylinder" "cone" "capsule" "ramp"`, a model path (`"assets/tree.obj"`, `.gltf`, `.glb`), `"empty"` or `"light"`. Returns the object. |
+| `spawn(kind, opts)` | `kind`: `"cube" "sphere" "plane" "cylinder" "cone" "capsule" "ramp"`, a model path (`"assets/tree.obj"`, `.gltf`, `.glb`), `"empty"`, `"light"` or `"camera"`. Returns the object. |
+| `spawnPrefab(name, opts)` | Spawn `prefabs/<name>.json` (`spawn_prefab` alias). `opts`: `x y z`, `rx ry rz`, `name`, `tag`. Returns the root object. |
 | `find(name)` | First object with that name (scene objects keep their editor names). |
 | `findAll(name_or_tag)` | List of matching objects; no argument = every object. |
 
@@ -30,7 +31,7 @@ a string `"#ff8800"` / `"#ff880080"`, or a table `{r, g, b, a}` (0-1 or 0-255).
 ### Object properties (read and write)
 `x y z` position (relative to parent), `rx ry rz` rotation in degrees, `sx sy sz` / `scale`,
 `color` (returns hex), `alpha`, `visible`, `unlit`, `emissive`, `tile`, `name`, `tag`, `mesh`, `texture`,
-`parent` (object or `nil`), `keep` (`true` = not removed when the scene changes). Read-only: `alive`, `id`, `script`, `bodyKind` (`body_kind`, string body kind or `nil` if no body), `sensor` (boolean).
+`parent` (object or `nil`), `keep` (`true` = not removed when the scene changes), `cameraPriority`, `cameraActive`, `cameraFov`. Read-only: `alive`, `id`, `script`, `bodyKind` (`body_kind`, string body kind or `nil` if no body), `sensor` (boolean).
 Any other field you set (`self.speed = 5`) is stored on the object for your own use.
 
 ### Object methods
@@ -47,6 +48,7 @@ Any other field you set (`self.speed = 5`) is stored on the object for your own 
 | `o:clone()` | Copy (with body and script). |
 | `o:children()` / `o:child(name)` | Hierarchy. |
 | `o:light(color, range, intensity)` | Make it a point light; `o:light(false)` removes it. |
+| `o:camera(priority, fov, active)` | Make it a camera node (higher `priority` wins); `o:camera(false)` removes it. |
 
 ## Object scripts
 A script file returns a table of functions; `self` is the object:
@@ -58,6 +60,8 @@ function Coin:draw() end -- optional HUD drawing
 return Coin
 ```
 Attach with `spawn("cube", { script = "scripts/coin.lua" })` or the editor's Script field.
+Top-level literals like `Coin.spin = 180` (number, boolean, or string) appear in the editor inspector;
+per-object overrides are saved as `script_vars` in the scene JSON and applied to `self` before `init()` runs.
 `require("name")` loads `name.lua` from the project root or `scripts/`.
 
 Built-in object methods shadow custom fields (and script methods) of the same name. Avoid reusing:
@@ -125,7 +129,7 @@ end
 `cam.pos(x, y, z)` (no args = get), `cam.lookAt(x, y, z | obj)`, `cam.angles(yaw, pitch)`, `cam.fov(deg)`,
 `cam.ortho(size)` (orthographic for top-down/isometric, `cam.ortho(nil)` = perspective),
 `cam.range(near, far)`, `cam.forward()`, `cam.right()`,
-`cam.follow(obj, dist, height, smooth)` (simple third-person follow).
+`cam.follow(obj, dist, height, smooth)` (simple third-person follow), `cam.active()` (active camera node, or `nil`).
 
 ## Look and pixels
 | | |

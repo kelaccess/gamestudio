@@ -69,6 +69,14 @@ impl Default for CameraDesc {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScriptVar {
+    Bool(bool),
+    Num(f64),
+    Str(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct Object {
     pub name: String,
@@ -93,6 +101,7 @@ pub struct Object {
     pub body: Option<BodyDesc>,
     pub rb: Option<RigidBodyHandle>,
     pub script: String,
+    pub script_vars: std::collections::BTreeMap<String, ScriptVar>,
     pub parent: Option<Handle>,
     /// Part of the saved scene (as opposed to spawned at runtime by Lua).
     pub from_scene: bool,
@@ -124,6 +133,7 @@ impl Default for Object {
             body: None,
             rb: None,
             script: String::new(),
+            script_vars: std::collections::BTreeMap::new(),
             parent: None,
             from_scene: false,
             keep: false,

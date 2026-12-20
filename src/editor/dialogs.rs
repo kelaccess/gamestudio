@@ -14,6 +14,8 @@ pub enum Kind {
     Import,
     NewScene,
     RenameScene,
+    SavePrefab,
+    ExportGame,
 }
 
 pub enum Outcome {
@@ -56,6 +58,8 @@ impl PathDialog {
             Kind::Import => format!("{}/", home().display()),
             Kind::NewScene => String::new(),
             Kind::RenameScene => engine.scene_name.clone(),
+            Kind::SavePrefab => String::new(),
+            Kind::ExportGame => engine.root.join("export").display().to_string(),
         };
         Self { kind, text, sel: 0, just_opened: true, root: engine.root.clone() }
     }
@@ -68,12 +72,14 @@ impl PathDialog {
             Kind::Import => ("IMPORT FILE", "OBJ / glTF / PNG / WAV / OGG, copied into assets/"),
             Kind::NewScene => ("NEW SCENE", "a name, e.g. level2 (Lua switches to it with go(\"level2\"))"),
             Kind::RenameScene => ("RENAME SCENE", "new name for this scene (update go(...) calls in your scripts)"),
+            Kind::SavePrefab => ("SAVE PREFAB", "name for prefabs/<name>.json"),
+            Kind::ExportGame => ("EXPORT GAME", "folder for the standalone game bundle"),
         }
     }
 
     /// Directory entries matching what has been typed so far.
     fn suggestions(&self) -> Vec<(String, bool)> {
-        if matches!(self.kind, Kind::NewScene | Kind::RenameScene) {
+        if matches!(self.kind, Kind::NewScene | Kind::RenameScene | Kind::SavePrefab) {
             return Vec::new();
         }
         let (dir_txt, prefix) = match self.text.rfind('/') {

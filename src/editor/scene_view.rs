@@ -7,12 +7,22 @@ use crate::world::{Camera, Handle};
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GizmoMode {
+    Move,
+    Rotate,
+    Scale,
+}
+
 struct Drag {
+    mode: GizmoMode,
     axis: usize,
     handle: Handle,
     start_mouse: Pos2,
     start_pos: Vec3,
-    /// screen pixels per world unit along the axis (direction * length)
+    start_rot: Vec3,
+    start_scale: Vec3,
+    /// screen pixels per world unit along the axis (direction * length), or screen tangent for Rotate
     axis_px: Vec2,
 }
 
@@ -21,6 +31,8 @@ pub struct SceneView {
     pub speed: f32,
     drag: Option<Drag>,
     pub snap: f32,
+    pub gizmo: GizmoMode,
+    pub look_through: Option<Handle>,
 }
 
 pub struct ViewInput<'a> {
@@ -53,16 +65,106 @@ impl SceneView {
     pub fn new() -> Self {
         let mut cam = Camera { pos: Vec3::new(8.0, 7.0, 12.0), ..Default::default() };
         cam.look_at(Vec3::ZERO);
-        Self { cam, speed: 8.0, drag: None, snap: 0.5 }
+        Self { cam, speed: 8.0, drag: None, snap: 0.5, gizmo: GizmoMode::Move, look_through: None }
     }
 
     /// Which camera the renderer should use this frame.
     pub fn view_camera(&self, engine: &Engine) -> Camera {
         if engine.state == RunState::Editing {
+            if let Some(h) = self.look_through {
+                let st = engine.shared.borrow();
+                if let Some(o) = st.world.get(h) {
+                    if let Some(cd) = &o.camera {
+                        let m = st.world.world_matrix(h);
+                        let pos = m.w_axis.truncate();
+                        let fwd = (-m.z_axis.truncate()).normalize_or(Vec3::NEG_Z);
+                        let mut cam = self.cam.clone();
+                        cam.pos = pos;
+                        cam.look_at(pos + fwd);
+                        cam.fov = cd.fov.clamp(10.0, 150.0);
+                        cam.ortho = None;
+                        return cam;
+                    }
+                }
+            }
             self.cam.clone()
         } else {
             engine.shared.borrow().world.camera.clone()
         }
+    }
+
+    /// Copies the editor camera position and yaw/pitch onto a camera node.
+    pub fn match_camera_to_view(&self, engine: &Engine, h: Handle) -> bool {
+        let mut st = engine.shared.borrow_mut();
+        let Some(o) = st.world.get_mut(h) else { return false };
+        if o.camera.is_none() {
+            return false;
+        }
+        o.pos = self.cam.pos;
+        o.rot.x = self.cam.pitch;
+        o.rot.y = self.cam.yaw;
+        o.dirty = true;
+        true
+    }
+
+    /// Drops an object straight down so its bottom rests flush on the highest surface below it (or y = 0).
+    pub fn snap_to_ground(&self, engine: &Engine, h: Handle) -> bool {
+        let (world_pos, obj_min_y, hit_y) = {
+            let st = engine.shared.borrow();
+            if !st.world.alive(h) {
+                return false;
+            }
+            let Some(o) = st.world.get(h) else { return false };
+            let m = st.world.world_matrix(h);
+            let world_pos = m.w_axis.truncate();
+            let obj_min_y = if let Some(md) = o.mesh.and_then(|id| st.assets.meshes.get(id)) {
+                let (a, b) = (md.min, md.max);
+                let mut min_y = f32::MAX;
+                for i in 0..8 {
+                    let c = Vec3::new(if i & 1 == 0 { a.x } else { b.x }, if i & 2 == 0 { a.y } else { b.y }, if i & 4 == 0 { a.z } else { b.z });
+                    min_y = min_y.min(m.transform_point3(c).y);
+                }
+                min_y
+            } else {
+                world_pos.y - 0.5 * o.scale.y.abs()
+            };
+
+            let mats = st.world.world_matrices();
+            let mut best_y: Option<f32> = None;
+            for (other, oo) in st.world.iter() {
+                if other == h || !oo.visible || oo.body.as_ref().is_some_and(|b| b.sensor) {
+                    continue;
+                }
+                let Some(om) = mats[other.idx as usize] else { continue };
+                let Some(md) = oo.mesh.and_then(|id| st.assets.meshes.get(id)) else { continue };
+                let (a, b) = (md.min, md.max);
+                let mut wmin = Vec3::splat(f32::MAX);
+                let mut wmax = Vec3::splat(f32::MIN);
+                for i in 0..8 {
+                    let c = Vec3::new(if i & 1 == 0 { a.x } else { b.x }, if i & 2 == 0 { a.y } else { b.y }, if i & 4 == 0 { a.z } else { b.z });
+                    let wc = om.transform_point3(c);
+                    wmin = wmin.min(wc);
+                    wmax = wmax.max(wc);
+                }
+                if world_pos.x >= wmin.x && world_pos.x <= wmax.x && world_pos.z >= wmin.z && world_pos.z <= wmax.z && wmax.y <= world_pos.y + 1e-4 {
+                    best_y = Some(best_y.map_or(wmax.y, |y| y.max(wmax.y)));
+                }
+            }
+            let hit_y = match best_y {
+                Some(y) => y,
+                None if world_pos.y >= 0.0 => 0.0,
+                None => return false,
+            };
+            (world_pos, obj_min_y, hit_y)
+        };
+        let bottom_offset = world_pos.y - obj_min_y;
+        let target_world_y = hit_y + bottom_offset;
+        let dy = target_world_y - world_pos.y;
+        let mut st = engine.shared.borrow_mut();
+        let Some(o) = st.world.get_mut(h) else { return false };
+        o.pos.y += dy;
+        o.dirty = true;
+        true
     }
 
     /// Points the editor camera at the whole scene from a pleasant 3/4 angle.
@@ -133,6 +235,30 @@ impl SceneView {
             return;
         }
 
+        // ---- look-through camera sync (before rendering/controls)
+        let mut looking_name: Option<String> = None;
+        if let Some(h) = self.look_through {
+            let st = v.engine.shared.borrow();
+            if let Some(o) = st.world.get(h) {
+                if let Some(cd) = &o.camera {
+                    let m = st.world.world_matrix(h);
+                    let pos = m.w_axis.truncate();
+                    let fwd = (-m.z_axis.truncate()).normalize_or(Vec3::NEG_Z);
+                    self.cam.pos = pos;
+                    self.cam.look_at(pos + fwd);
+                    self.cam.fov = cd.fov.clamp(10.0, 150.0);
+                    self.cam.ortho = None;
+                    looking_name = Some(o.name.clone());
+                } else {
+                    drop(st);
+                    self.look_through = None;
+                }
+            } else {
+                drop(st);
+                self.look_through = None;
+            }
+        }
+
         let vp = self.cam.view_proj(aspect);
         if resp.clicked() || resp.secondary_clicked() || resp.drag_started() {
             // Release any focused text field so WASD goes to the camera, not into the code.
@@ -143,8 +269,30 @@ impl SceneView {
             });
         }
 
+        let mods = ui.input(|i| i.modifiers);
+        let rmb = resp.dragged_by(egui::PointerButton::Secondary);
+        let not_typing = !v.typing && !typing(ui.ctx());
+
+        // ---- gizmo mode shortcuts (W/E/R) and Esc to exit look-through
+        if self.look_through.is_some() && not_typing && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.look_through = None;
+            looking_name = None;
+        }
+        if (v.focused || resp.hovered()) && !rmb && not_typing && !mods.ctrl && !mods.alt {
+            if ui.input(|i| i.key_pressed(Key::W)) {
+                self.gizmo = GizmoMode::Move;
+            }
+            if ui.input(|i| i.key_pressed(Key::E)) {
+                self.gizmo = GizmoMode::Rotate;
+            }
+            if ui.input(|i| i.key_pressed(Key::R)) {
+                self.gizmo = GizmoMode::Scale;
+            }
+        }
+
         // ---- camera: RMB look, MMB pan, wheel dolly, WASD/QE fly, IJKL turn
-        if resp.dragged_by(egui::PointerButton::Secondary) {
+        let cam_before = (self.cam.pos, self.cam.yaw, self.cam.pitch);
+        if rmb {
             let d = resp.drag_delta();
             self.cam.yaw -= d.x * 0.25;
             self.cam.pitch = (self.cam.pitch - d.y * 0.25).clamp(-89.0, 89.0);
@@ -160,15 +308,14 @@ impl SceneView {
                 self.cam.pos += self.cam.forward() * scroll * 0.02 * self.speed;
             }
         }
-        let keys_ok = (v.focused || resp.hovered() || resp.dragged_by(egui::PointerButton::Secondary)) && !v.typing;
-        let mods = ui.input(|i| i.modifiers);
+        let keys_ok = (v.focused || resp.hovered() || rmb) && not_typing;
         if keys_ok && !mods.ctrl && !mods.alt {
             let fast = if mods.shift { 3.0 } else { 1.0 };
             let step = self.speed * fast * dt;
             let f = self.cam.forward();
             let r = self.cam.right();
             let down = |k: Key| ui.input(|i| i.key_down(k));
-            if down(Key::W) {
+            if rmb && down(Key::W) {
                 self.cam.pos += f * step;
             }
             if down(Key::S) {
@@ -180,7 +327,7 @@ impl SceneView {
             if down(Key::D) {
                 self.cam.pos += r * step;
             }
-            if down(Key::E) {
+            if rmb && down(Key::E) {
                 self.cam.pos += Vec3::Y * step;
             }
             if down(Key::Q) {
@@ -197,6 +344,19 @@ impl SceneView {
             }
             if down(Key::K) {
                 self.cam.pitch = (self.cam.pitch - 70.0 * dt * fast).max(-89.0);
+            }
+        }
+        if let Some(h) = self.look_through {
+            if self.cam.pos != cam_before.0 || self.cam.yaw != cam_before.1 || self.cam.pitch != cam_before.2 {
+                if let Some(o) = v.engine.shared.borrow_mut().world.get_mut(h) {
+                    if o.camera.is_some() {
+                        o.pos = self.cam.pos;
+                        o.rot.x = self.cam.pitch;
+                        o.rot.y = self.cam.yaw;
+                        o.dirty = true;
+                        *v.touched = true;
+                    }
+                }
             }
         }
 
@@ -259,35 +419,37 @@ impl SceneView {
                 let Some(m) = mats[h.idx as usize] else { continue };
                 let sel = *v.selected == Some(h);
                 if let Some(cam) = &o.camera {
-                    let is_active = active_cam == Some(h);
-                    let col = if sel || is_active {
-                        Color32::from_rgb(86, 214, 255)
-                    } else if cam.active {
-                        Color32::from_rgb(130, 175, 210)
-                    } else {
-                        Color32::from_rgb(110, 115, 130)
-                    };
-                    let w: f32 = if sel { 2.0 } else { 1.2 };
-                    let o_pt = m.transform_point3(Vec3::ZERO);
-                    let hh = (cam.fov.clamp(20.0, 120.0).to_radians() * 0.5).tan() * 0.7;
-                    let hw = hh * 1.4;
-                    let d = -1.1;
-                    let c = [
-                        m.transform_point3(Vec3::new(-hw, -hh, d)),
-                        m.transform_point3(Vec3::new(hw, -hh, d)),
-                        m.transform_point3(Vec3::new(hw, hh, d)),
-                        m.transform_point3(Vec3::new(-hw, hh, d)),
-                    ];
-                    if let Some(op) = project(vp, rect, o_pt) {
-                        for pt in c {
-                            if let Some(cp) = project(vp, rect, pt) {
-                                painter.line_segment([op, cp], Stroke::new(w, col));
+                    if self.look_through != Some(h) {
+                        let is_active = active_cam == Some(h);
+                        let col = if sel || is_active {
+                            Color32::from_rgb(86, 214, 255)
+                        } else if cam.active {
+                            Color32::from_rgb(130, 175, 210)
+                        } else {
+                            Color32::from_rgb(110, 115, 130)
+                        };
+                        let w: f32 = if sel { 2.0 } else { 1.2 };
+                        let o_pt = m.transform_point3(Vec3::ZERO);
+                        let hh = (cam.fov.clamp(20.0, 120.0).to_radians() * 0.5).tan() * 0.7;
+                        let hw = hh * 1.4;
+                        let d = -1.1;
+                        let c = [
+                            m.transform_point3(Vec3::new(-hw, -hh, d)),
+                            m.transform_point3(Vec3::new(hw, -hh, d)),
+                            m.transform_point3(Vec3::new(hw, hh, d)),
+                            m.transform_point3(Vec3::new(-hw, hh, d)),
+                        ];
+                        if let Some(op) = project(vp, rect, o_pt) {
+                            for pt in c {
+                                if let Some(cp) = project(vp, rect, pt) {
+                                    painter.line_segment([op, cp], Stroke::new(w, col));
+                                }
                             }
                         }
-                    }
-                    for (i, j) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
-                        if let (Some(p), Some(q)) = (project(vp, rect, c[i]), project(vp, rect, c[j])) {
-                            painter.line_segment([p, q], Stroke::new(w, col));
+                        for (i, j) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+                            if let (Some(p), Some(q)) = (project(vp, rect, c[i]), project(vp, rect, c[j])) {
+                                painter.line_segment([p, q], Stroke::new(w, col));
+                            }
                         }
                     }
                 }
@@ -316,7 +478,8 @@ impl SceneView {
         }
 
         // ---- gizmo
-        let mut gizmo_hit: Option<(usize, Pos2, Pos2)> = None;
+        let draw_mode = self.drag.as_ref().map(|d| d.mode).unwrap_or(self.gizmo);
+        let mut gizmo_hit: Option<(usize, Pos2, Vec2)> = None;
         let mut origin_screen = None;
         if let Some(h) = *v.selected {
             let st = v.engine.shared.borrow();
@@ -329,51 +492,127 @@ impl SceneView {
                     let cols = AXIS;
                     let axes = [Vec3::X, Vec3::Y, Vec3::Z];
                     let hover = resp.hover_pos();
-                    for i in 0..3 {
-                        if let Some(es) = project(vp, rect, o + axes[i] * len) {
-                            let active = self.drag.as_ref().is_some_and(|d| d.axis == i);
-                            let hot = hover.is_some_and(|p| seg_dist(p, os, es) < 7.0) && self.drag.is_none();
-                            let w: f32 = if active || hot { 4.0 } else { 2.5 };
-                            painter.line_segment([os, es], Stroke::new(w, cols[i]));
-                            painter.rect_filled(Rect::from_center_size(es, egui::vec2(8.0, 8.0)), 0.0, cols[i]);
-                            if hot {
-                                gizmo_hit = Some((i, os, es));
+                    match draw_mode {
+                        GizmoMode::Move | GizmoMode::Scale => {
+                            let tip_size = if draw_mode == GizmoMode::Scale { egui::vec2(10.0, 10.0) } else { egui::vec2(8.0, 8.0) };
+                            for i in 0..3 {
+                                if let Some(es) = project(vp, rect, o + axes[i] * len) {
+                                    let active = self.drag.as_ref().is_some_and(|d| d.axis == i);
+                                    let hot = hover.is_some_and(|p| seg_dist(p, os, es) < 7.0) && self.drag.is_none();
+                                    let w: f32 = if active || hot { 4.0 } else { 2.5 };
+                                    painter.line_segment([os, es], Stroke::new(w, cols[i]));
+                                    painter.rect_filled(Rect::from_center_size(es, tip_size), 0.0, cols[i]);
+                                    if hot {
+                                        let dir = Vec2::new(es.x - os.x, es.y - os.y) / len;
+                                        gizmo_hit = Some((i, os, dir));
+                                    }
+                                }
                             }
+                            painter.rect_filled(Rect::from_center_size(os, egui::vec2(6.0, 6.0)), 0.0, Color32::WHITE);
+                        }
+                        GizmoMode::Rotate => {
+                            const SEGS: usize = 24;
+                            let mut ring_pts = [[None; SEGS]; 3];
+                            let mut best_dist = 7.0_f32;
+                            for i in 0..3 {
+                                let (u, v_ax) = match i {
+                                    0 => (Vec3::Y, Vec3::Z),
+                                    1 => (Vec3::X, Vec3::Z),
+                                    _ => (Vec3::X, Vec3::Y),
+                                };
+                                for (k, slot) in ring_pts[i].iter_mut().enumerate() {
+                                    let a = (k as f32 / SEGS as f32) * std::f32::consts::TAU;
+                                    *slot = project(vp, rect, o + (u * a.cos() + v_ax * a.sin()) * len);
+                                }
+                                if self.drag.is_none() {
+                                    if let Some(hp) = hover {
+                                        for k in 0..SEGS {
+                                            if let (Some(p0), Some(p1)) = (ring_pts[i][k], ring_pts[i][(k + 1) % SEGS]) {
+                                                let dist = seg_dist(hp, p0, p1);
+                                                if dist < best_dist {
+                                                    best_dist = dist;
+                                                    let t = Vec2::new(p1.x - p0.x, p1.y - p0.y).normalize_or(Vec2::X);
+                                                    gizmo_hit = Some((i, os, t));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            for i in 0..3 {
+                                let active = self.drag.as_ref().is_some_and(|d| d.axis == i);
+                                let hot = gizmo_hit.is_some_and(|(a, _, _)| a == i);
+                                let w: f32 = if active || hot { 4.0 } else { 2.0 };
+                                for k in 0..SEGS {
+                                    if let (Some(p0), Some(p1)) = (ring_pts[i][k], ring_pts[i][(k + 1) % SEGS]) {
+                                        painter.line_segment([p0, p1], Stroke::new(w, cols[i]));
+                                    }
+                                }
+                            }
+                            painter.rect_filled(Rect::from_center_size(os, egui::vec2(5.0, 5.0)), 0.0, Color32::WHITE);
                         }
                     }
-                    painter.rect_filled(Rect::from_center_size(os, egui::vec2(6.0, 6.0)), 0.0, Color32::WHITE);
                 }
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary) {
-            if let (Some((axis, os, es)), Some(h)) = (gizmo_hit, *v.selected) {
+            if let (Some((axis, os, axis_px)), Some(h)) = (gizmo_hit, *v.selected) {
                 let st = v.engine.shared.borrow();
-                let o = st.world.world_pos(h);
-                let len = (o.distance(self.cam.pos) * 0.15).max(0.3);
-                let dir = Vec2::new(es.x - os.x, es.y - os.y) / len;
-                let start_pos = st.world.get(h).map(|o| o.pos).unwrap_or_default();
+                let (start_pos, start_rot, start_scale) = st
+                    .world
+                    .get(h)
+                    .map(|o| (o.pos, o.rot, o.scale))
+                    .unwrap_or((Vec3::ZERO, Vec3::ZERO, Vec3::ONE));
                 drop(st);
                 self.drag = Some(Drag {
+                    mode: draw_mode,
                     axis,
                     handle: h,
                     start_mouse: resp.interact_pointer_pos().unwrap_or(os),
                     start_pos,
-                    axis_px: dir,
+                    start_rot,
+                    start_scale,
+                    axis_px,
                 });
             }
         }
         if let Some(d) = &self.drag {
             if let Some(p) = resp.interact_pointer_pos() {
                 let delta = Vec2::new(p.x - d.start_mouse.x, p.y - d.start_mouse.y);
-                let l2 = d.axis_px.length_squared().max(1e-4);
-                let mut amount = delta.dot(d.axis_px) / l2;
-                if ui.input(|i| i.modifiers.ctrl) {
-                    amount = (amount / self.snap).round() * self.snap;
-                }
-                let mut axis = Vec3::ZERO;
-                axis[d.axis] = 1.0;
+                let ctrl = ui.input(|i| i.modifiers.ctrl);
                 if let Some(o) = v.engine.shared.borrow_mut().world.get_mut(d.handle) {
-                    o.pos = d.start_pos + axis * amount;
+                    match d.mode {
+                        GizmoMode::Move => {
+                            let l2 = d.axis_px.length_squared().max(1e-4);
+                            let mut amount = delta.dot(d.axis_px) / l2;
+                            if ctrl {
+                                amount = (amount / self.snap).round() * self.snap;
+                            }
+                            let mut axis = Vec3::ZERO;
+                            axis[d.axis] = 1.0;
+                            o.pos = d.start_pos + axis * amount;
+                        }
+                        GizmoMode::Rotate => {
+                            let mut deg = delta.dot(d.axis_px) * 0.6;
+                            if ctrl {
+                                deg = (deg / 15.0).round() * 15.0;
+                            }
+                            let mut rot = d.start_rot;
+                            rot[d.axis] += deg;
+                            o.rot = rot;
+                        }
+                        GizmoMode::Scale => {
+                            let l2 = d.axis_px.length_squared().max(1e-4);
+                            let amount = delta.dot(d.axis_px) / l2;
+                            let mut s = d.start_scale[d.axis] + amount;
+                            if ctrl {
+                                s = (s / 0.25).round() * 0.25;
+                            }
+                            let mut scale = d.start_scale;
+                            scale[d.axis] = s.max(0.05);
+                            o.scale = scale;
+                        }
+                    }
                     o.dirty = true;
                 }
                 *v.touched = true;
@@ -394,6 +633,15 @@ impl SceneView {
             if let Some(o) = v.engine.shared.borrow().world.get(h) {
                 painter.text(os + egui::vec2(10.0, -12.0), Align2::LEFT_BOTTOM, &o.name, ui_font(13.0), Color32::WHITE);
             }
+        }
+
+        if let Some(name) = looking_name {
+            let text = format!("LOOKING THROUGH: {name} (Esc to exit)");
+            let g = painter.layout_no_wrap(text, ui_font(13.0), TEXT());
+            let r = Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 20.0), g.size() + egui::vec2(24.0, 10.0));
+            painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(24, 30, 42, 225));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
+            painter.galley(r.center() - g.size() / 2.0, g, TEXT());
         }
     }
 
