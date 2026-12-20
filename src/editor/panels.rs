@@ -83,6 +83,10 @@ fn prop_help(label: &str) -> &'static str {
         "Bounce" => "Bounce: 0 lands dead, 1 bounces forever",
         "Sensor" => "Sensor: things pass through, but touching() still reports them",
         "Light" => "Light: make this object glow onto things around it",
+        "Camera" => "Camera: turns this object into a game camera (highest active priority wins)",
+        "Active" => "Active: untick to disable this camera so a lower-priority one takes over",
+        "Priority" => "Priority: higher numbers win when multiple cameras are active",
+        "FOV" => "FOV: vertical field of view in degrees",
         "Range" => "Range: how far the light reaches",
         "Intensity" => "Intensity: how bright the light is",
         "Main file" => "Main file: the Lua file that runs first",
@@ -110,10 +114,17 @@ fn prop_help(label: &str) -> &'static str {
     }
 }
 
+/// Width reserved for the label column in the inspector, measured from the active font so wide
+/// or slanted pixel fonts never bleed over sliders and fields.
+fn label_col_w(ui: &egui::Ui) -> f32 {
+    let measured = ui.fonts(|f| f.layout_no_wrap("Smooth textures".to_string(), ui_font(14.0), Color32::WHITE).size().x);
+    label_w().max(measured + 16.0)
+}
+
 /// Below this width the inspector puts each label on its own line above its fields, so a narrow
 /// panel never has to grow to fit "label + three number fields" (which made it fight resizing).
 fn stacked(ui: &egui::Ui) -> bool {
-    ui.available_width() < big(330.0, 410.0)
+    ui.available_width() < label_col_w(ui) + big(175.0, 215.0)
 }
 
 fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -121,7 +132,7 @@ fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R)
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h() * 0.75), Sense::hover());
-            ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_space(8.0);
@@ -130,10 +141,11 @@ fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R)
             .inner
         })
     } else {
+        let lw = label_col_w(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let (r, _) = ui.allocate_exact_size(egui::vec2(label_w(), row_h()), Sense::hover());
-            ui.painter().text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            let (r, _) = ui.allocate_exact_size(egui::vec2(lw, row_h()), Sense::hover());
+            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
             add(ui)
         })
     };
@@ -306,6 +318,13 @@ impl Editor {
                 if o.light.is_some() {
                     tags.push_str("light ");
                 }
+                if let Some(c) = &o.camera {
+                    if c.active {
+                        tags.push_str(&format!("cam p{} ", c.priority));
+                    } else {
+                        tags.push_str("cam off ");
+                    }
+                }
                 if let Some(b) = &o.body {
                     tags.push_str(&b.kind);
                     tags.push(' ');
@@ -388,11 +407,14 @@ impl Editor {
             };
             ui.add(egui::Label::new(RichText::new(msg).color(DIM())).wrap());
         }
+        let mut drop_target: Option<Option<Handle>> = None;
+        let drag_active = self.hier_drag;
+        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
         egui::ScrollArea::vertical().id_salt("hier_scroll").auto_shrink([false, false]).show_rows(ui, row_h(), rows.len(), |ui, range| {
             for i in range {
                 let (h, depth) = rows[i];
                 let Some((name, tags, from_scene)) = infos.get(&h) else { continue };
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h()), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h()), Sense::click_and_drag());
                 let sel = self.selected == Some(h);
                 let p = ui.painter();
                 if sel {
@@ -403,6 +425,12 @@ impl Editor {
                     }
                 } else if resp.hovered() {
                     p.rect_filled(rect, 0.0, PANEL_HI());
+                }
+                if let Some(dragged) = drag_active {
+                    if dragged != h && pointer_pos.is_some_and(|pp| rect.contains(pp)) {
+                        p.rect_stroke(rect, 0.0, Stroke::new(2.0_f32, ACCENT()), egui::StrokeKind::Inside);
+                        drop_target = Some(Some(h));
+                    }
                 }
                 let x = rect.left() + 8.0 + depth as f32 * 12.0;
                 if depth > 0 {
@@ -429,7 +457,10 @@ impl Editor {
                     p.text(egui::pos2(x, rect.center().y), Align2::LEFT_CENTER, name, ui_font(14.5), col);
                     p.text(rect.right_center() - egui::vec2(6.0, 0.0), Align2::RIGHT_CENTER, tags, ui_font(12.5), DIM());
                 }
-                style::help_if(resp.hovered(), "Click to select. Double-click or F2 renames, Ctrl+D duplicates, Delete removes it");
+                style::help_if(resp.hovered(), "Click to select. Drag onto another object to parent it. Double-click or F2 renames, Ctrl+D duplicates, Delete removes it");
+                if !renaming && resp.drag_started() {
+                    self.hier_drag = Some(h);
+                }
                 if resp.clicked() {
                     clicked = Some(h);
                 }
@@ -438,6 +469,41 @@ impl Editor {
                 }
             }
         });
+        if let Some(dragged) = self.hier_drag {
+            let (root_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h()), Sense::hover());
+            let over_root = pointer_pos.is_some_and(|pp| root_rect.contains(pp));
+            let p = ui.painter();
+            p.rect_filled(root_rect, 0.0, if over_root { ACCENT_DIM() } else { PANEL_HI() });
+            p.rect_stroke(root_rect, 0.0, Stroke::new(if over_root { 2.0_f32 } else { 1.0_f32 }, if over_root { ACCENT() } else { BORDER() }), egui::StrokeKind::Inside);
+            p.text(root_rect.center(), Align2::CENTER_CENTER, "Drop here to make root (unparent)", ui_font(12.5), if over_root { TEXT() } else { DIM() });
+            if over_root {
+                drop_target = Some(None);
+            }
+            if let Some(pp) = pointer_pos {
+                let dname = infos.get(&dragged).map(|i| i.0.as_str()).unwrap_or("object");
+                let tp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("hier_drag_ghost")));
+                let galley = tp.layout_no_wrap(dname.to_string(), ui_font(13.0), TEXT());
+                let grect = Rect::from_min_size(pp + egui::vec2(14.0, 6.0), galley.size() + egui::vec2(12.0, 6.0));
+                tp.rect_filled(grect, 0.0, PANEL());
+                tp.rect_stroke(grect, 0.0, Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
+                tp.galley(grect.min + egui::vec2(6.0, 3.0), galley, TEXT());
+            }
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.hier_drag = None;
+                if let Some(new_parent) = drop_target {
+                    let changed = engine.shared.borrow_mut().world.set_parent(dragged, new_parent);
+                    if changed {
+                        self.touched = true;
+                        self.selected = Some(dragged);
+                        let msg = match new_parent {
+                            Some(ph) => format!("parented under '{}'", infos.get(&ph).map(|i| i.0.as_str()).unwrap_or("object")),
+                            None => "moved to root".into(),
+                        };
+                        self.toast(msg, GREEN());
+                    }
+                }
+            }
+        }
         if let Some(h) = clicked {
             self.selected = Some(h);
             self.focus = Panel::Hierarchy;
@@ -687,6 +753,27 @@ impl Editor {
                 color_prop(ui, "Color", &mut l.color, &mut changed);
                 num_prop(ui, "Range", &mut l.range, 0.5..=60.0, 0.05, &mut changed);
                 num_prop(ui, "Intensity", &mut l.intensity, 0.0..=8.0, 0.02, &mut changed);
+            }
+        });
+        section(ui, "Camera", o.camera.is_some(), |ui| {
+            let mut has_cam = o.camera.is_some();
+            let mut toggled = false;
+            check_prop(ui, "Camera", &mut has_cam, "game camera", &mut toggled);
+            if toggled {
+                o.camera = has_cam.then(crate::world::CameraDesc::default);
+                changed = true;
+            }
+            if let Some(c) = &mut o.camera {
+                let is_winner = engine.shared.borrow().world.active_camera_handle() == Some(h);
+                let note = if is_winner { "active (in use)" } else if c.active { "waiting (lower priority)" } else { "disabled" };
+                check_prop(ui, "Active", &mut c.active, note, &mut changed);
+                prop(ui, "Priority", |ui| {
+                    let w = full_w(ui);
+                    let r = ui.add_sized([w, field_h()], egui::DragValue::new(&mut c.priority).speed(0.25));
+                    style::drag_lock(&r);
+                    changed |= r.changed();
+                });
+                slider_prop(ui, "FOV", &mut c.fov, 20.0..=120.0, &mut changed);
             }
         });
         if pk {

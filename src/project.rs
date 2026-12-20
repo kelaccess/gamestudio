@@ -1,7 +1,7 @@
 //! Project folder layout: `game.json` (settings), `scene.json` (the first scene, called "main"),
 //! `scenes/<name>.json` (more scenes), `main.lua`, `scripts/`, `assets/`.
 
-use crate::world::{BodyDesc, Env, LightDesc, PixelFx};
+use crate::world::{BodyDesc, CameraDesc, Env, LightDesc, PixelFx};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -43,6 +43,8 @@ pub struct SceneNode {
     pub parent: Option<String>,
     pub body: Option<BodyDesc>,
     pub light: Option<LightDesc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraDesc>,
 }
 
 impl Default for SceneNode {
@@ -64,6 +66,7 @@ impl Default for SceneNode {
             parent: None,
             body: None,
             light: None,
+            camera: None,
         }
     }
 }

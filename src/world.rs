@@ -55,6 +55,20 @@ impl Default for LightDesc {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CameraDesc {
+    pub active: bool,
+    pub priority: i32,
+    pub fov: f32,
+}
+
+impl Default for CameraDesc {
+    fn default() -> Self {
+        Self { active: true, priority: 0, fov: 60.0 }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Object {
     pub name: String,
@@ -75,6 +89,7 @@ pub struct Object {
     pub emissive: f32,
     pub tile: f32,
     pub light: Option<LightDesc>,
+    pub camera: Option<CameraDesc>,
     pub body: Option<BodyDesc>,
     pub rb: Option<RigidBodyHandle>,
     pub script: String,
@@ -105,6 +120,7 @@ impl Default for Object {
             emissive: 0.0,
             tile: 1.0,
             light: None,
+            camera: None,
             body: None,
             rb: None,
             script: String::new(),
@@ -280,6 +296,31 @@ impl Env {
 }
 
 impl World {
+    /// Highest-priority active camera node (tie-broken by most recently created handle).
+    pub fn active_camera_handle(&self) -> Option<Handle> {
+        self.iter()
+            .filter_map(|(h, o)| {
+                let c = o.camera.as_ref()?;
+                if c.active { Some(((c.priority, h.pack()), h)) } else { None }
+            })
+            .max_by_key(|(k, _)| *k)
+            .map(|(_, h)| h)
+    }
+
+    /// Copies the winning active camera node's transform and FOV onto `self.camera`.
+    pub fn apply_active_camera(&mut self) -> bool {
+        let Some(h) = self.active_camera_handle() else { return false };
+        let Some(fov) = self.get(h).and_then(|o| o.camera.as_ref()).map(|c| c.fov) else { return false };
+        let m = self.world_matrix(h);
+        let pos = m.w_axis.truncate();
+        let fwd = (-m.z_axis.truncate()).normalize_or(Vec3::NEG_Z);
+        self.camera.pos = pos;
+        self.camera.look_at(pos + fwd);
+        self.camera.fov = fov.clamp(10.0, 150.0);
+        self.camera.ortho = None;
+        true
+    }
+
     /// Applies a look preset (also sets pixel size, wobble, warp, dither and color levels).
     pub fn apply_look_preset(&mut self, id: &str) -> bool {
         let Some((l, pixel, jitter, affine, dither, levels)) = look_preset(id) else { return false };
@@ -452,6 +493,44 @@ impl World {
 
     pub fn children(&self, h: Handle) -> Vec<Handle> {
         self.iter().filter(|(_, o)| o.parent == Some(h)).map(|(c, _)| c).collect()
+    }
+
+    /// Reparents `child` under `new_parent` (or root when `None`), preserving its world transform
+    /// and rejecting cycles. Returns true if the parent changed.
+    pub fn set_parent(&mut self, child: Handle, new_parent: Option<Handle>) -> bool {
+        if !self.alive(child) {
+            return false;
+        }
+        if let Some(p) = new_parent {
+            if !self.alive(p) || p == child {
+                return false;
+            }
+            // Reject cycles (cannot parent under own descendant).
+            let mut cur = Some(p);
+            while let Some(a) = cur {
+                if a == child {
+                    return false;
+                }
+                cur = self.get(a).and_then(|o| o.parent);
+            }
+        }
+        if self.get(child).unwrap().parent == new_parent {
+            return false;
+        }
+        let world_m = self.world_matrix(child);
+        let local_m = match new_parent {
+            Some(p) => self.world_matrix(p).inverse() * world_m,
+            None => world_m,
+        };
+        let (scale, rot, pos) = local_m.to_scale_rotation_translation();
+        if let Some(o) = self.get_mut(child) {
+            o.parent = new_parent;
+            o.pos = pos;
+            o.rot = quat_to_euler(rot);
+            o.scale = scale;
+            o.dirty = true;
+        }
+        true
     }
 
     /// World matrix of an object (walks up the parent chain).

@@ -184,6 +184,7 @@ pub struct Editor {
     inspector_focus_req: bool,
     rename: Option<(Handle, String, bool)>,
     hier_filter: String,
+    hier_drag: Option<Handle>,
     hier_rows: Vec<Handle>,
     files: Vec<String>,
     files_time: Option<Instant>,
@@ -251,6 +252,7 @@ impl Editor {
             inspector_focus_req: false,
             rename: None,
             hier_filter: String::new(),
+            hier_drag: None,
             hier_rows: Vec::new(),
             files: Vec::new(),
             files_time: None,
@@ -671,6 +673,7 @@ impl Editor {
         let mut st = sh.borrow_mut();
         let base = match kind {
             "light" => "light",
+            "camera" => "camera",
             "empty" => "empty",
             "trigger" => "trigger",
             k => Path::new(k).file_stem().and_then(|s| s.to_str()).unwrap_or(k),
@@ -683,6 +686,11 @@ impl Editor {
                 o.scale = glam::Vec3::splat(0.25);
                 o.unlit = true;
                 o.color = [1.0, 0.85, 0.6, 1.0];
+            }
+            "camera" => {
+                o.camera = Some(Default::default());
+                o.visible = false;
+                o.tag = "camera".into();
             }
             "empty" => {}
             "trigger" => {
@@ -1022,6 +1030,7 @@ impl Editor {
             AddCapsule => self.add_object(engine, "capsule"),
             AddRamp => self.add_object(engine, "ramp"),
             AddLight => self.add_object(engine, "light"),
+            AddCamera => self.add_object(engine, "camera"),
             AddEmpty => self.add_object(engine, "empty"),
             AddTrigger => self.add_object(engine, "trigger"),
             AddPreset => self.palette.toggle("preset "),
@@ -1663,7 +1672,7 @@ impl Editor {
     /// Row of pixel-art buttons over the scene: add objects, frame, delete.
     fn toolbar(&mut self, ui: &mut egui::Ui, area: Rect) -> Option<Action> {
         use Action::*;
-        let items: [(Option<Action>, &[&str], &str); 15] = [
+        let items: [(Option<Action>, &[&str], &str); 16] = [
             (Some(AddCube), &TB_CUBE, "Add a cube (Shift+1)"),
             (Some(AddSphere), &TB_SPHERE, "Add a sphere (Shift+2)"),
             (Some(AddPlane), &TB_PLANE, "Add a flat plane (Shift+3)"),
@@ -1672,6 +1681,7 @@ impl Editor {
             (Some(AddCapsule), &TB_CAPSULE, "Add a capsule (Shift+6)"),
             (Some(AddRamp), &TB_RAMP, "Add a ramp (Shift+7)"),
             (Some(AddLight), &TB_LIGHT, "Add a point light (Shift+8)"),
+            (Some(AddCamera), &TB_CAMERA, "Add a camera (Shift+C)"),
             (Some(AddEmpty), &TB_EMPTY, "Add an empty object, handy as a parent or marker (Shift+9)"),
             (Some(AddTrigger), &TB_TRIGGER, "Add an invisible trigger zone that notices what walks into it (Shift+0)"),
             (Some(AddModel), &TB_MODEL, "Add a model from your project files (Shift+M)"),
@@ -1893,6 +1903,7 @@ const TB_CONE: [&str; 7] = ["...#...", "...#...", "..#.#..", "..#.#..", ".#...#.
 const TB_CAPSULE: [&str; 7] = ["..###..", ".#...#.", ".#...#.", ".#...#.", ".#...#.", ".#...#.", "..###.."];
 const TB_RAMP: [&str; 7] = [".......", "......#", ".....##", "....#.#", "...#..#", "..#...#", "#######"];
 const TB_LIGHT: [&str; 7] = ["...#...", ".#...#.", "..###..", "#.###.#", "..###..", ".#...#.", "...#..."];
+const TB_CAMERA: [&str; 7] = [".......", ".####.#", ".#..###", ".#..###", ".####.#", ".......", "......."];
 const TB_TRIGGER: [&str; 7] = ["#.#.#.#", ".......", "#.....#", "...#...", "#.....#", ".......", "#.#.#.#"];
 const TB_EMPTY: [&str; 7] = ["...#...", "...#...", ".......", "##...##", ".......", "...#...", "...#..."];
 const TB_MODEL: [&str; 7] = ["...#...", "...#...", ".#####.", "..###..", "#..#..#", "#.....#", "#######"];

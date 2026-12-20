@@ -95,6 +95,7 @@ pub fn node_to_object(n: &SceneNode) -> Object {
         emissive: n.emissive,
         tile: n.tile,
         light: n.light.clone(),
+        camera: n.camera.clone(),
         body: n.body.clone(),
         script: n.script.clone(),
         from_scene: true,
@@ -199,7 +200,9 @@ impl Engine {
         st.scene_request = None;
         st.scene_name = name;
         spawn_scene(st, &scene, physics);
-        if !physics {
+        if physics {
+            st.world.apply_active_camera();
+        } else {
             st.pending_scripts.clear();
         }
     }
@@ -268,6 +271,7 @@ impl Engine {
                 parent: o.parent.and_then(|p| st.world.get(p)).map(|p| p.name.clone()),
                 body: o.body.clone(),
                 light: o.light.clone(),
+                camera: o.camera.clone(),
             });
         }
         Scene { objects }
@@ -445,6 +449,7 @@ impl Engine {
                 if let (Ok(()), Some(name)) = (&r, req) {
                     r = self.switch_scene(&lua, &name);
                 }
+                self.shared.borrow_mut().world.apply_active_camera();
                 self.lua = Some(lua);
                 if let Err(e) = r {
                     self.fail(e);

@@ -218,6 +218,9 @@ fn obj_index(lua: &Lua, h: Handle, key: Value) -> LResult<Value> {
                     None => Some(Value::Nil),
                 },
                 "sensor" => Some(Value::Boolean(o.body.as_ref().is_some_and(|b| b.sensor))),
+                "cameraPriority" | "camera_priority" => o.camera.as_ref().map(|c| Value::Integer(c.priority as i64)),
+                "cameraActive" | "camera_active" => Some(Value::Boolean(o.camera.as_ref().is_some_and(|c| c.active))),
+                "cameraFov" | "camera_fov" => o.camera.as_ref().map(|c| Value::Number(c.fov as f64)),
                 "parent" => match o.parent {
                     Some(p) if st.world.alive(p) => Some(Value::UserData(lua.create_userdata(LObj(p))?)),
                     _ => Some(Value::Nil),
@@ -308,6 +311,18 @@ fn obj_newindex(lua: &Lua, h: Handle, key: Value, val: Value) -> LResult<()> {
                     }
                     "visible" => o.visible = val.as_boolean().unwrap_or(!val.is_nil()),
                     "keep" => o.keep = val.as_boolean().unwrap_or(!val.is_nil()),
+                    "cameraPriority" | "camera_priority" => {
+                        let p = n.ok_or_else(|| err("cameraPriority must be a number"))? as i32;
+                        o.camera.get_or_insert_with(crate::world::CameraDesc::default).priority = p;
+                    }
+                    "cameraActive" | "camera_active" => {
+                        let a = val.as_boolean().unwrap_or(!val.is_nil());
+                        o.camera.get_or_insert_with(crate::world::CameraDesc::default).active = a;
+                    }
+                    "cameraFov" | "camera_fov" => {
+                        let f = n.ok_or_else(|| err("cameraFov must be a number"))?.clamp(10.0, 150.0);
+                        o.camera.get_or_insert_with(crate::world::CameraDesc::default).fov = f;
+                    }
                     "unlit" => o.unlit = val.as_boolean().unwrap_or(!val.is_nil()),
                     "name" => o.name = val.as_str().map(|s| s.to_string()).unwrap_or_default(),
                     "tag" => o.tag = val.as_str().map(|s| s.to_string()).unwrap_or_default(),
@@ -566,6 +581,28 @@ impl UserData for LObj {
                 Ok(Value::Table(t))
             });
         }
+        m.add_method("camera", |lua, this, (priority, fov, active): (Value, Option<f32>, Option<bool>)| {
+            let s = sh(lua);
+            let mut st = s.borrow_mut();
+            if let Some(o) = st.world.get_mut(this.0) {
+                if matches!(priority, Value::Boolean(false)) {
+                    o.camera = None;
+                } else {
+                    let mut c = o.camera.clone().unwrap_or_default();
+                    if let Some(p) = numf(&priority) {
+                        c.priority = p as i32;
+                    }
+                    if let Some(f) = fov {
+                        c.fov = f.clamp(10.0, 150.0);
+                    }
+                    if let Some(a) = active {
+                        c.active = a;
+                    }
+                    o.camera = Some(c);
+                }
+            }
+            Ok(())
+        });
         m.add_method("light", |lua, this, (color, range, intensity): (Value, Option<f32>, Option<f32>)| {
             let s = sh(lua);
             let mut st = s.borrow_mut();
@@ -781,6 +818,11 @@ fn spawn_from(lua: &Lua, kind: &str, opts: Option<&Table>) -> LResult<Handle> {
         "light" => {
             o.light = Some(LightDesc::default());
             o.name = "light".into();
+        }
+        "camera" => {
+            o.camera = Some(crate::world::CameraDesc::default());
+            o.visible = false;
+            o.name = "camera".into();
         }
         _ => o.mesh_src = kind.to_string(),
     }
@@ -1176,6 +1218,17 @@ pub fn register(lua: &Lua) -> LResult<()> {
             c.pos = c.pos.lerp(want, 1.0 - smooth);
             c.look_at(target + Vec3::Y * 0.5);
             Ok(())
+        })?,
+    )?;
+    cam.set(
+        "active",
+        lua.create_function(|lua, ()| {
+            let s = sh(lua);
+            let st = s.borrow();
+            match st.world.active_camera_handle() {
+                Some(h) => Ok(Value::UserData(lua.create_userdata(LObj(h))?)),
+                None => Ok(Value::Nil),
+            }
         })?,
     )?;
     g.set("cam", cam)?;

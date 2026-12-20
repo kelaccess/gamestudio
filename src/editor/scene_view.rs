@@ -249,21 +249,55 @@ impl SceneView {
             }
         }
 
-        // ---- invisible objects and trigger zones: wireframe boxes (only while editing)
+        // ---- invisible objects, trigger zones, and cameras (only while editing)
         let painter = ui.painter_at(rect);
         if v.engine.state == RunState::Editing {
             let st = v.engine.shared.borrow();
             let mats = st.world.world_matrices();
+            let active_cam = st.world.active_camera_handle();
             for (h, o) in st.world.iter() {
+                let Some(m) = mats[h.idx as usize] else { continue };
+                let sel = *v.selected == Some(h);
+                if let Some(cam) = &o.camera {
+                    let is_active = active_cam == Some(h);
+                    let col = if sel || is_active {
+                        Color32::from_rgb(86, 214, 255)
+                    } else if cam.active {
+                        Color32::from_rgb(130, 175, 210)
+                    } else {
+                        Color32::from_rgb(110, 115, 130)
+                    };
+                    let w: f32 = if sel { 2.0 } else { 1.2 };
+                    let o_pt = m.transform_point3(Vec3::ZERO);
+                    let hh = (cam.fov.clamp(20.0, 120.0).to_radians() * 0.5).tan() * 0.7;
+                    let hw = hh * 1.4;
+                    let d = -1.1;
+                    let c = [
+                        m.transform_point3(Vec3::new(-hw, -hh, d)),
+                        m.transform_point3(Vec3::new(hw, -hh, d)),
+                        m.transform_point3(Vec3::new(hw, hh, d)),
+                        m.transform_point3(Vec3::new(-hw, hh, d)),
+                    ];
+                    if let Some(op) = project(vp, rect, o_pt) {
+                        for pt in c {
+                            if let Some(cp) = project(vp, rect, pt) {
+                                painter.line_segment([op, cp], Stroke::new(w, col));
+                            }
+                        }
+                    }
+                    for (i, j) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+                        if let (Some(p), Some(q)) = (project(vp, rect, c[i]), project(vp, rect, c[j])) {
+                            painter.line_segment([p, q], Stroke::new(w, col));
+                        }
+                    }
+                }
                 let sensor = o.body.as_ref().is_some_and(|b| b.sensor);
                 if o.visible && !sensor {
                     continue;
                 }
                 let Some(md) = o.mesh.and_then(|id| st.assets.meshes.get(id)) else { continue };
-                let Some(m) = mats[h.idx as usize] else { continue };
                 let (a, b) = (md.min, md.max);
                 let corner = |i: usize| m.transform_point3(Vec3::new(if i & 1 == 0 { a.x } else { b.x }, if i & 2 == 0 { a.y } else { b.y }, if i & 4 == 0 { a.z } else { b.z }));
-                let sel = *v.selected == Some(h);
                 let col = if sensor { Color32::from_rgb(255, 204, 51) } else { Color32::from_rgb(160, 170, 190) };
                 let col = if sel { col } else { col.gamma_multiply(0.7) };
                 let w: f32 = if sel { 2.0 } else { 1.0 };
