@@ -805,6 +805,13 @@ impl Editor {
                 return;
             }
         }
+        if label.starts_with("modeler knife") {
+            if !(self.focus == Panel::Modeler || self.center_modeler) {
+                self.run(Action::Modeler, ctx, engine);
+            }
+            self.modeler.knife_test_action(label);
+            return;
+        }
         if label == "clean" {
             self.prefs.pico = false;
             return;
@@ -1522,6 +1529,9 @@ impl Editor {
     fn top_bar(&mut self, ctx: &egui::Context, engine: &mut Engine) {
         let editing = engine.state == RunState::Editing;
         let modeler_active = self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler);
+        if !modeler_active {
+            self.modeler.cancel_knife();
+        }
         let synth_active = (pico() && Screen::of(self.focus) == Screen::Synth) || (!pico() && self.center_synth);
         let flags = (
             editing,

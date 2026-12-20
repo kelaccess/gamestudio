@@ -7,7 +7,9 @@ use glam::{vec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
+mod knife;
 mod paint;
+use knife::KnifeState;
 use paint::{FaceTile, PaintState, PaintTool};
 
 const MAX_UNDO: usize = 32;
@@ -1577,6 +1579,7 @@ pub struct Modeler {
     gizmo_drag: Option<GizmoDrag>,
     gizmo_start_verts: Vec<(usize, Vec3)>,
     hovered_gizmo_axis: Option<usize>,
+    knife: Option<KnifeState>,
     tex: Option<egui::TextureHandle>,
 }
 
@@ -1625,6 +1628,7 @@ impl Default for Modeler {
             gizmo_drag: None,
             gizmo_start_verts: Vec::new(),
             hovered_gizmo_axis: None,
+            knife: None,
             tex: None,
         }
     }
@@ -1684,6 +1688,7 @@ impl Modeler {
             self.cancel_bevel();
             return;
         }
+        self.knife = None;
         if let Some(prev) = self.undo.pop() {
             if self.redo_stack.len() >= MAX_UNDO {
                 self.redo_stack.remove(0);
@@ -1700,6 +1705,7 @@ impl Modeler {
         if self.bevel.is_some() {
             return;
         }
+        self.knife = None;
         if let Some(next) = self.redo_stack.pop() {
             if self.undo.len() >= MAX_UNDO {
                 self.undo.remove(0);
@@ -1968,7 +1974,7 @@ impl Modeler {
 
     /// Ctrl+B: starts the interactive bevel (mouse sets the width, click/Enter confirms, RMB/Esc cancels).
     pub fn begin_bevel(&mut self) {
-        if self.bevel.is_some() {
+        if self.bevel.is_some() || self.knife.is_some() {
             return;
         }
         let Some((face_mode, faces, verts)) = self.bevel_inputs() else {
@@ -2101,6 +2107,8 @@ impl Modeler {
             self.sel_face = Some(4);
         } else if which == "paint" {
             self.debug_paint_scene();
+        } else if which == "paint knife" {
+            self.debug_paint_knife_scene();
         } else {
             self.mesh = EditMesh::sphere(16, 10);
             self.mode = EditMode::Face;
@@ -2374,6 +2382,9 @@ impl Modeler {
         if ui.ctx().wants_keyboard_input() {
             return;
         }
+        if self.knife_hotkeys(ui) {
+            return;
+        }
         if self.bevel.is_some() {
             let (enter, esc) =
                 ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
@@ -2509,7 +2520,7 @@ impl Modeler {
         if do_clear_sel {
             self.clear_selection();
         }
-        if do_toggle_paint {
+        if do_toggle_paint && self.knife.is_none() {
             self.select_tool = match self.select_tool {
                 SelectTool::Box => SelectTool::Paint,
                 SelectTool::Paint => SelectTool::Box,
@@ -2545,6 +2556,7 @@ impl Modeler {
             self.set_paint_tool(t);
         }
         if let Some(m) = set_mode {
+            self.cancel_knife();
             self.mode = m;
             self.gizmo_drag = None;
             self.select_drag = None;
@@ -2558,7 +2570,7 @@ impl Modeler {
                 EditMode::Paint => "mode: Paint (B brush, F fill face, G fill part, V pick)".into(),
             };
         }
-        if do_extrude && self.mode != EditMode::Paint {
+        if do_extrude && self.mode != EditMode::Paint && self.knife.is_none() {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -2575,7 +2587,7 @@ impl Modeler {
                 self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
             }
         }
-        if do_inset && self.mode != EditMode::Paint {
+        if do_inset && self.mode != EditMode::Paint && self.knife.is_none() {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -2601,13 +2613,13 @@ impl Modeler {
             self.target += (fwd_xz * move_fwd + right * move_right) * (dt * speed);
             ui.ctx().request_repaint();
         }
-        if do_delete {
+        if do_delete && self.knife.is_none() {
             self.delete_selected();
         }
     }
 
     pub fn delete_selected(&mut self) {
-        if self.bevel.is_some() {
+        if self.bevel.is_some() || self.knife.is_some() {
             return;
         }
         if self.sel_all {
@@ -2667,7 +2679,7 @@ impl Modeler {
     }
 
     pub fn duplicate_selected(&mut self) {
-        if self.bevel.is_some() {
+        if self.bevel.is_some() || self.knife.is_some() {
             return;
         }
         let fi = self.sel_face.filter(|&f| f < self.mesh.faces.len()).or_else(|| {
@@ -2849,11 +2861,13 @@ impl Modeler {
         );
         let hint = if self.bevel.is_some() {
             bevel_hint.as_str()
+        } else if self.knife.is_some() {
+            self.knife_hint().unwrap_or("")
         } else {
             match self.mode {
                 EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
                 EditMode::Paint => self.paint_hint(),
-                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-5 Mode",
+                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | K Knife | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-5 Mode",
             }
         };
         let hint_col = with_alpha(TEXT(), 175);
@@ -2904,6 +2918,7 @@ impl Modeler {
                             (EditMode::Paint, "Paint (5)", "Paint face colors and textures (brush, fill, eyedropper)"),
                         ] {
                             if tb_btn(ui, label, self.mode == mode, hint) {
+                                self.cancel_knife();
                                 self.mode = mode;
                                 self.gizmo_drag = None;
                                 self.select_drag = None;
@@ -2920,6 +2935,21 @@ impl Modeler {
                             if tb_btn(ui, "Paint (C)", self.select_tool == SelectTool::Paint, "Circle/paint brush select (C, Esc to exit)") {
                                 self.select_tool = SelectTool::Paint;
                             }
+                        }
+                        if matches!(self.mode, EditMode::Face | EditMode::Vertex)
+                            && tb_btn(
+                                ui,
+                                "Knife (K)",
+                                self.knife.is_some(),
+                                "Knife: click to add cut points on the mesh, Enter confirm, Esc cancel, Backspace undo point (K)",
+                            )
+                        {
+                            self.toggle_knife();
+                            ui.memory_mut(|m| {
+                                if let Some(id) = m.focused() {
+                                    m.surrender_focus(id);
+                                }
+                            });
                         }
 
                         ui.separator();
@@ -3762,6 +3792,11 @@ impl Modeler {
             return;
         }
 
+        if self.knife.is_some() {
+            self.knife_input(ui, rect, resp, &basis);
+            return;
+        }
+
         // L: select everything linked to the element under the cursor (Shift adds).
         if matches!(self.mode, EditMode::Face | EditMode::Vertex)
             && resp.hovered()
@@ -4459,6 +4494,8 @@ impl Modeler {
             painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(stroke_w, col), StrokeKind::Inside);
         }
 
+        self.draw_knife_overlay(&painter, rect, &basis);
+
         // Live sculpt / paint-select brush ring.
         if let Some(hp) = self.last_hover_pos {
             if self.mode == EditMode::Sculpt {
@@ -4486,7 +4523,7 @@ impl Modeler {
         }
 
         // Draw 3D axis move gizmo at selection center.
-        if let Some(origin) = self.selection_center() {
+        if let Some(origin) = self.selection_center().filter(|_| self.knife.is_none()) {
             if let Some((po, _)) = self.project(origin, rect, &basis) {
                 let len = self.gizmo_length();
                 let active_axis = self.gizmo_drag.map(|d| d.axis).or(self.hovered_gizmo_axis);
