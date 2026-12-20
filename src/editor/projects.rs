@@ -231,11 +231,13 @@ impl ProjectsView {
                 });
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Projects folder").color(DIM()));
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.dir_text).id(egui::Id::new("proj_dir")).desired_width(big(320.0, 420.0)));
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.dir_text).id(egui::Id::new("proj_dir")).desired_width(big(320.0, 400.0)));
                     if r.lost_focus() && self.dir_text != projects_dir {
                         self.scanned = None; // the caller stores the new folder in the prefs
                     }
-                    ui.label(egui::RichText::new("every project in it is listed. Arrows + Enter open, Esc closes").color(DIM()).size(sz(12.0)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new("Arrows + Enter open, Esc closes").color(DIM()).size(sz(11.0)));
+                    });
                 });
                 ui.add_space(gap / 2.0);
                 if n == 0 {
@@ -308,17 +310,53 @@ impl ProjectsView {
             }
         }
         let tx = rect.left() + pad + 2.0;
+        let max_x = rect.right() - pad - 2.0;
         let y1 = thumb.bottom() + big(6.0, 8.0);
-        let name = if is_current { format!("{}  (open)", c.name) } else { c.name.clone() };
-        p.text(egui::pos2(tx, y1), Align2::LEFT_TOP, name, ui_font(14.5), TEXT());
+        let badge = if is_current { "open" } else { c.source.label() };
+        let badge_color = if is_current {
+            ACCENT()
+        } else if c.source == Source::Example {
+            CYAN()
+        } else {
+            DIM()
+        };
+        let badge_galley = p.layout_no_wrap(badge.to_string(), mono_font(11.0), badge_color);
+        let badge_w = badge_galley.size().x;
+        let name_max_w = (max_x - tx - badge_w - 8.0).max(20.0);
+        let name_font = ui_font(14.0);
+        let name = fit_text(p, &c.name, &name_font, name_max_w);
+        p.text(egui::pos2(tx, y1), Align2::LEFT_TOP, name, name_font, TEXT());
+        p.galley(egui::pos2(max_x - badge_w, y1 + big(2.0, 3.0)), badge_galley, badge_color);
         let when = c.when.map(age).unwrap_or_default();
-        p.text(egui::pos2(rect.right() - pad - 2.0, y1 + big(2.0, 3.0)), Align2::RIGHT_TOP, c.source.label(), mono_font(11.0), if c.source == Source::Example { CYAN() } else { DIM() });
         let folder = c.path.display().to_string();
         let home = std::env::var("HOME").unwrap_or_default();
         let folder = if !home.is_empty() && folder.starts_with(&home) { format!("~{}", &folder[home.len()..]) } else { folder };
-        let line2 = if when.is_empty() { folder } else { format!("{when}  {folder}") };
-        let max_chars = ((rect.width() - 2.0 * pad) / big(6.6, 9.0)) as usize;
-        let line2: String = if line2.chars().count() > max_chars { line2.chars().take(max_chars.saturating_sub(3)).collect::<String>() + "..." } else { line2 };
-        p.text(egui::pos2(tx, y1 + big(20.0, 26.0)), Align2::LEFT_TOP, line2, mono_font(11.0), DIM());
+        let line2_raw = if when.is_empty() { folder } else { format!("{when}  {folder}") };
+        let line2_font = mono_font(11.0);
+        let line2 = fit_text(p, &line2_raw, &line2_font, (max_x - tx).max(20.0));
+        p.text(egui::pos2(tx, y1 + big(20.0, 26.0)), Align2::LEFT_TOP, line2, line2_font, DIM());
+    }
+}
+
+fn fit_text(p: &egui::Painter, text: &str, font: &egui::FontId, max_w: f32) -> String {
+    if p.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x <= max_w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let s: String = chars[..mid].iter().collect::<String>() + "...";
+        if p.layout_no_wrap(s, font.clone(), Color32::WHITE).size().x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        "...".to_string()
+    } else {
+        chars[..lo].iter().collect::<String>() + "..."
     }
 }
