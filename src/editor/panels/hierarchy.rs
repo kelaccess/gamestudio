@@ -194,8 +194,8 @@ impl Editor {
                     }
                 } else {
                     let col = if *from_scene { TEXT() } else { DIM() };
-                    p.text(egui::pos2(x, rect.center().y), Align2::LEFT_CENTER, name, ui_font(14.5), col);
-                    p.text(rect.right_center() - egui::vec2(6.0, 0.0), Align2::RIGHT_CENTER, tags, ui_font(12.5), DIM());
+                    p.text(egui::pos2(x, rect.center().y), Align2::LEFT_CENTER, name, ui_font(), col);
+                    p.text(rect.right_center() - egui::vec2(6.0, 0.0), Align2::RIGHT_CENTER, tags, ui_font(), DIM());
                 }
                 style::help_if(resp.hovered(), "Click to select. Right-click for menu. Drag onto another object to parent it. Double-click or F2 renames");
                 if !renaming && resp.drag_started() {
@@ -253,14 +253,14 @@ impl Editor {
             let p = ui.painter();
             p.rect_filled(root_rect, 0.0, if over_root { ACCENT_DIM() } else { PANEL_HI() });
             p.rect_stroke(root_rect, 0.0, Stroke::new(if over_root { 2.0_f32 } else { 1.0_f32 }, if over_root { ACCENT() } else { BORDER() }), egui::StrokeKind::Inside);
-            p.text(root_rect.center(), Align2::CENTER_CENTER, "Drop here to make root (unparent)", ui_font(12.5), if over_root { TEXT() } else { DIM() });
+            p.text(root_rect.center(), Align2::CENTER_CENTER, "Drop here to make root (unparent)", ui_font(), if over_root { TEXT() } else { DIM() });
             if over_root {
                 drop_target = Some(None);
             }
             if let Some(pp) = pointer_pos {
                 let dname = infos.get(&dragged).map(|i| i.0.as_str()).unwrap_or("object");
                 let tp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("hier_drag_ghost")));
-                let galley = tp.layout_no_wrap(dname.to_string(), ui_font(13.0), TEXT());
+                let galley = tp.layout_no_wrap(dname.to_string(), ui_font(), TEXT());
                 let grect = Rect::from_min_size(pp + egui::vec2(14.0, 6.0), galley.size() + egui::vec2(12.0, 6.0));
                 tp.rect_filled(grect, 0.0, PANEL());
                 tp.rect_stroke(grect, 0.0, Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);

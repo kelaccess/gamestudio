@@ -84,7 +84,7 @@ fn poly_counter_overlay(ui: &egui::Ui, rect: Rect, engine: &Engine) {
     }
     let text = format!("Scene  {} tris  {} verts  {} objects", group(tris), group(verts), group(objs));
     let painter = ui.painter_at(rect);
-    let g = painter.layout_no_wrap(text, ui_font(14.0), TEXT());
+    let g = painter.layout_no_wrap(text, ui_font(), TEXT());
     let r = Rect::from_min_size(egui::pos2(rect.left() + 10.0, rect.bottom() - 10.0 - g.size().y - 8.0), g.size() + egui::vec2(16.0, 8.0));
     painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(24, 30, 42, 170));
     painter.galley(r.center() - g.size() / 2.0, g, TEXT());
@@ -262,7 +262,7 @@ impl SceneView {
                 ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
             }
             if let Some(label) = label {
-                let g = ui.painter().layout_no_wrap(label.into(), ui_font(14.0), TEXT());
+                let g = ui.painter().layout_no_wrap(label.into(), ui_font(), TEXT());
                 let r = Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 30.0), g.size() + egui::vec2(24.0, 12.0));
                 ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(30, 33, 39, 220));
                 ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT());
@@ -670,7 +670,7 @@ impl SceneView {
 
         if let (Some(h), Some(os)) = (*v.selected, origin_screen) {
             if let Some(o) = v.engine.shared.borrow().world.get(h) {
-                painter.text(os + egui::vec2(10.0, -12.0), Align2::LEFT_BOTTOM, &o.name, ui_font(13.0), Color32::WHITE);
+                painter.text(os + egui::vec2(10.0, -12.0), Align2::LEFT_BOTTOM, &o.name, ui_font(), Color32::WHITE);
             }
         }
 
@@ -680,7 +680,7 @@ impl SceneView {
 
         if let Some(name) = looking_name {
             let text = format!("LOOKING THROUGH: {name} (Esc to exit)");
-            let g = painter.layout_no_wrap(text, ui_font(13.0), TEXT());
+            let g = painter.layout_no_wrap(text, ui_font(), TEXT());
             let r = Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 20.0), g.size() + egui::vec2(24.0, 10.0));
             painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(24, 30, 42, 225));
             painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);

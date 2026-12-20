@@ -1086,7 +1086,7 @@ fn small_btn(ui: &mut egui::Ui, label: &str, help: &str, active: bool, enabled: 
     } else {
         TEXT()
     };
-    let b = egui::Button::new(egui::RichText::new(label).font(ui_font(14.0)).color(col))
+    let b = egui::Button::new(egui::RichText::new(label).font(ui_font()).color(col))
         .fill(if active { ACCENT() } else { PANEL_HI() })
         .min_size(Vec2::new(width, 26.0));
     tip(ui.add_enabled(enabled, b), help).clicked()
@@ -1316,7 +1316,7 @@ impl Modeler {
             }
             ui.label(
                 egui::RichText::new(format!("#{:02x}{:02x}{:02x}", self.paint.color.r(), self.paint.color.g(), self.paint.color.b()))
-                    .font(mono_font(14.0))
+                    .font(mono_font())
                     .color(TEXT()),
             );
         });
@@ -1334,7 +1334,7 @@ impl Modeler {
             });
         }
         ui.add_space(2.0);
-        ui.label(egui::RichText::new("Recent").font(ui_font(14.0)).color(DIM()));
+        ui.label(egui::RichText::new("Recent").font(ui_font()).color(DIM()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(3.0);
             for i in 0..MAX_RECENT {
@@ -1359,11 +1359,15 @@ impl Modeler {
             (PaintTool::FillPart, "Fill Part (G)", "Click to fill every face connected to the clicked face"),
             (PaintTool::Pick, "Pick (V)", "Click a face to pick its color (also Alt+Click with any tool)"),
         ];
-        for pair in tools.chunks(2) {
+        // Two buttons per row when the labels fit, otherwise one (the retro font is wider).
+        let pad = ui.spacing().button_padding.x * 2.0;
+        let widest = tools.iter().map(|t| ui.fonts(|f| f.layout_no_wrap(t.1.to_string(), ui_font(), TEXT()).size().x) + pad).fold(0.0_f32, f32::max);
+        let (per_row, btn_w) = if widest <= half_w { (2, half_w) } else { (1, ui.available_width()) };
+        for pair in tools.chunks(per_row) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for &(tool, label, help) in pair {
-                    if small_btn(ui, label, help, self.paint.tool == tool, true, half_w) {
+                    if small_btn(ui, label, help, self.paint.tool == tool, true, btn_w) {
                         self.set_paint_tool(tool);
                     }
                 }
@@ -1374,10 +1378,10 @@ impl Modeler {
         ui.add(egui::Slider::new(&mut self.paint.radius, 0.02..=2.0).logarithmic(true).text("Radius"));
         ui.add(egui::Slider::new(&mut self.paint.opacity, 0.05..=1.0).text("Opacity"));
         ui.checkbox(&mut self.paint.soft, "Soft edge");
-        ui.label(egui::RichText::new("[ / ]: radius | Sym X/Y/Z mirror strokes").font(ui_font(14.0)).color(DIM()));
+        ui.label(egui::RichText::new("[ / ]: radius | Sym X/Y/Z mirror strokes").font(ui_font()).color(DIM()));
         ui.add_space(4.0);
 
-        ui.label(egui::RichText::new("Tile resolution (texels per face)").font(ui_font(14.0)).color(DIM()));
+        ui.label(egui::RichText::new("Tile resolution (texels per face)").font(ui_font()).color(DIM()));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let w = ((full_w - 12.0) / 3.0).max(40.0);
@@ -1409,7 +1413,7 @@ impl Modeler {
         }
         ui.add_space(6.0);
 
-        ui.label(egui::RichText::new("Texture").font(ui_font(14.0)).color(DIM()));
+        ui.label(egui::RichText::new("Texture").font(ui_font()).color(DIM()));
         let current = self.paint.tex_choice.clone();
         egui::ComboBox::from_id_salt("modeler_paint_texture")
             .selected_text(current)
@@ -1435,7 +1439,7 @@ impl Modeler {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new("Paint is saved as <name>.png + .mtl next to the OBJ")
-                .font(ui_font(14.0))
+                .font(ui_font())
                 .color(DIM()),
         );
     }

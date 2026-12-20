@@ -192,7 +192,7 @@ impl Editor {
         }
         if !o.from_scene {
             ui.add_space(6.0);
-            ui.label(RichText::new("Spawned by Lua while playing, so it isn't saved with the scene.").color(DIM()).size(sz(13.0)));
+            ui.label(RichText::new("Spawned by Lua while playing, so it isn't saved with the scene.").color(DIM()));
         }
         if let Some(s) = open_script {
             let ctx = ui.ctx().clone();
@@ -243,7 +243,7 @@ impl Editor {
         let mut changed = false;
         let mut cfg_changed = false;
         let first = std::mem::take(&mut self.inspector_focus_req);
-        ui.add(egui::Label::new(RichText::new("Nothing selected. These are the project settings.").color(DIM()).size(sz(13.0))).wrap());
+        ui.add(egui::Label::new(RichText::new("Nothing selected. These are the project settings.").color(DIM())).wrap());
         let pk = style::pico();
         section(ui, "Project", true, |ui| {
             let r = text_prop(ui, "Name", &mut engine.config.name, "");

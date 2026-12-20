@@ -146,7 +146,6 @@ impl Editor {
             }
             let lines = [
                 (format!("gamestudio {}", env!("CARGO_PKG_VERSION")), 0xc2c3c7u32),
-                ("a tiny 3d engine with lua".to_string(), 0x83769c),
                 (String::new(), 0),
                 (format!("project: {}", engine.config.name), 0xfff1e8),
             ];
@@ -156,7 +155,7 @@ impl Editor {
                 }
             }
             if t > 1.5 && (t * 2.5) as u32 % 2 == 0 {
-                p.text(o + egui::vec2(0.0, 84.0 + 5.0 * 35.0), egui::Align2::LEFT_TOP, "press any key", style::pixel_font(28.0), style::rgb(0xff77a8));
+                p.text(o + egui::vec2(0.0, 84.0 + 4.0 * 35.0), egui::Align2::LEFT_TOP, "press any key", style::pixel_font(28.0), style::rgb(0xff77a8));
             }
         });
     }
@@ -474,7 +473,7 @@ impl Editor {
                 let name = Path::new(&t.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 entries.push((name, t.dirty(), 2));
             }
-            let font = ui_font(14.5);
+            let font = ui_font();
             let mut x = strip.left();
             let mut switch: Option<u8> = None;
             let mut switch_code: Option<usize> = None;
@@ -632,7 +631,7 @@ impl Editor {
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
                 ui.add_space(60.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("No script open").color(DIM()).size(sz(16.0)));
+                    ui.label(egui::RichText::new("No script open").color(DIM()));
                     ui.add_space(8.0);
                     ui.label(egui::RichText::new("Pick a .lua file on the left, or make one with File > New script").color(DIM()));
                 });
@@ -843,7 +842,7 @@ impl Editor {
                     self.focus = Panel::Modeler;
                     self.game_focus = false;
                 }
-                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(330.0).width_range(240.0..=540.0).frame(side), |ui| {
+                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(400.0).width_range(240.0..=540.0).frame(side), |ui| {
                     self.modeler.right_panel(ui);
                 });
                 if clicked(right.response.rect) {
@@ -875,7 +874,7 @@ impl Editor {
                 return;
             }
             Screen::Console => {
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(12))).show(ctx, |ui| {
+                egui::CentralPanel::default().frame(side.fill(BG())).show(ctx, |ui| {
                     self.console_ui(ui, engine);
                 });
                 self.viewport = None;

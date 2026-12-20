@@ -1,7 +1,7 @@
 //! Ctrl+P command palette: fuzzy search over every action, file, object, model and example.
 
 use super::style::*;
-use egui::{Align2, Key, Rect, Sense, Stroke};
+use egui::{Align2, Key, Rect, Sense};
 
 #[derive(Clone, Debug)]
 pub enum Item {
@@ -138,9 +138,7 @@ impl CommandPalette {
         let width = (screen.width() * 0.5).clamp(420.0, 720.0);
         let pos = egui::pos2(screen.center().x - width / 2.0, screen.top() + 60.0);
         egui::Area::new(egui::Id::new("command_palette")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(PANEL_HI())
-                .stroke(Stroke::new(1.0_f32, ACCENT()))
+            popup_frame(ctx, ACCENT())
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ui.set_width(width);
@@ -151,7 +149,7 @@ impl CommandPalette {
                             .id(id)
                             .hint_text(egui::RichText::new("type a command, file, object or model...  (Esc closes)").color(DIM()))
                             .desired_width(f32::INFINITY)
-                            .font(ui_font(16.0)),
+                            .font(ui_font()),
                     );
                     if self.just_opened {
                         r.request_focus();
@@ -171,15 +169,15 @@ impl CommandPalette {
                                 p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, ACCENT());
                                 resp.scroll_to_me(None);
                             }
-                            let label = p.layout_no_wrap(e.label.clone(), ui_font(14.0), TEXT());
+                            let label = p.layout_no_wrap(e.label.clone(), ui_font(), TEXT());
                             let room = rect.width() - label.size().x - 10.0 - 8.0 - 24.0;
                             p.galley(rect.left_center() + egui::vec2(10.0, -label.size().y / 2.0), label, TEXT());
                             // the detail gets only the space beside the label (long ones end in "...")
-                            let detail = fit_text(p, &e.detail, mono_font(11.5), room);
+                            let detail = fit_text(p, &e.detail, mono_font(), room);
                             if detail.len() < e.detail.len() && i == self.sel {
                                 selected_detail = Some(e.detail.clone());
                             }
-                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, detail, mono_font(11.5), DIM());
+                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, detail, mono_font(), DIM());
                             if resp.clicked() {
                                 chosen = Some(e.item.clone());
                                 self.open = false;
@@ -192,7 +190,7 @@ impl CommandPalette {
                     // full text of a shortened description (e.g. what a preset script does)
                     if let Some(d) = selected_detail {
                         ui.add_space(2.0);
-                        ui.add(egui::Label::new(egui::RichText::new(d).color(TEXT()).font(mono_font(12.5))).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(d).color(TEXT()).font(mono_font())).wrap());
                     }
                 });
         });

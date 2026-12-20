@@ -29,7 +29,7 @@ impl Editor {
                     };
                     let first = text.lines().next().unwrap_or("");
                     let loc = (*lvl != Level::Info).then(|| crate::script::error_location(text)).flatten();
-                    let r = ui.add(egui::Label::new(RichText::new(first).monospace().size(sz(13.0)).color(col)).sense(Sense::click()).truncate());
+                    let r = ui.add(egui::Label::new(RichText::new(first).monospace().color(col)).sense(Sense::click()).truncate());
                     if let Some(l) = loc {
                         if r.clicked() {
                             goto = Some(l);
@@ -47,7 +47,7 @@ impl Editor {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.console_input)
                     .id(id)
-                    .font(mono_font(13.0))
+                    .font(mono_font())
                     .desired_width(ui.available_width() - big(70.0, 110.0))
                     .hint_text(egui::RichText::new(if engine.is_running() { "Run Lua in the game, e.g. player:pos(0, 5, 0)" } else { "Lua commands run while the game is playing" }).color(DIM())),
             );
@@ -120,7 +120,7 @@ impl Editor {
                     RunState::Paused => ("Paused", sc.st_pause),
                     RunState::Error => (if pk { "Error" } else { "Script error" }, sc.st_err),
                 };
-                let g = ui.painter().layout_no_wrap(txt.into(), ui_font(13.5), TEXT());
+                let g = ui.painter().layout_no_wrap(txt.into(), ui_font(), TEXT());
                 let (r, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), Sense::hover());
                 ui.painter().rect_filled(r, 0.0, col);
                 ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT());
@@ -134,7 +134,7 @@ impl Editor {
                     let (l, c) = self.code.line_col;
                     right.push(if pk { format!("line {l}:{c}") } else { format!("Ln {l}, Col {c}") });
                 }
-                let right_w: f32 = right.iter().map(|t| ui.painter().layout_no_wrap(t.clone(), ui_font(13.0), dim).size().x + 18.0).sum::<f32>() + 8.0;
+                let right_w: f32 = right.iter().map(|t| ui.painter().layout_no_wrap(t.clone(), ui_font(), dim).size().x + 18.0).sum::<f32>() + 8.0;
                 let mid_w = (ui.available_width() - right_w).max(40.0);
                 let (mid, _) = ui.allocate_exact_size(egui::vec2(mid_w, h), Sense::hover());
                 let dirty = engine.scene_dirty || self.code.any_dirty();
@@ -152,7 +152,7 @@ impl Editor {
                     (format!("{}{}", engine.config.name, if dirty { "  (unsaved changes)" } else { "" }), fg)
                 };
                 let msg = if pk && dirty && style::help_text().is_empty() { format!("* {msg}") } else { msg };
-                let font = ui_font(13.5);
+                let font = ui_font();
                 let mut g = ui.painter().layout_no_wrap(msg.clone(), font.clone(), mcol);
                 if g.size().x > mid.width() {
                     let keep = ((msg.chars().count() as f32) * mid.width() / g.size().x) as usize;
@@ -164,7 +164,7 @@ impl Editor {
                     ui.spacing_mut().item_spacing.x = 18.0;
                     ui.add_space(4.0);
                     for t in right {
-                        ui.label(RichText::new(t).color(dim).size(sz(13.0)));
+                        ui.label(RichText::new(t).color(dim));
                     }
                 });
             });
@@ -176,7 +176,7 @@ impl Editor {
         style::animated_window(
             ctx,
             egui::Id::new("gs_profiler"),
-            "PROFILER   Ctrl+F",
+            "Profiler",
             &mut open,
             Some([60.0, 80.0]),
             Some([420.0, 300.0]),
@@ -213,7 +213,6 @@ impl Editor {
                     engine.lua_memory() / 1024
                 ))
                 .monospace()
-                .size(sz(11.0))
                 .color(DIM()),
             );
             // stacked bar graph, one column per frame
@@ -224,7 +223,7 @@ impl Editor {
             for (ms, label) in [(16.67, "60 fps"), (33.3, "30 fps")] {
                 let y = rect.bottom() - ms * scale;
                 p.line_segment([egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)], Stroke::new(1.0_f32, BORDER()));
-                p.text(egui::pos2(rect.left() + 3.0, y + 1.0), Align2::LEFT_TOP, label, mono_font(9.5), DIM());
+                p.text(egui::pos2(rect.left() + 3.0, y + 1.0), Align2::LEFT_TOP, label, mono_font(), DIM());
             }
             let n = prof.samples.len();
             let w = rect.width() / 300.0;

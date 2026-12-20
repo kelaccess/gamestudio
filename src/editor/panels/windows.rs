@@ -28,7 +28,7 @@ impl Editor {
             let api_rect = style::animated_window(
                 ctx,
                 egui::Id::new("gs_lua_api"),
-                "LUA API   F12",
+                "Lua API",
                 &mut open,
                 Some(api_pos),
                 Some(api_size),
@@ -47,12 +47,12 @@ impl Editor {
                         }
                         if let Some(h) = line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
                             ui.add_space(6.0);
-                            ui.label(RichText::new(h).color(ACCENT()).strong().size(sz(15.0)));
+                            ui.label(RichText::new(h).color(ACCENT()).strong());
                         } else if let Some(h) = line.strip_prefix("### ") {
                             ui.label(RichText::new(h).color(CYAN()).strong());
                         } else if line.starts_with("```") {
                         } else {
-                            ui.label(RichText::new(line).monospace().size(sz(12.5)));
+                            ui.label(RichText::new(line).monospace());
                         }
                     }
                 });
@@ -72,7 +72,7 @@ impl Editor {
             style::animated_window(
                 ctx,
                 egui::Id::new("gs_shortcuts"),
-                "KEYBOARD SHORTCUTS   Ctrl+/",
+                "Keyboard shortcuts",
                 &mut open,
                 Some([240.0, 70.0]),
                 Some([560.0, 560.0]),
@@ -120,15 +120,14 @@ impl Editor {
             style::animated_window(
                 ctx,
                 egui::Id::new("gs_about"),
-                "ABOUT",
+                "About",
                 &mut open,
                 Some([300.0, 160.0]),
                 None,
                 false,
                 |ui| {
-                ui.label(RichText::new("GameStudio").color(ACCENT()).size(sz(22.0)).strong());
+                ui.label(RichText::new("GameStudio").color(ACCENT()).strong());
                 ui.label(format!("version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A small, fast 3D engine with Lua scripting.");
                 ui.label(RichText::new("Rust, wgpu, egui, mlua, rapier3d, rodio, gilrs").color(DIM()));
             });
             self.show_about &= open;
@@ -187,9 +186,9 @@ impl Editor {
                                 fonts_ok = false;
                             }
                             let text = if fonts_ok && f.data.is_some() {
-                                RichText::new(format!("{}  ({})", f.name, f.about)).family(egui::FontFamily::Name(f.name.into()))
+                                RichText::new(f.name).font(egui::FontId::new(style::sz_for(f, style::TEXT_SIZE), egui::FontFamily::Name(f.name.into())))
                             } else {
-                                RichText::new(format!("{}  ({})", f.name, f.about))
+                                RichText::new(f.name)
                             };
                             if ui.selectable_label(on, text).clicked() && !on {
                                 self.prefs.font = f.name.to_string();
@@ -224,7 +223,7 @@ impl Editor {
                                 for (i, c) in [s.bg, s.panel, s.bar, s.accent, s.text].iter().enumerate() {
                                     ui.painter().rect_filled(Rect::from_min_size(r.min + egui::vec2(i as f32 * 12.0, 0.0), egui::vec2(12.0, 18.0)), 0.0, *c);
                                 }
-                                let resp = style::tip(ui.selectable_label(on, s.name), s.about);
+                                let resp = ui.selectable_label(on, s.name);
                                 if resp.clicked() && !on {
                                     self.prefs.scheme = s.name.to_string();
                                     changed = true;
@@ -289,9 +288,9 @@ impl Editor {
         let dirty_files: Vec<String> = self.code.tabs.iter().filter(|t| t.dirty()).map(|t| t.path.clone()).collect();
         let screen = ctx.screen_rect();
         egui::Area::new(Id::new("pending")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(screen.center().x - 200.0, screen.center().y - 70.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(PANEL_HI()).stroke(Stroke::new(1.0_f32, YELLOW())).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+            style::popup_frame(ctx, YELLOW()).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                 ui.set_width(400.0);
-                ui.label(RichText::new("UNSAVED CHANGES").color(YELLOW()).strong());
+                ui.label(RichText::new(if style::pico() { "UNSAVED CHANGES" } else { "Unsaved changes" }).color(YELLOW()).strong());
                 ui.label("Save first?");
                 for f in &dirty_files {
                     ui.label(RichText::new(format!("  {f}")).color(TEXT()));
@@ -311,7 +310,7 @@ impl Editor {
                         choice = Some(0);
                     }
                 });
-                ui.label(RichText::new("Discarded text is kept: File > Restore earlier version").color(DIM()).size(sz(12.0)));
+                ui.label(RichText::new("Discarded text is kept: File > Restore earlier version").color(DIM()));
             });
         });
         let Some(c) = choice else { return };

@@ -3,7 +3,7 @@
 
 use super::style::*;
 use crate::engine::Engine;
-use egui::{Align2, Key, Rect, Sense, Stroke};
+use egui::{Align2, Key, Rect, Sense};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,14 +66,14 @@ impl PathDialog {
 
     fn title(&self) -> (&'static str, &'static str) {
         match self.kind {
-            Kind::NewProject => ("NEW PROJECT", "folder for the new game (created if missing)"),
-            Kind::OpenProject => ("OPEN PROJECT", "a folder with main.lua or game.json"),
-            Kind::NewScript => ("NEW SCRIPT", "path inside the project, e.g. scripts/enemy.lua"),
-            Kind::Import => ("IMPORT FILE", "OBJ / glTF / PNG / WAV / OGG, copied into assets/"),
-            Kind::NewScene => ("NEW SCENE", "a name, e.g. level2 (Lua switches to it with go(\"level2\"))"),
-            Kind::RenameScene => ("RENAME SCENE", "new name for this scene (update go(...) calls in your scripts)"),
-            Kind::SavePrefab => ("SAVE PREFAB", "name for prefabs/<name>.json"),
-            Kind::ExportGame => ("EXPORT GAME", "folder for the standalone game bundle"),
+            Kind::NewProject => ("New project", "folder for the new game (created if missing)"),
+            Kind::OpenProject => ("Open project", "a folder with main.lua or game.json"),
+            Kind::NewScript => ("New script", "path inside the project, e.g. scripts/enemy.lua"),
+            Kind::Import => ("Import file", "OBJ / glTF / PNG / WAV / OGG, copied into assets/"),
+            Kind::NewScene => ("New scene", "a name, e.g. level2 (Lua switches to it with go(\"level2\"))"),
+            Kind::RenameScene => ("Rename scene", "new name for this scene (update go(...) calls in your scripts)"),
+            Kind::SavePrefab => ("Save prefab", "name for prefabs/<name>.json"),
+            Kind::ExportGame => ("Export game", "folder for the standalone game bundle"),
         }
     }
 
@@ -149,14 +149,14 @@ impl PathDialog {
         let pos = egui::pos2(screen.center().x - width / 2.0, screen.top() + 80.0);
         let mut clicked: Option<String> = None;
         egui::Area::new(egui::Id::new("path_dialog")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
-            egui::Frame::new().fill(PANEL_HI()).stroke(Stroke::new(1.0_f32, ACCENT())).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            popup_frame(ctx, ACCENT()).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(title).color(ACCENT()).size(sz(12.0)).strong());
-                    ui.label(egui::RichText::new(hint).color(DIM()).size(sz(11.5)));
+                    ui.label(egui::RichText::new(if pico() { title.to_uppercase() } else { title.to_string() }).color(ACCENT()).strong());
+                    ui.label(egui::RichText::new(hint).color(DIM()));
                 });
                 let id = egui::Id::new("path_dialog_text");
-                let r = ui.add(egui::TextEdit::singleline(&mut self.text).id(id).desired_width(f32::INFINITY).font(mono_font(14.0)));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.text).id(id).desired_width(f32::INFINITY).font(mono_font()));
                 if self.just_opened || moved_cursor {
                     r.request_focus();
                     self.just_opened = false;
@@ -170,7 +170,7 @@ impl PathDialog {
                 if r.changed() {
                     self.sel = 0;
                 }
-                ui.label(egui::RichText::new("Up/Down choose   Tab complete   Enter confirm   Esc cancel").color(DIM()).size(sz(11.0)));
+                ui.label(egui::RichText::new("Up/Down choose   Tab complete   Enter confirm   Esc cancel").color(DIM()));
                 ui.add_space(2.0);
                 egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                     for (i, (s, is_dir)) in sugg.iter().enumerate() {
@@ -187,11 +187,11 @@ impl PathDialog {
                             rect.left_center() + egui::vec2(10.0, 0.0),
                             Align2::LEFT_CENTER,
                             if *is_dir { format!("{name}/") } else { name },
-                            mono_font(13.0),
+                            mono_font(),
                             if *is_dir { CYAN() } else { TEXT() },
                         );
                         if is_proj {
-                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, "project", mono_font(11.0), GREEN());
+                            p.text(rect.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, "project", mono_font(), GREEN());
                         }
                         if resp.clicked() {
                             clicked = Some(s.clone());

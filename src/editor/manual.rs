@@ -343,7 +343,7 @@ impl Manual {
             return None;
         }
         let mut open = self.open;
-        let title = if pico() { "MANUAL" } else { "Manual" };
+        let title = "Manual";
         let (pos, size) = match saved {
             Some(r) => {
                 let (p, s) = fit_saved_rect(ctx, r);
@@ -387,7 +387,7 @@ impl Manual {
                             let sel = self.page == i;
                             let bh = big(24.0, 28.0);
                             let (brect, bresp) = ui.allocate_exact_size(egui::vec2(sw, bh), egui::Sense::click());
-                            let ht = ctx.animate_bool_with_time(egui::Id::new(("manual_page_h", i)), bresp.hovered() || sel, 0.12);
+                            let ht = anim(ctx, egui::Id::new(("manual_page_h", i)), bresp.hovered() || sel, 0.12);
                             let bp = ui.painter();
                             let bg = if sel {
                                 ACCENT_DIM()
@@ -407,7 +407,7 @@ impl Manual {
                                 egui::pos2(brect.left() + 10.0, brect.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 page.title,
-                                ui_font(14.0),
+                                ui_font(),
                                 if sel { TEXT() } else { lerp_color(SOFT(), TEXT(), ht) },
                             );
                             if bresp.clicked() {
@@ -422,8 +422,8 @@ impl Manual {
                     // Right content pane
                     ui.vertical(|ui| {
                         let page = &PAGES[self.page.min(PAGES.len() - 1)];
-                        ui.label(egui::RichText::new(page.title).font(ui_font(16.0)).color(ACCENT()).strong());
-                        ui.label(egui::RichText::new(page.about).font(ui_font(14.0)).color(DIM()));
+                        ui.label(egui::RichText::new(page.title).font(ui_font()).color(ACCENT()).strong());
+                        ui.label(egui::RichText::new(page.about).font(ui_font()).color(DIM()));
                         ui.add_space(6.0);
                         egui::ScrollArea::vertical().id_salt("manual_page_scroll").auto_shrink([false, false]).show(ui, |ui| {
                             for e in page.entries {
@@ -434,16 +434,16 @@ impl Manual {
                                     .inner_margin(egui::Margin::same(8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.label(egui::RichText::new(e.signature).font(mono_font(14.0)).color(CYAN()));
+                                        ui.label(egui::RichText::new(e.signature).font(mono_font()).color(CYAN()));
                                         ui.add_space(2.0);
-                                        ui.label(egui::RichText::new(e.summary).font(ui_font(14.0)).color(TEXT()));
+                                        ui.label(egui::RichText::new(e.summary).font(ui_font()).color(TEXT()));
                                         ui.add_space(4.0);
-                                        ui.label(egui::RichText::new(e.example).font(mono_font(14.0)).color(GREEN()));
+                                        ui.label(egui::RichText::new(e.example).font(mono_font()).color(GREEN()));
                                     });
                                 ui.add_space(6.0);
                             }
                             ui.add_space(4.0);
-                            ui.label(egui::RichText::new("Tip: hold Ctrl and click any function or property in code to jump here.").font(ui_font(14.0)).color(DIM()));
+                            ui.label(egui::RichText::new("Tip: hold Ctrl and click any function or property in code to jump here.").font(ui_font()).color(DIM()));
                         });
                     });
                 });

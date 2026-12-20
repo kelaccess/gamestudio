@@ -240,7 +240,7 @@ impl Modeler {
                     hp + Vec2::new(14.0, -14.0),
                     Align2::LEFT_BOTTOM,
                     format!("Bevel {:.3}  depth {:.1}", self.bevel_width, self.bevel_depth),
-                    mono_font(14.0),
+                    mono_font(),
                     ACCENT(),
                 );
             }
@@ -270,7 +270,7 @@ impl Modeler {
                                 pe + u * 12.0,
                                 Align2::CENTER_CENTER,
                                 label,
-                                ui_font(14.0),
+                                ui_font(),
                                 draw_col,
                             );
                         }

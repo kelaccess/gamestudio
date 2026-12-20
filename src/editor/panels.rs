@@ -126,7 +126,7 @@ fn prop_help(label: &str) -> &'static str {
 /// Width reserved for the label column in the inspector, measured from the active font so wide
 /// or slanted pixel fonts never bleed over sliders and fields.
 fn label_col_w(ui: &egui::Ui) -> f32 {
-    let measured = ui.fonts(|f| f.layout_no_wrap("Smooth textures".to_string(), ui_font(14.0), Color32::WHITE).size().x);
+    let measured = ui.fonts(|f| f.layout_no_wrap("Smooth textures".to_string(), ui_font(), Color32::WHITE).size().x);
     label_w().max(measured + 16.0)
 }
 
@@ -141,7 +141,7 @@ fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R)
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h() * 0.75), Sense::hover());
-            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(), DIM());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_space(8.0);
@@ -154,7 +154,7 @@ fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R)
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let (r, _) = ui.allocate_exact_size(egui::vec2(lw, row_h()), Sense::hover());
-            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(14.0), DIM());
+            ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, label, ui_font(), DIM());
             add(ui)
         })
     };

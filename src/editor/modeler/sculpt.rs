@@ -20,7 +20,7 @@ impl Modeler {
                     let active = self.sculpt_brush == brush;
                     let b = egui::Button::new(
                         egui::RichText::new(label)
-                            .font(ui_font(14.0))
+                            .font(ui_font())
                             .color(if active { BG() } else { TEXT() }),
                     )
                     .fill(if active { ACCENT() } else { PANEL_HI() })
@@ -40,7 +40,7 @@ impl Modeler {
         ui.add(egui::Slider::new(&mut self.sculpt_radius, 12.0..=160.0).text("Radius").suffix(" px"));
         ui.add(egui::Slider::new(&mut self.sculpt_strength, 0.05..=1.0).text("Strength"));
         ui.add_space(2.0);
-        ui.label(egui::RichText::new("Shift: Smooth | Ctrl: Carve | [ / ]: Radius").font(ui_font(14.0)).color(DIM()));
+        ui.label(egui::RichText::new("Shift: Smooth | Ctrl: Carve | [ / ]: Radius").font(ui_font()).color(DIM()));
     }
 
     /// Vertices under the sculpt brush at `pos`: `(vertex, cosine falloff weight, view depth)`.

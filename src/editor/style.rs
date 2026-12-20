@@ -41,7 +41,6 @@ fn snap_px(v: f32) -> f32 {
 /// An editor font. Pixel fonts are crisp at sizes that are whole multiples of `rows`.
 pub struct FontInfo {
     pub name: &'static str,
-    pub about: &'static str,
     /// None = the system fonts (Inter / JetBrains Mono if installed).
     pub data: Option<&'static [u8]>,
     /// Pixel rows per em.
@@ -51,18 +50,18 @@ pub struct FontInfo {
 }
 
 pub static FONTS: &[FontInfo] = &[
-    FontInfo { name: "System", about: "smooth system fonts", data: None, rows: 0.0, caps: 0.0 },
-    FontInfo { name: "PICO-8", about: "tiny 3x5 pixel font", data: Some(include_bytes!("pixel.ttf")), rows: 7.0, caps: 5.0 },
-    FontInfo { name: "Classic 5x7", about: "old terminal / LCD letters", data: Some(include_bytes!("pixel_classic.ttf")), rows: 10.0, caps: 7.0 },
-    FontInfo { name: "Chunky 8x8", about: "bold C64 / NES style", data: Some(include_bytes!("pixel_chunky.ttf")), rows: 9.0, caps: 7.0 },
-    FontInfo { name: "Tall 4x8", about: "narrow, fits more code per line", data: Some(include_bytes!("pixel_tall.ttf")), rows: 11.0, caps: 8.0 },
-    FontInfo { name: "Rounded 6x8", about: "soft modern pixel-art style", data: Some(include_bytes!("pixel_round.ttf")), rows: 10.0, caps: 7.0 },
-    FontInfo { name: "Tiny 3x5", about: "very compact pixel font", data: Some(include_bytes!("pixel_tiny.ttf")), rows: 8.0, caps: 5.0 },
-    FontInfo { name: "Wide 7x7", about: "square blocky pixel letters", data: Some(include_bytes!("pixel_wide.ttf")), rows: 10.0, caps: 7.0 },
-    FontInfo { name: "Terminal 8x14", about: "VGA-style bold terminal font", data: Some(include_bytes!("pixel_term.ttf")), rows: 14.0, caps: 10.0 },
-    FontInfo { name: "Serif 7x9", about: "typewriter slab-serif pixel font", data: Some(include_bytes!("pixel_serif.ttf")), rows: 12.0, caps: 9.0 },
-    FontInfo { name: "Thin 5x9", about: "light tall pixel font", data: Some(include_bytes!("pixel_thin.ttf")), rows: 12.0, caps: 9.0 },
-    FontInfo { name: "Slant 5x9", about: "italic pixel font", data: Some(include_bytes!("pixel_slant.ttf")), rows: 12.0, caps: 9.0 },
+    FontInfo { name: "System", data: None, rows: 0.0, caps: 0.0 },
+    FontInfo { name: "PICO-8", data: Some(include_bytes!("pixel.ttf")), rows: 7.0, caps: 5.0 },
+    FontInfo { name: "Classic 5x7", data: Some(include_bytes!("pixel_classic.ttf")), rows: 10.0, caps: 7.0 },
+    FontInfo { name: "Chunky 8x8", data: Some(include_bytes!("pixel_chunky.ttf")), rows: 9.0, caps: 7.0 },
+    FontInfo { name: "Tall 4x8", data: Some(include_bytes!("pixel_tall.ttf")), rows: 11.0, caps: 8.0 },
+    FontInfo { name: "Rounded 6x8", data: Some(include_bytes!("pixel_round.ttf")), rows: 10.0, caps: 7.0 },
+    FontInfo { name: "Tiny 3x5", data: Some(include_bytes!("pixel_tiny.ttf")), rows: 8.0, caps: 5.0 },
+    FontInfo { name: "Wide 7x7", data: Some(include_bytes!("pixel_wide.ttf")), rows: 10.0, caps: 7.0 },
+    FontInfo { name: "Terminal 8x14", data: Some(include_bytes!("pixel_term.ttf")), rows: 14.0, caps: 10.0 },
+    FontInfo { name: "Serif 7x9", data: Some(include_bytes!("pixel_serif.ttf")), rows: 12.0, caps: 9.0 },
+    FontInfo { name: "Thin 5x9", data: Some(include_bytes!("pixel_thin.ttf")), rows: 12.0, caps: 9.0 },
+    FontInfo { name: "Slant 5x9", data: Some(include_bytes!("pixel_slant.ttf")), rows: 12.0, caps: 9.0 },
 ];
 
 /// Font by name; "" (auto) or unknown gives PICO-8 for the retro look and System for clean.
@@ -89,8 +88,6 @@ pub const AXIS: [Color32; 3] = [rgb(0xff4d5e), rgb(0x3ddc5a), rgb(0x3fa9ff)];
 /// One editor colour scheme. Every colour the editor paints comes from here.
 pub struct Scheme {
     pub name: &'static str,
-    /// Short description for the picker.
-    pub about: &'static str,
     pub bg: Color32,
     pub panel: Color32,
     pub panel_hi: Color32,
@@ -138,7 +135,7 @@ pub struct Scheme {
 pub static SCHEMES: &[Scheme] = &[
     Scheme {
         name: "PICO-8",
-        about: "the fantasy console: dark blue, red bars, 16 bright colours",
+       
         bg: rgb(0x1d2b53),
         panel: rgb(0x111d35),
         panel_hi: rgb(0x2b3b6e),
@@ -178,7 +175,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Clean dark",
-        about: "calm blue-grey, like Zed or VS Code",
+       
         bg: rgb(0x23262d),
         panel: rgb(0x2a2e36),
         panel_hi: rgb(0x323741),
@@ -218,7 +215,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Nord",
-        about: "cool arctic grey-blue",
+       
         bg: rgb(0x2e3440),
         panel: rgb(0x3b4252),
         panel_hi: rgb(0x434c5e),
@@ -258,7 +255,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Game Boy",
-        about: "four shades of olive green",
+       
         bg: rgb(0x0f380f),
         panel: rgb(0x0a2c0a),
         panel_hi: rgb(0x306230),
@@ -298,7 +295,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Commodore 64",
-        about: "light blue on deep blue, READY.",
+       
         bg: rgb(0x40318d),
         panel: rgb(0x352879),
         panel_hi: rgb(0x4a3a9e),
@@ -338,7 +335,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Amber terminal",
-        about: "orange glow on black, old monitor",
+       
         bg: rgb(0x140c00),
         panel: rgb(0x0c0700),
         panel_hi: rgb(0x2a1a00),
@@ -378,7 +375,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Green terminal",
-        about: "phosphor green on black",
+       
         bg: rgb(0x001400),
         panel: rgb(0x000c00),
         panel_hi: rgb(0x002a00),
@@ -418,7 +415,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Sweetie 16",
-        about: "soft pixel-art palette, purple and warm tones",
+       
         bg: rgb(0x1a1c2c),
         panel: rgb(0x13141f),
         panel_hi: rgb(0x333c57),
@@ -458,7 +455,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Dracula",
-        about: "purple night with neon accents",
+       
         bg: rgb(0x282a36),
         panel: rgb(0x21222c),
         panel_hi: rgb(0x343746),
@@ -498,7 +495,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Gruvbox",
-        about: "warm retro browns and oranges",
+       
         bg: rgb(0x282828),
         panel: rgb(0x1d2021),
         panel_hi: rgb(0x3c3836),
@@ -538,7 +535,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Solarized Dark",
-        about: "the classic teal-blue programmer theme",
+       
         bg: rgb(0x002b36),
         panel: rgb(0x073642),
         panel_hi: rgb(0x0d4250),
@@ -578,7 +575,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Monokai",
-        about: "dark olive with hot pink and lime",
+       
         bg: rgb(0x272822),
         panel: rgb(0x1e1f1c),
         panel_hi: rgb(0x3e3d32),
@@ -618,7 +615,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Catppuccin",
-        about: "soft pastel mocha",
+       
         bg: rgb(0x1e1e2e),
         panel: rgb(0x181825),
         panel_hi: rgb(0x313244),
@@ -658,7 +655,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Tokyo Night",
-        about: "deep blue city lights",
+       
         bg: rgb(0x1a1b26),
         panel: rgb(0x16161e),
         panel_hi: rgb(0x292e42),
@@ -698,7 +695,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Vaporwave",
-        about: "pink and cyan 80s sunset",
+       
         bg: rgb(0x241734),
         panel: rgb(0x1a0f28),
         panel_hi: rgb(0x3a2357),
@@ -738,7 +735,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Matrix",
-        about: "green rain on pure black",
+       
         bg: rgb(0x000000),
         panel: rgb(0x020a02),
         panel_hi: rgb(0x0a2a0a),
@@ -778,7 +775,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Ocean",
-        about: "calm deep sea blues and teal",
+       
         bg: rgb(0x0f1c2e),
         panel: rgb(0x0b1624),
         panel_hi: rgb(0x1b2d45),
@@ -818,7 +815,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Forest",
-        about: "moss, leaves and bark",
+       
         bg: rgb(0x1e2a1e),
         panel: rgb(0x172117),
         panel_hi: rgb(0x2b3a2b),
@@ -858,7 +855,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Coffee",
-        about: "espresso browns and cream",
+       
         bg: rgb(0x2b211c),
         panel: rgb(0x231a16),
         panel_hi: rgb(0x3a2d26),
@@ -898,7 +895,7 @@ pub static SCHEMES: &[Scheme] = &[
     },
     Scheme {
         name: "Cute",
-        about: "soft blush-cream pastel with plum text and bubblegum pink",
+       
         bg: rgb(0xfff5f8),
         panel: rgb(0xfde8f0),
         panel_hi: rgb(0xf8d4e3),
@@ -989,7 +986,11 @@ role! {
 /// `rows` in physical pixels (so every font pixel lands cleanly on screen pixels at any zoom).
 /// System fonts are rounded to whole physical pixels.
 pub fn sz(s: f32) -> f32 {
-    let f = font();
+    sz_for(font(), s)
+}
+
+/// `sz` for a given font (font previews are sized for their own pixel grid).
+pub fn sz_for(f: &FontInfo, s: f32) -> f32 {
     let sc = scale();
     let p = ppp();
     if f.data.is_none() {
@@ -1007,12 +1008,22 @@ pub fn sz(s: f32) -> f32 {
     (mult * f.rows) / p
 }
 
-pub fn ui_font(s: f32) -> FontId {
-    FontId::proportional(sz(s))
+/// The one text size of the editor UI: every label, button, menu, heading and hint uses it.
+pub const TEXT_SIZE: f32 = 15.0;
+
+/// The editor font at the UI text size.
+pub fn ui_font() -> FontId {
+    FontId::proportional(sz(TEXT_SIZE))
 }
 
-pub fn mono_font(s: f32) -> FontId {
-    FontId::monospace(sz(s))
+/// The monospace editor font at the UI text size (numbers, paths, details).
+pub fn mono_font() -> FontId {
+    FontId::monospace(sz(TEXT_SIZE))
+}
+
+/// The code editor font at its own size (Preferences > code size).
+pub fn code_font(size: f32) -> FontId {
+    FontId::monospace(sz(size))
 }
 
 /// The pixel font in any look (boot screen). Use multiples of 7 for crisp pixels.
@@ -1104,6 +1115,10 @@ pub fn apply(ctx: &egui::Context, ui_scale: f32, pico_look: bool, scheme_idx: us
     v.window_corner_radius = sq;
     v.menu_corner_radius = sq;
     if pk {
+        // The retro look snaps: no fades or slides, and no anti-aliased resize corner (windows
+        // draw a pixel grip instead).
+        style.animation_time = 0.0;
+        v.resize_corner_size = 0.0;
         // hard pixel drop shadows instead of soft blur
         let ox = (4.0 * sc).round().max(1.0) as i8;
         let ox2 = (3.0 * sc).round().max(1.0) as i8;
@@ -1177,11 +1192,10 @@ pub fn apply(ctx: &egui::Context, ui_scale: f32, pico_look: bool, scheme_idx: us
     style.spacing.menu_margin = egui::Margin::same((6.0 * sc).round() as i8);
     style.spacing.slider_width = (120.0 * sc).round();
     style.spacing.combo_width = (120.0 * sc).round();
-    style.text_styles.insert(TextStyle::Body, ui_font(15.0));
-    style.text_styles.insert(TextStyle::Button, ui_font(15.0));
-    style.text_styles.insert(TextStyle::Small, ui_font(if pk { 11.0 } else { 13.0 }));
-    style.text_styles.insert(TextStyle::Monospace, mono_font(14.5));
-    style.text_styles.insert(TextStyle::Heading, ui_font(if pk { 24.0 } else { 19.0 }));
+    for t in [TextStyle::Body, TextStyle::Button, TextStyle::Small, TextStyle::Heading] {
+        style.text_styles.insert(t, ui_font());
+    }
+    style.text_styles.insert(TextStyle::Monospace, mono_font());
     ctx.set_style(style);
 }
 
@@ -1193,13 +1207,13 @@ pub fn panel_header(ui: &mut egui::Ui, title: &str, focused: bool) {
     if pico() {
         let col = if focused { ACCENT() } else { DIM() };
         p.rect_filled(Rect::from_center_size(rect.left_center() + egui::vec2(9.0, 0.0), egui::vec2(6.0, 6.0)), 0.0, col);
-        p.text(rect.left_center() + egui::vec2(20.0, 0.0), egui::Align2::LEFT_CENTER, title.to_uppercase(), ui_font(15.0), if focused { TEXT() } else { col });
+        p.text(rect.left_center() + egui::vec2(20.0, 0.0), egui::Align2::LEFT_CENTER, title.to_uppercase(), ui_font(), if focused { TEXT() } else { col });
         return;
     }
     if focused {
         p.rect_filled(Rect::from_min_size(rect.min + egui::vec2(0.0, 7.0), egui::vec2(2.0, 16.0)), 0.0, ACCENT());
     }
-    p.text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, ui_font(14.0), if focused { TEXT() } else { DIM() });
+    p.text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, ui_font(), if focused { TEXT() } else { DIM() });
 }
 
 /// True only while a text field has keyboard focus. (egui's `wants_keyboard_input` is true for
@@ -1276,13 +1290,24 @@ pub fn collapsing(title: egui::RichText) -> egui::CollapsingHeader {
     }
     h.icon(|ui, openness, resp| {
         let col = if resp.hovered() { TEXT() } else { ACCENT() };
-        let r = Rect::from_center_size(resp.rect.center(), egui::vec2(18.0, 18.0));
-        if openness > 0.5 {
-            pixel_icon(ui.painter(), r.center(), &ARROW_DOWN, 3.0, col);
-        } else {
-            pixel_icon(ui.painter(), r.center(), &ARROW_RIGHT, 3.0, col);
-        }
+        fold_arrow(ui.painter(), resp.rect.center(), openness > 0.5, col);
     })
+}
+
+/// The expand / collapse arrow used by sections and folder rows: pixel art in the retro look,
+/// a small triangle in the clean look.
+pub fn fold_arrow(p: &egui::Painter, center: egui::Pos2, open: bool, col: Color32) {
+    if pico() {
+        pixel_icon(p, center, if open { &ARROW_DOWN[..] } else { &ARROW_RIGHT[..] }, 3.0, col);
+        return;
+    }
+    let r = 4.0_f32;
+    let pts = if open {
+        vec![center + egui::vec2(-r, -r * 0.6), center + egui::vec2(r, -r * 0.6), center + egui::vec2(0.0, r * 0.6)]
+    } else {
+        vec![center + egui::vec2(-r * 0.6, -r), center + egui::vec2(r * 0.6, 0.0), center + egui::vec2(-r * 0.6, r)]
+    };
+    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
 }
 
 /// Pixel arrow for combo boxes in the retro look (pass to `ComboBox::icon`).
@@ -1392,6 +1417,23 @@ pub fn tip(resp: Response, text: &str) -> Response {
     }
 }
 
+/// Hover / state fade from 0 to 1 over `secs`; instant in the retro look.
+pub fn anim(ctx: &egui::Context, id: egui::Id, on: bool, secs: f32) -> f32 {
+    ctx.animate_bool_with_time(id, on, if pico() { 0.0 } else { secs })
+}
+
+const CLOSE_X: [&str; 5] = ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"];
+const GRIP: [&str; 5] = ["....#", ".....", "..#.#", ".....", "#.#.#"];
+
+/// Frame for popups that aren't windows (prompts, palette, suggestions, toasts): the window
+/// outline width and the look's popup shadow, so every floating box matches.
+pub fn popup_frame(ctx: &egui::Context, border: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(PANEL_HI())
+        .stroke(Stroke::new(if pico() { 2.0_f32 } else { 1.0_f32 }, border))
+        .shadow(ctx.style().visuals.popup_shadow)
+}
+
 /// Linear interpolation between two RGBA colors.
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -1432,6 +1474,8 @@ pub fn animated_window_at(
     let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
     let mut win = egui::Window::new(title)
         .id(id)
+        .fade_in(!pico())
+        .fade_out(!pico())
         .title_bar(false)
         .collapsible(false)
         .resizable(resizable)
@@ -1458,19 +1502,21 @@ pub fn animated_window_at(
     let shown = win.show(ctx, |ui| {
         let bar_h = big(28.0, 32.0);
         let (bar_rect, bar_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_h), egui::Sense::hover());
-        let bar_hover = ctx.animate_bool_with_time(id.with("bar_hover"), bar_resp.hovered(), 0.14);
+        let bar_hover = anim(ctx, id.with("bar_hover"), bar_resp.hovered(), 0.14);
 
         let p = ui.painter();
-        p.rect_filled(bar_rect, 0.0, lerp_color(PANEL_HI(), lerp_color(PANEL_HI(), ACCENT(), 0.12), bar_hover));
-        p.hline(bar_rect.x_range(), bar_rect.top(), Stroke::new(1.0_f32, lerp_color(BORDER(), ACCENT(), 0.4 + 0.6 * bar_hover)));
-        p.hline(bar_rect.x_range(), bar_rect.bottom(), Stroke::new(stroke_w, BORDER()));
-        p.text(
-            egui::pos2(bar_rect.left() + 10.0, bar_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            title,
-            ui_font(14.0),
-            if pico() { ACCENT() } else { TEXT() },
-        );
+        if pico() {
+            // Same as the panel headers: flat bar, square marker, upper-case title.
+            p.rect_filled(bar_rect, 0.0, PANEL_HI());
+            p.hline(bar_rect.x_range(), bar_rect.bottom(), Stroke::new(stroke_w, BORDER()));
+            p.rect_filled(Rect::from_center_size(bar_rect.left_center() + egui::vec2(9.0, 0.0), egui::vec2(6.0, 6.0)), 0.0, ACCENT());
+            p.text(bar_rect.left_center() + egui::vec2(20.0, 0.0), egui::Align2::LEFT_CENTER, title.to_uppercase(), ui_font(), ACCENT());
+        } else {
+            p.rect_filled(bar_rect, 0.0, lerp_color(PANEL_HI(), lerp_color(PANEL_HI(), ACCENT(), 0.12), bar_hover));
+            p.hline(bar_rect.x_range(), bar_rect.top(), Stroke::new(1.0_f32, lerp_color(BORDER(), ACCENT(), 0.4 + 0.6 * bar_hover)));
+            p.hline(bar_rect.x_range(), bar_rect.bottom(), Stroke::new(stroke_w, BORDER()));
+            p.text(egui::pos2(bar_rect.left() + 10.0, bar_rect.center().y), egui::Align2::LEFT_CENTER, title, ui_font(), TEXT());
+        }
 
         let close_w = big(28.0, 32.0);
         let close_rect = Rect::from_min_max(
@@ -1478,7 +1524,7 @@ pub fn animated_window_at(
             bar_rect.max,
         );
         let close_resp = ui.interact(close_rect, id.with("close_btn"), egui::Sense::click());
-        let close_t = ctx.animate_bool_with_time(id.with("close_hover"), close_resp.hovered(), 0.12);
+        let close_t = anim(ctx, id.with("close_hover"), close_resp.hovered(), 0.12);
         let pressed = close_resp.is_pointer_button_down_on();
         let bg_target = if pressed { lerp_color(RED(), Color32::BLACK, 0.25) } else { RED() };
         let bg = lerp_color(Color32::TRANSPARENT, bg_target, close_t);
@@ -1487,9 +1533,13 @@ pub fn animated_window_at(
         }
         let x_col = lerp_color(DIM(), Color32::WHITE, close_t);
         let cx = close_rect.center();
-        let r = 5.0_f32;
-        p.line_segment([cx + egui::vec2(-r, -r), cx + egui::vec2(r, r)], Stroke::new(2.0_f32, x_col));
-        p.line_segment([cx + egui::vec2(-r, r), cx + egui::vec2(r, -r)], Stroke::new(2.0_f32, x_col));
+        if pico() {
+            pixel_icon(p, cx, &CLOSE_X, 3.0, x_col);
+        } else {
+            let r = 5.0_f32;
+            p.line_segment([cx + egui::vec2(-r, -r), cx + egui::vec2(r, r)], Stroke::new(2.0_f32, x_col));
+            p.line_segment([cx + egui::vec2(-r, r), cx + egui::vec2(r, -r)], Stroke::new(2.0_f32, x_col));
+        }
         if close_resp.clicked() {
             close_clicked = true;
         }
@@ -1504,6 +1554,11 @@ pub fn animated_window_at(
 
     if close_clicked {
         *open = false;
+    }
+    if let (true, true, Some(r)) = (pico(), resizable, &shown) {
+        let rect = r.response.rect;
+        let p = ctx.layer_painter(r.response.layer_id);
+        pixel_icon(&p, rect.right_bottom() - egui::vec2(9.0, 9.0), &GRIP, 2.0, DIM());
     }
     shown.map(|r| r.response.rect)
 }

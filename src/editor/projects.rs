@@ -239,7 +239,7 @@ impl ProjectsView {
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(top_inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let title = if pk { "PROJECTS" } else { "Projects" };
-                ui.label(egui::RichText::new(title).color(BAR_TEXT()).font(ui_font(if pk { 15.0 } else { 14.0 })).strong());
+                ui.label(egui::RichText::new(title).color(BAR_TEXT()).font(ui_font()).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = (4.0 * sc).round();
                     if bar_button(ui, "Close", "Back to the editor (Esc)", top_h) {
@@ -258,7 +258,7 @@ impl ProjectsView {
             let toolbar_inner = toolbar_rect.shrink2(egui::vec2(pad_x, 0.0));
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(toolbar_inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 ui.spacing_mut().item_spacing.x = (8.0 * sc).round();
-                ui.label(egui::RichText::new("Filter").color(DIM()).font(ui_font(13.0)));
+                ui.label(egui::RichText::new("Filter").color(DIM()).font(ui_font()));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .id(egui::Id::new("proj_query"))
@@ -282,7 +282,7 @@ impl ProjectsView {
                     if dir_r.lost_focus() && self.dir_text != projects_dir {
                         self.scanned = None; // the caller stores the new folder in the prefs
                     }
-                    ui.label(egui::RichText::new("Projects folder").color(DIM()).font(ui_font(13.0)));
+                    ui.label(egui::RichText::new("Projects folder").color(DIM()).font(ui_font()));
                 });
             });
 
@@ -295,7 +295,7 @@ impl ProjectsView {
                     } else {
                         "No projects match your filter."
                     };
-                    ui.label(egui::RichText::new(msg).color(DIM()).font(ui_font(14.0)));
+                    ui.label(egui::RichText::new(msg).color(DIM()).font(ui_font()));
                     return;
                 }
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -333,10 +333,10 @@ impl ProjectsView {
                 } else {
                     format!("{n} / {total} projects")
                 };
-                ui.label(egui::RichText::new(count_text).color(BAR_TEXT()).font(ui_font(12.5)));
+                ui.label(egui::RichText::new(count_text).color(BAR_TEXT()).font(ui_font()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint_col = if pk { BAR_TEXT() } else { BAR_DIM() };
-                    ui.label(egui::RichText::new("Arrows + Enter open   Esc close").color(hint_col).font(ui_font(12.5)));
+                    ui.label(egui::RichText::new("Arrows + Enter open   Esc close").color(hint_col).font(ui_font()));
                 });
             });
         });
@@ -423,10 +423,10 @@ impl ProjectsView {
         } else {
             DIM()
         };
-        let badge_galley = p.layout_no_wrap(badge.to_string(), mono_font(11.0), badge_color);
+        let badge_galley = p.layout_no_wrap(badge.to_string(), mono_font(), badge_color);
         let badge_w = badge_galley.size().x;
         let name_max_w = (max_x - tx - badge_w - (8.0 * sc).round()).max(20.0);
-        let name_font = ui_font(14.0);
+        let name_font = ui_font();
         let name = fit_text(p, &c.name, &name_font, name_max_w);
         p.text(egui::pos2(tx, y1), Align2::LEFT_TOP, name, name_font, TEXT());
         p.galley(egui::pos2(max_x - badge_w, y1 + big(2.0, 3.0)), badge_galley, badge_color);
@@ -435,14 +435,14 @@ impl ProjectsView {
         let home = std::env::var("HOME").unwrap_or_default();
         let folder = if !home.is_empty() && folder.starts_with(&home) { format!("~{}", &folder[home.len()..]) } else { folder };
         let line2_raw = if when.is_empty() { folder } else { format!("{when}  {folder}") };
-        let line2_font = mono_font(11.0);
+        let line2_font = mono_font();
         let line2 = fit_text(p, &line2_raw, &line2_font, (max_x - tx).max(20.0));
         p.text(egui::pos2(tx, y1 + big(20.0, 26.0)), Align2::LEFT_TOP, line2, line2_font, if selected { SOFT() } else { DIM() });
     }
 }
 
 fn bar_button(ui: &mut egui::Ui, label: &str, tooltip: &str, h: f32) -> bool {
-    let galley = ui.painter().layout_no_wrap(label.to_string(), ui_font(13.5), BAR_TEXT());
+    let galley = ui.painter().layout_no_wrap(label.to_string(), ui_font(), BAR_TEXT());
     let pad_x = (10.0 * scale()).round();
     let size = egui::vec2(galley.size().x + pad_x * 2.0, h);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());

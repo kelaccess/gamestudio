@@ -584,23 +584,23 @@ impl SynthDesigner {
             .show(ui, |ui| {
                 let inner_w = (ui.available_width() - 16.0).max(150.0);
                 ui.set_max_width(inner_w);
-                style::panel_header(ui, "SYNTH", true);
+                style::panel_header(ui, "Synth", true);
                 ui.add_space(6.0);
 
                 // Sound Name + Save row
-                ui.label(egui::RichText::new("Name").font(ui_font(14.0)).color(DIM()));
+                ui.label(egui::RichText::new("Name").font(ui_font()).color(DIM()));
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     let save_w = 60.0_f32;
                     let name_w = (inner_w - save_w - 18.0).max(60.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sound_name)
-                            .font(mono_font(14.0))
+                            .font(mono_font())
                             .desired_width(name_w)
                             .hint_text("sound_name"),
                     );
                     let save_btn = egui::Button::new(
-                        egui::RichText::new("Save").font(ui_font(14.0)).color(BG()),
+                        egui::RichText::new("Save").font(ui_font()).color(BG()),
                     )
                     .fill(ACCENT())
                     .min_size(egui::vec2(save_w, 26.0));
@@ -614,7 +614,7 @@ impl SynthDesigner {
                     } else {
                         YELLOW()
                     };
-                    ui.label(egui::RichText::new(&self.status).font(mono_font(14.0)).color(col));
+                    ui.label(egui::RichText::new(&self.status).font(mono_font()).color(col));
                 }
 
                 ui.add_space(8.0);
@@ -635,7 +635,7 @@ impl SynthDesigner {
                         };
                         let btn = egui::Button::new(
                             egui::RichText::new(label)
-                                .font(ui_font(14.0))
+                                .font(ui_font())
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { ACCENT() } else { PANEL_HI() })
@@ -654,14 +654,14 @@ impl SynthDesigner {
                 ui.add_space(10.0);
 
                 // Presets
-                ui.label(egui::RichText::new("Presets").font(ui_font(14.0)).color(DIM()));
+                ui.label(egui::RichText::new("Presets").font(ui_font()).color(DIM()));
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     for &name in PRESETS {
                         let active = self.preset_name == name;
                         let btn = egui::Button::new(
                             egui::RichText::new(name)
-                                .font(ui_font(14.0))
+                                .font(ui_font())
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { ACCENT() } else { PANEL_HI() });
@@ -687,14 +687,14 @@ impl SynthDesigner {
                 ui.add_space(10.0);
 
                 // Waveform selector
-                ui.label(egui::RichText::new("Waveform").font(ui_font(14.0)).color(DIM()));
+                ui.label(egui::RichText::new("Waveform").font(ui_font()).color(DIM()));
                 ui.add_space(2.0);
                 ui.horizontal_wrapped(|ui| {
                     for &(wave, label) in WAVES {
                         let active = self.synth.wave == wave;
                         let btn = egui::Button::new(
                             egui::RichText::new(label)
-                                .font(ui_font(14.0))
+                                .font(ui_font())
                                 .color(if active { BG() } else { TEXT() }),
                         )
                         .fill(if active { CYAN() } else { PANEL_HI() });
@@ -709,11 +709,11 @@ impl SynthDesigner {
                 // Step duration slider + BPM readout
                 let bpm = bpm_from_step_ms(self.step_ms);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Step").font(ui_font(14.0)).color(DIM()));
+                    ui.label(egui::RichText::new("Step").font(ui_font()).color(DIM()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format!("{:.0} BPM", bpm))
-                                .font(mono_font(14.0))
+                                .font(mono_font())
                                 .color(YELLOW()),
                         );
                     });
@@ -731,7 +731,7 @@ impl SynthDesigner {
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("SFX Parameters")
-                            .font(ui_font(14.0))
+                            .font(ui_font())
                             .color(DIM()),
                     );
                     ui.add_space(2.0);
@@ -748,7 +748,7 @@ impl SynthDesigner {
                                 ($label:expr, $val:expr, $range:expr, $suffix:expr) => {
                                     ui.label(
                                         egui::RichText::new($label)
-                                            .font(ui_font(14.0))
+                                            .font(ui_font())
                                             .color(SOFT()),
                                     );
                                     let resp = ui.add(
@@ -777,7 +777,7 @@ impl SynthDesigner {
 
                 // Sidebar Copy Lua button
                 let copy_btn = egui::Button::new(
-                    egui::RichText::new("Copy Lua").font(ui_font(14.0)).color(TEXT()),
+                    egui::RichText::new("Copy Lua").font(ui_font()).color(TEXT()),
                 )
                 .fill(PANEL_HI())
                 .min_size(egui::vec2(inner_w, big(28.0, 32.0)));
@@ -803,7 +803,7 @@ impl SynthDesigner {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let play_btn = egui::Button::new(
-                egui::RichText::new("Play").font(ui_font(14.0)).color(BG()),
+                egui::RichText::new("Play").font(ui_font()).color(BG()),
             )
             .fill(GREEN());
             if tip(ui.add(play_btn), "Play the 16-step sequence").clicked() {
@@ -811,7 +811,7 @@ impl SynthDesigner {
             }
 
             let clear_btn = egui::Button::new(
-                egui::RichText::new("Clear").font(ui_font(14.0)).color(TEXT()),
+                egui::RichText::new("Clear").font(ui_font()).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(clear_btn), "Clear all steps").clicked() {
@@ -820,7 +820,7 @@ impl SynthDesigner {
             }
 
             let rand_btn = egui::Button::new(
-                egui::RichText::new("Random").font(ui_font(14.0)).color(TEXT()),
+                egui::RichText::new("Random").font(ui_font()).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(rand_btn), "Generate a random pentatonic pattern").clicked() {
@@ -828,7 +828,7 @@ impl SynthDesigner {
             }
 
             let oct_dn = egui::Button::new(
-                egui::RichText::new("Oct -").font(ui_font(14.0)).color(TEXT()),
+                egui::RichText::new("Oct -").font(ui_font()).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(oct_dn), "Shift all notes down one octave").clicked() {
@@ -836,7 +836,7 @@ impl SynthDesigner {
             }
 
             let oct_up = egui::Button::new(
-                egui::RichText::new("Oct +").font(ui_font(14.0)).color(TEXT()),
+                egui::RichText::new("Oct +").font(ui_font()).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(oct_up), "Shift all notes up one octave").clicked() {
@@ -848,7 +848,7 @@ impl SynthDesigner {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(steps_text)
-                            .font(mono_font(14.0))
+                            .font(mono_font())
                             .color(DIM()),
                     );
                 });
@@ -856,7 +856,7 @@ impl SynthDesigner {
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(steps_text)
-                        .font(mono_font(14.0))
+                        .font(mono_font())
                         .color(DIM()),
                 );
             }
@@ -899,7 +899,7 @@ impl SynthDesigner {
                 egui::pos2(x + step_w * 0.5, hdr_rect.center().y),
                 egui::Align2::CENTER_CENTER,
                 format!("{}", s + 1),
-                mono_font(14.0),
+                mono_font(),
                 col,
             );
         }
@@ -942,7 +942,7 @@ impl SynthDesigner {
                     egui::pos2(key_rect.right() - 4.0, key_rect.center().y),
                     egui::Align2::RIGHT_CENTER,
                     label,
-                    mono_font(14.0),
+                    mono_font(),
                     if is_c { ACCENT() } else if black { DIM() } else { SOFT() },
                 );
             }
@@ -1142,10 +1142,10 @@ impl SynthDesigner {
 
         // Volume strip header
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Volume").font(ui_font(14.0)).color(DIM()));
+            ui.label(egui::RichText::new("Volume").font(ui_font()).color(DIM()));
             ui.label(
                 egui::RichText::new("(drag bars 0.1..1.0)")
-                    .font(ui_font(14.0))
+                    .font(ui_font())
                     .color(DIM()),
             );
         });
@@ -1172,14 +1172,14 @@ impl SynthDesigner {
             egui::pos2(axis_rect.right() - 4.0, axis_rect.top() + 10.0),
             egui::Align2::RIGHT_CENTER,
             "1.0",
-            mono_font(14.0),
+            mono_font(),
             DIM(),
         );
         vp.text(
             egui::pos2(axis_rect.right() - 4.0, axis_rect.bottom() - 10.0),
             egui::Align2::RIGHT_CENTER,
             "0.1",
-            mono_font(14.0),
+            mono_font(),
             DIM(),
         );
 
@@ -1278,7 +1278,7 @@ impl SynthDesigner {
         let is_pico = pico();
         ui.horizontal_wrapped(|ui| {
             let play_btn = egui::Button::new(
-                egui::RichText::new("Play SFX").font(ui_font(14.0)).color(BG()),
+                egui::RichText::new("Play SFX").font(ui_font()).color(BG()),
             )
             .fill(GREEN());
             if tip(ui.add(play_btn), "Preview the current single sound effect").clicked() {
@@ -1292,7 +1292,7 @@ impl SynthDesigner {
                     fmt_num(self.synth.freq),
                     fmt_num(self.synth.dur)
                 ))
-                .font(mono_font(14.0))
+                .font(mono_font())
                 .color(SOFT()),
             );
         });
@@ -1375,25 +1375,25 @@ impl SynthDesigner {
         bar_ui.set_clip_rect(inner);
         bar_ui.label(
             egui::RichText::new("Use in Lua:")
-                .font(ui_font(14.0))
+                .font(ui_font())
                 .color(DIM()),
         );
         bar_ui.label(
             egui::RichText::new(&call)
-                .font(mono_font(14.0))
+                .font(mono_font())
                 .color(CYAN()),
         );
         bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let save_btn = egui::Button::new(
-                egui::RichText::new("Save").font(ui_font(14.0)).color(BG()),
+                egui::RichText::new("Save").font(ui_font()).color(BG()),
             )
             .fill(ACCENT());
             if tip(ui.add(save_btn), "Save current sound to sfx/<name>.json").clicked() {
                 self.save_current_sound(engine);
             }
             let copy_btn = egui::Button::new(
-                egui::RichText::new("Copy").font(ui_font(14.0)).color(TEXT()),
+                egui::RichText::new("Copy").font(ui_font()).color(TEXT()),
             )
             .fill(PANEL_HI());
             if tip(ui.add(copy_btn), "Copy sfx(\"<name>\") call to clipboard").clicked() {

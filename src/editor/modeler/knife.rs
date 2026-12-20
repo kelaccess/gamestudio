@@ -855,7 +855,7 @@ impl Modeler {
                 KnifeSnap::Edge(..) => "edge",
                 KnifeSnap::Vert(_) => "vertex",
             };
-            painter.text(hp + Vec2::new(12.0, 10.0), Align2::LEFT_TOP, label, ui_font(14.0), dot_col(snap));
+            painter.text(hp + Vec2::new(12.0, 10.0), Align2::LEFT_TOP, label, ui_font(), dot_col(snap));
         }
     }
 

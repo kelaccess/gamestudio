@@ -58,7 +58,7 @@ impl CursorStyle {
     pub fn label(self) -> &'static str {
         match self {
             CursorStyle::Line => "Line  |",
-            CursorStyle::Block => "Block  (classic terminal)",
+            CursorStyle::Block => "Block",
             CursorStyle::Underline => "Underline  _",
         }
     }
@@ -140,7 +140,7 @@ fn caret_c(a: u8) -> Color32 {
 
 pub fn highlight(text: &str, size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let font = mono_font(size);
+    let font = code_font(size);
     let fmt = |c: Color32| TextFormat { font_id: font.clone(), color: c, ..Default::default() };
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let n = chars.len();
@@ -493,7 +493,7 @@ impl CodeEditor {
         if self.tabs.is_empty() {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new("No file open").color(DIM()).size(sz(16.0)));
+                ui.label(egui::RichText::new("No file open").color(DIM()));
             });
             return false;
         }
@@ -712,7 +712,7 @@ impl CodeEditor {
         egui::ScrollArea::both().id_salt(("code_scroll", &tab.path)).auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(8.0);
             let line_count = tab.text.lines().count().max(1) + 1;
-            let char_w = ui.fonts(|f| f.glyph_width(&mono_font(font_size), '0'));
+            let char_w = ui.fonts(|f| f.glyph_width(&code_font(font_size), '0'));
             let gutter_w = (line_count.to_string().len().max(3) as f32) * char_w + 30.0;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -736,7 +736,7 @@ impl CodeEditor {
                 };
                 let out = egui::TextEdit::multiline(&mut tab.text)
                     .id(id)
-                    .font(mono_font(font_size))
+                    .font(code_font(font_size))
                     .code_editor()
                     .frame(false)
                     .lock_focus(true)
@@ -766,7 +766,7 @@ impl CodeEditor {
                                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                 let tp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("manual_link_tip")));
                                 let msg = format!("Ctrl+Click: manual for '{word}'");
-                                let g = tp.layout_no_wrap(msg, ui_font(14.0), TEXT());
+                                let g = tp.layout_no_wrap(msg, ui_font(), TEXT());
                                 let r = Rect::from_min_size(hpos + egui::vec2(12.0, 14.0), g.size() + egui::vec2(10.0, 4.0));
                                 tp.rect_filled(r, 0.0, PANEL());
                                 tp.rect_stroke(r, 0.0, egui::Stroke::new(1.0_f32, ACCENT()), egui::StrokeKind::Inside);
@@ -812,7 +812,7 @@ impl CodeEditor {
                             egui::pos2(gutter.right() - 16.0, r.center().y),
                             egui::Align2::RIGHT_CENTER,
                             line.to_string(),
-                            mono_font(font_size * 0.9),
+                            code_font(font_size),
                             if is_err {
                                 if diag_is_warn { YELLOW() } else { RED() }
                             } else if line == cur_line {
@@ -960,7 +960,7 @@ impl CodeEditor {
                                 // the letter under the block, in the background colour
                                 if pulse > 0.5 && b.distance(target) < 1.0 {
                                     if let Some(ch) = tab.text.chars().nth(cr.primary.ccursor.index).filter(|c| !c.is_whitespace()) {
-                                        p.text(b, egui::Align2::LEFT_TOP, ch, mono_font(font_size), BG());
+                                        p.text(b, egui::Align2::LEFT_TOP, ch, code_font(font_size), BG());
                                     }
                                 }
                             }
@@ -1038,21 +1038,18 @@ impl CodeEditor {
                     self.caret.target.x.min((ctx.screen_rect().right() - big(480.0, 580.0)).max(8.0)),
                     (self.caret.target.y + self.caret.height + 4.0).min((ctx.screen_rect().bottom() - 260.0).max(8.0)),
                 );
-                let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
                 egui::Area::new(egui::Id::new("code_suggest_popup"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(anchor)
                     .show(&ctx, |ui| {
-                        egui::Frame::new()
-                            .fill(PANEL())
-                            .stroke(egui::Stroke::new(stroke_w, ACCENT()))
+                        popup_frame(&ctx, ACCENT())
                             .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
                                 let pw = big(460.0, 560.0);
                                 ui.set_min_width(pw);
                                 ui.set_max_width(pw);
-                                let row_h = sz(14.0) + big(10.0, 12.0);
-                                let kind_col_w = ui.fonts(|f| f.layout_no_wrap("setting".into(), mono_font(14.0), TEXT()).size().x) + 12.0;
+                                let row_h = sz(TEXT_SIZE) + big(10.0, 12.0);
+                                let kind_col_w = ui.fonts(|f| f.layout_no_wrap("setting".into(), mono_font(), TEXT()).size().x) + 12.0;
                                 for (i, item) in res.items.iter().enumerate() {
                                     let sel = i == self.suggest_sel;
                                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::click());
@@ -1070,9 +1067,9 @@ impl CodeEditor {
                                         _ => DIM(),
                                     };
                                     let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
-                                    clip.text(egui::pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, item.kind, mono_font(14.0), kind_col);
-                                    clip.text(egui::pos2(rect.left() + 8.0 + kind_col_w, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(14.0), if sel { TEXT() } else { SOFT() });
-                                    clip.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(14.0), DIM());
+                                    clip.text(egui::pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, item.kind, mono_font(), kind_col);
+                                    clip.text(egui::pos2(rect.left() + 8.0 + kind_col_w, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(), if sel { TEXT() } else { SOFT() });
+                                    clip.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(), DIM());
                                     if resp.clicked() {
                                         picked = Some(item.clone());
                                     }

@@ -127,13 +127,11 @@ impl Editor {
                     }
                     match row {
                         AssetRow::Folder { key, label, count, collapsed } => {
-                            let arrow = if *collapsed { ">" } else { "v" };
                             let arrow_col = if resp.hovered() { TEXT() } else { DIM() };
-                            let arrow_g = p.layout_no_wrap(arrow.to_string(), ui_font(12.5), arrow_col);
-                            let name_g = p.layout_no_wrap(label.clone(), ui_font(14.0), TEXT());
-                            let count_g = p.layout_no_wrap(count.to_string(), ui_font(12.5), DIM());
+                            let name_g = p.layout_no_wrap(label.clone(), ui_font(), TEXT());
+                            let count_g = p.layout_no_wrap(count.to_string(), ui_font(), DIM());
                             let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
-                            clip.galley(egui::pos2(rect.left() + 8.0, rect.center().y - arrow_g.size().y / 2.0), arrow_g, arrow_col);
+                            style::fold_arrow(&clip, egui::pos2(rect.left() + 12.0, rect.center().y), !*collapsed, arrow_col);
                             clip.galley(egui::pos2(rect.left() + 22.0, rect.center().y - name_g.size().y / 2.0), name_g, TEXT());
                             clip.galley(egui::pos2(rect.right() - 6.0 - count_g.size().x, rect.center().y - count_g.size().y / 2.0), count_g, DIM());
                             if resp.clicked() {
@@ -157,8 +155,8 @@ impl Editor {
                             };
                             let (kind, col) = kind_of(path);
                             // the type label only shows when it fits next to the name
-                            let name_g = p.layout_no_wrap(display.clone(), ui_font(14.5), TEXT());
-                            let kind_g = p.layout_no_wrap(kind.to_string(), ui_font(12.5), col);
+                            let name_g = p.layout_no_wrap(display.clone(), ui_font(), TEXT());
+                            let kind_g = p.layout_no_wrap(kind.to_string(), ui_font(), col);
                             let indent = text_x - rect.left();
                             let fits = indent + name_g.size().x + kind_g.size().x + 16.0 <= rect.width();
                             let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));

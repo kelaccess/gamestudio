@@ -793,12 +793,12 @@ impl Editor {
             if age > 2.5 {
                 self.toast = None;
             } else {
-                let a = (1.0 - ((age - 2.0) / 0.5).max(0.0)).clamp(0.0, 1.0);
+                // fades out over its last half second (the retro look just cuts)
+                let a = if pico() { 1.0 } else { (1.0 - ((age - 2.0) / 0.5).max(0.0)).clamp(0.0, 1.0) };
                 let screen = ctx.screen_rect();
                 egui::Area::new(egui::Id::new("toast")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(screen.center().x - 160.0, screen.bottom() - 70.0)).show(ctx, |ui| {
-                    egui::Frame::new()
+                    popup_frame(ctx, col.gamma_multiply(a))
                         .fill(PANEL_HI().gamma_multiply(a))
-                        .stroke(egui::Stroke::new(1.0_f32, col.gamma_multiply(a)))
                         .inner_margin(egui::Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             ui.set_min_width(296.0);

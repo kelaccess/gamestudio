@@ -54,7 +54,7 @@ impl MenuBar {
         let mut run = None;
         let mut title_rects = Vec::new();
         for (i, (_, name, key)) in MENUS.iter().enumerate() {
-            let galley = ui.painter().layout_no_wrap(name.to_string(), ui_font(14.5), BAR_TEXT());
+            let galley = ui.painter().layout_no_wrap(name.to_string(), ui_font(), BAR_TEXT());
             let size = egui::vec2(galley.size().x + 22.0, ui.available_height());
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
             let open = self.open == Some(i);
@@ -66,8 +66,8 @@ impl MenuBar {
             ui.painter().rect_filled(rect, 0.0, fill);
             ui.painter().galley(rect.center() - galley.size() / 2.0, galley, BAR_TEXT());
             // underline the Alt mnemonic letter
-            let first = egui::pos2(rect.center().x - ui.painter().layout_no_wrap(name.to_string(), ui_font(14.5), TEXT()).size().x / 2.0, rect.center().y + big(8.0, 12.0));
-            let w = ui.painter().layout_no_wrap(key_letter(*key).to_string(), ui_font(14.5), TEXT()).size().x;
+            let first = egui::pos2(rect.center().x - ui.painter().layout_no_wrap(name.to_string(), ui_font(), TEXT()).size().x / 2.0, rect.center().y + big(8.0, 12.0));
+            let w = ui.painter().layout_no_wrap(key_letter(*key).to_string(), ui_font(), TEXT()).size().x;
             if ui.input(|i| i.modifiers.alt) || self.opened_by_keyboard && self.open.is_some() {
                 ui.painter().line_segment([first, first + egui::vec2(w, 0.0)], Stroke::new(big(1.0, 3.0), BAR_DIM()));
             }
@@ -221,9 +221,9 @@ impl MenuBar {
                             p.rect_filled(b.shrink(2.0), 0.0, ACCENT());
                         }
                     }
-                    p.text(egui::pos2(r.left() + big(26.0, 32.0), r.center().y), Align2::LEFT_CENTER, item.label, ui_font(14.5), col);
+                    p.text(egui::pos2(r.left() + big(26.0, 32.0), r.center().y), Align2::LEFT_CENTER, item.label, ui_font(), col);
                     if let Some(sc) = &item.shortcut {
-                        p.text(r.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, actions::shortcut_text(sc), ui_font(13.0), DIM());
+                        p.text(r.right_center() - egui::vec2(8.0, 0.0), Align2::RIGHT_CENTER, actions::shortcut_text(sc), ui_font(), DIM());
                     }
                     if is_sub {
                         let c = r.right_center() - egui::vec2(big(12.0, 16.0), 0.0);
@@ -244,7 +244,7 @@ impl MenuBar {
         let mut sub_rect = Rect::NOTHING;
         if let (Some(anchor), Some(si)) = (sub_anchor, self.sub) {
             let opts = &sub_opts;
-            let text_w = opts.iter().map(|o| ui.painter().layout_no_wrap(o.0.clone(), ui_font(14.5), TEXT()).size().x).fold(0.0, f32::max);
+            let text_w = opts.iter().map(|o| ui.painter().layout_no_wrap(o.0.clone(), ui_font(), TEXT()).size().x).fold(0.0, f32::max);
             let sw = (text_w + big(46.0, 56.0)).max(big(180.0, 260.0));
             let pos = egui::pos2(anchor.right() + 4.0, anchor.top() - 4.0);
             let resp = egui::Area::new(egui::Id::new("menu_sub")).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
@@ -274,7 +274,7 @@ impl MenuBar {
                     } else {
                         p.rect_stroke(b, 0.0, Stroke::new(1.0_f32, DIM()), egui::StrokeKind::Inside);
                     }
-                    p.text(egui::pos2(r.left() + big(26.0, 32.0), r.center().y), Align2::LEFT_CENTER, label, ui_font(14.5), col);
+                    p.text(egui::pos2(r.left() + big(26.0, 32.0), r.center().y), Align2::LEFT_CENTER, label, ui_font(), col);
                     if resp.clicked() && *enabled {
                         if let Some(c) = sub_choice(si) {
                             run = Some(Action::Pick(c, i as u8));

@@ -26,7 +26,7 @@ impl Modeler {
                     .unwrap_or_default();
 
                 if comps.is_empty() {
-                    ui.label(egui::RichText::new("(empty mesh)").font(ui_font(14.0)).color(DIM()));
+                    ui.label(egui::RichText::new("(empty mesh)").font(ui_font()).color(DIM()));
                 } else {
                     for (idx, (seed_face, face_count)) in comps.iter().enumerate() {
                         let selected = active_part.contains(seed_face);
@@ -35,7 +35,7 @@ impl Modeler {
                         let fg = if selected { ACCENT() } else { TEXT() };
                         let resp = ui.add_sized(
                             Vec2::new(ui.available_width(), 26.0),
-                            egui::Button::new(egui::RichText::new(label).font(ui_font(14.0)).color(fg))
+                            egui::Button::new(egui::RichText::new(label).font(ui_font()).color(fg))
                                 .fill(fill)
                                 .stroke(if selected {
                                     Stroke::new(1.0_f32, ACCENT())
@@ -65,7 +65,7 @@ impl Modeler {
                     }
                 }
 
-                ui.label(egui::RichText::new("Load OBJ").font(ui_font(14.0)).color(DIM()));
+                ui.label(egui::RichText::new("Load OBJ").font(ui_font()).color(DIM()));
                 let combo_label = if self.selected_obj.is_empty() {
                     "(none)".to_string()
                 } else {
@@ -83,7 +83,7 @@ impl Modeler {
                 let can_load = !self.selected_obj.is_empty();
                 let load_btn = egui::Button::new(
                     egui::RichText::new("Load OBJ")
-                        .font(ui_font(14.0))
+                        .font(ui_font())
                         .color(if can_load { TEXT() } else { DIM() }),
                 )
                 .fill(PANEL_HI())
@@ -94,17 +94,17 @@ impl Modeler {
                 }
 
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Name").font(ui_font(14.0)).color(DIM()));
+                ui.label(egui::RichText::new("Name").font(ui_font()).color(DIM()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.name)
                         .desired_width(ui.available_width())
-                        .font(mono_font(14.0)),
+                        .font(mono_font()),
                 );
                 ui.add_space(4.0);
 
                 let full_w = ui.available_width().max(80.0);
                 let save_btn = egui::Button::new(
-                    egui::RichText::new("Save OBJ").font(ui_font(14.0)).color(TEXT()),
+                    egui::RichText::new("Save OBJ").font(ui_font()).color(TEXT()),
                 )
                 .fill(PANEL_HI())
                 .min_size(Vec2::new(full_w, 26.0));
@@ -114,7 +114,7 @@ impl Modeler {
                 ui.add_space(3.0);
 
                 let add_btn = egui::Button::new(
-                    egui::RichText::new("Add to Scene").font(ui_font(14.0)).color(BG()),
+                    egui::RichText::new("Add to Scene").font(ui_font()).color(BG()),
                 )
                 .fill(ACCENT())
                 .min_size(Vec2::new(full_w, 26.0));
@@ -126,7 +126,7 @@ impl Modeler {
             });
 
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(&self.status).font(ui_font(14.0)).color(DIM()));
+            ui.label(egui::RichText::new(&self.status).font(ui_font()).color(DIM()));
         });
 
         add_to_scene
@@ -154,7 +154,7 @@ impl Modeler {
             Pos2::new(vp_rect.min.x + 10.0, tb_bottom + 6.0),
             Align2::LEFT_TOP,
             stats,
-            mono_font(14.0),
+            mono_font(),
             TEXT(),
         );
         let bevel_hint = format!(
@@ -174,7 +174,7 @@ impl Modeler {
         };
         let hint_col = with_alpha(TEXT(), 175);
         let text = Self::fit_hint(ui, hint, (vp_rect.width() - 16.0).max(80.0));
-        let galley = ui.fonts(|f| f.layout_no_wrap(text, ui_font(14.0), hint_col));
+        let galley = ui.fonts(|f| f.layout_no_wrap(text, ui_font(), hint_col));
         let hint_pos = Pos2::new(vp_rect.min.x + 8.0, vp_rect.max.y - 6.0 - galley.size().y);
         painter.galley(hint_pos, galley, hint_col);
 
@@ -226,7 +226,7 @@ impl Modeler {
                         let tb_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
                             let b = egui::Button::new(
                                 egui::RichText::new(label)
-                                    .font(ui_font(14.0))
+                                    .font(ui_font())
                                     .color(if active { BG() } else { TEXT() }),
                             )
                             .fill(if active { ACCENT() } else { PANEL_HI() });
@@ -249,7 +249,7 @@ impl Modeler {
                         } else {
                             let cur = modes.iter().find(|m| m.0 == self.mode).map(|m| m.1).unwrap_or("Face");
                             let resp = egui::ComboBox::from_id_salt("modeler_mode_combo")
-                                .selected_text(egui::RichText::new(cur).font(ui_font(14.0)))
+                                .selected_text(egui::RichText::new(cur).font(ui_font()))
                                 .width(52.0)
                                 .show_ui(ui, |ui| {
                                     for (i, (mode, label, help)) in modes.iter().enumerate() {
@@ -324,7 +324,7 @@ impl Modeler {
                             }
                         } else {
                             let resp = egui::ComboBox::from_id_salt("modeler_view_combo")
-                                .selected_text(egui::RichText::new("View").font(ui_font(14.0)))
+                                .selected_text(egui::RichText::new("View").font(ui_font()))
                                 .width(36.0)
                                 .show_ui(ui, |ui| {
                                     for (label, yaw, pitch, help) in views {
@@ -366,7 +366,7 @@ impl Modeler {
 
                         if wide {
                             ui.separator();
-                            ui.label(egui::RichText::new("Sym").font(ui_font(14.0)).color(DIM()));
+                            ui.label(egui::RichText::new("Sym").font(ui_font()).color(DIM()));
                         }
                         for (label, axis, on) in [("SX", 'X', self.sym_x), ("SY", 'Y', self.sym_y), ("SZ", 'Z', self.sym_z)] {
                             if tb_btn(ui, label, on, &format!("Live {axis}-axis symmetry")) {
@@ -420,7 +420,7 @@ impl Modeler {
     /// Longest prefix of `hint` that fits `max_w` on one line, cut at a hint separator (" | " or ", ")
     /// and ending in "..." when something was dropped.
     pub(super) fn fit_hint(ui: &egui::Ui, hint: &str, max_w: f32) -> String {
-        let measure = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_string(), ui_font(14.0), Color32::WHITE).size().x);
+        let measure = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_string(), ui_font(), Color32::WHITE).size().x);
         if measure(hint) <= max_w {
             return hint.to_string();
         }
@@ -459,8 +459,8 @@ impl Modeler {
                     EditMode::Paint => "Paint",
                 };
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Mode").font(ui_font(14.0)).color(DIM()));
-                    ui.label(egui::RichText::new(mode_str).font(ui_font(14.0)).color(ACCENT()).strong());
+                    ui.label(egui::RichText::new("Mode").font(ui_font()).color(DIM()));
+                    ui.label(egui::RichText::new(mode_str).font(ui_font()).color(ACCENT()).strong());
                 });
                 let sel_summary = match self.mode {
                     EditMode::Face => {
@@ -500,7 +500,7 @@ impl Modeler {
                         format!("{n} face(s) selected for Color / Texture")
                     }
                 };
-                ui.label(egui::RichText::new(sel_summary).font(ui_font(14.0)).color(TEXT()));
+                ui.label(egui::RichText::new(sel_summary).font(ui_font()).color(TEXT()));
                 if self.mode == EditMode::Paint {
                     ui.horizontal(|ui| {
                         let c = self.paint.color;
@@ -509,20 +509,20 @@ impl Modeler {
                         ui.painter().rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
                         ui.label(
                             egui::RichText::new(format!("Color #{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
-                                .font(mono_font(14.0))
+                                .font(mono_font())
                                 .color(TEXT()),
                         );
                     });
                 }
                 ui.label(
                     egui::RichText::new(format!(
-                        "V: {}   F: {}   T: {}   Parts: {}",
+                        "V: {}   F: {}   T: {}\nParts: {}",
                         self.mesh.verts.len(),
                         self.mesh.faces.len(),
                         self.mesh.tri_count(),
                         self.mesh.count_components()
                     ))
-                    .font(mono_font(14.0))
+                    .font(mono_font())
                     .color(DIM()),
                 );
             });
@@ -624,7 +624,7 @@ impl Modeler {
         let pair_btn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
             let b = egui::Button::new(
                 egui::RichText::new(label)
-                    .font(ui_font(14.0))
+                    .font(ui_font())
                     .color(if has_face { col } else { DIM() }),
             )
             .fill(PANEL_HI())
@@ -632,7 +632,7 @@ impl Modeler {
             tip(ui.add_enabled(has_face, b), help).clicked()
         };
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Extrude (E)", "Extrude selected face(s) along normal (E)", TEXT()) {
                 let mut faces = self.selected_faces_vec();
@@ -670,7 +670,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Scale 0.8x", "Scale selection down by 0.8x", TEXT()) {
                 if self.sel_all || self.mode == EditMode::Object || self.sel_faces.len() > 1 {
@@ -714,7 +714,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Move +", "Move selected face(s) outward along normal (+0.2)", TEXT()) {
                 if self.sel_faces.len() > 1 {
@@ -756,7 +756,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Pinch", "Collapse selected face to a single point", TEXT()) {
                 if let Some(fi) = self.sel_face {
@@ -793,7 +793,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Bevel (Ctrl+B)", "Chamfer the border of the selected face(s) at the Bevel width (Ctrl+B: interactive, mouse sets width)", TEXT()) {
                 self.bevel_selected();
@@ -804,13 +804,13 @@ impl Modeler {
         });
         ui.label(
             egui::RichText::new("Alt+Click: face loop (Shift adds)")
-                .font(ui_font(14.0))
+                .font(ui_font())
                 .color(DIM()),
         );
         ui.add_space(2.0);
         let del_btn = egui::Button::new(
             egui::RichText::new("Delete Face")
-                .font(ui_font(14.0))
+                .font(ui_font())
                 .color(if has_face { RED() } else { DIM() }),
         )
         .fill(PANEL_HI())
@@ -827,7 +827,7 @@ impl Modeler {
             let mut any_started = false;
             let mut changed = false;
 
-            ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(14.0)).color(CYAN()));
+            ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font()).color(CYAN()));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -836,7 +836,7 @@ impl Modeler {
                     ("Y", AXIS[1], &mut v.y),
                     ("Z", AXIS[2], &mut v.z),
                 ] {
-                    ui.label(egui::RichText::new(axis).font(ui_font(14.0)).color(col).strong());
+                    ui.label(egui::RichText::new(axis).font(ui_font()).color(col).strong());
                     let resp = ui.add(egui::DragValue::new(val).speed(0.03));
                     drag_lock(&resp);
                     if resp.drag_started() {
@@ -876,7 +876,7 @@ impl Modeler {
         } else {
             ui.label(
                 egui::RichText::new("Switch to Vert (2) and click a vertex.")
-                    .font(ui_font(14.0))
+                    .font(ui_font())
                     .color(DIM()),
             );
         }
@@ -885,12 +885,12 @@ impl Modeler {
         ui.add(egui::Slider::new(&mut self.bevel_width, 0.01..=0.5).text("Bevel"));
         let has_vert = !self.sel_verts.is_empty() || self.sel_vert.is_some_and(|vi| vi < self.mesh.verts.len());
         let vbtn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let vbtn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
                 let b = egui::Button::new(
                     egui::RichText::new(label)
-                        .font(ui_font(14.0))
+                        .font(ui_font())
                         .color(if has_vert { TEXT() } else { DIM() }),
                 )
                 .fill(PANEL_HI())
@@ -906,12 +906,12 @@ impl Modeler {
         });
         ui.label(
             egui::RichText::new("Alt+Click: edge loop (Shift adds)")
-                .font(ui_font(14.0))
+                .font(ui_font())
                 .color(DIM()),
         );
         ui.add_space(2.0);
         let merge_btn = egui::Button::new(
-            egui::RichText::new("Merge Nearby").font(ui_font(14.0)).color(TEXT()),
+            egui::RichText::new("Merge Nearby").font(ui_font()).color(TEXT()),
         )
         .fill(PANEL_HI())
         .min_size(Vec2::new(ui.available_width(), 26.0));
@@ -930,7 +930,7 @@ impl Modeler {
         let pbtn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
             let b = egui::Button::new(
                 egui::RichText::new(label)
-                    .font(ui_font(14.0))
+                    .font(ui_font())
                     .color(if has_part { col } else { DIM() }),
             )
             .fill(PANEL_HI())
@@ -938,13 +938,13 @@ impl Modeler {
             tip(ui.add_enabled(has_part, b), help).clicked()
         };
         let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-            let b = egui::Button::new(egui::RichText::new(label).font(ui_font(14.0)).color(TEXT()))
+            let b = egui::Button::new(egui::RichText::new(label).font(ui_font()).color(TEXT()))
                 .fill(PANEL_HI())
                 .min_size(Vec2::new(btn_w, 26.0));
             tip(ui.add(b), help).clicked()
         };
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pbtn(ui, "Duplicate", "Duplicate the selected connected part", TEXT()) {
                 if let Some(fi) = self.sel_face {
@@ -960,7 +960,7 @@ impl Modeler {
             }
         });
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Subdivide All", "Subdivide all faces into quads using shared edge midpoints") {
                 self.push_undo();
@@ -975,7 +975,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Ground", "Shift mesh vertically so min Y = 0") {
                 self.push_undo();
@@ -989,7 +989,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Flip Normals", "Reverse winding of every face") {
                 self.push_undo();
@@ -1003,7 +1003,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Auto Mirror X", "Cut negative X, mirror positive X, weld seam, enable Sym X") {
                 self.push_undo();
@@ -1020,7 +1020,7 @@ impl Modeler {
             }
         });
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Merge Doubles", "Weld vertices closer than 0.01") {
                 self.push_undo();
