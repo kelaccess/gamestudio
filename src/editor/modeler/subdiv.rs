@@ -501,7 +501,7 @@ impl Modeler {
 
     /// Subdivide picker (type, cuts / levels, Apply) shared by Face Ops and Mesh tools.
     pub(super) fn draw_subdivide_controls(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(new_tag("Subdivide")).font(ui_font()).color(DIM()));
+        ui.label(egui::RichText::new("Subdivide").font(ui_font()).color(DIM()));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let resp = egui::ComboBox::from_id_salt(("modeler_subdiv_kind", ui.id()))

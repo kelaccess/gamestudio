@@ -1,4 +1,4 @@
-# GameStudio Handoff (v0.2.3, branch beta)
+# GameStudio Handoff (v0.2.4, branch beta)
 
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
@@ -45,6 +45,8 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 - `src/editor/panels.rs`: shared property widgets; `panels/{hierarchy,assets,inspector,console,windows}.rs`.
 - `src/editor/modeler.rs`: Modeler state, undo, small helpers; `modeler/{mesh,primitives,select,bevel,obj,input,sculpt,view,ui,color,debug,symmetry,knife,paint,tests}.rs`. Children use `use super::*;`.
 - **Symmetry:** always go through `symmetry::SymMap` (`sym_map()`, `enforce`, `expand`, `expand_faces`) or `sym_images`/`masks`; never hand-roll per-axis mirror loops.
+- **User experience rule:** the user should not have to manage folders and files; the editor handles them (hide unused files, pins, editor-driven actions instead of path typing where possible).
+- **Unused files / pins:** `editor/usage.rs` (reference scan, tested); `prefs.hide_unused`, `prefs.pins` (per project folder); drawn in `panels/assets.rs`.
 - **"*new" tags:** label controls added in the current update with `style::new_tag(label)`; at the start of each update remove all existing `new_tag(` uses first.
 - **Subdivide:** `modeler/subdiv.rs` (`SubdivKind`, `EditMesh::subdivide_kind`); always go through `replace_faces_resampled` so paint and neighbours stay intact.
 - **Styling:** one text size (`style::TEXT_SIZE`, `ui_font()`, `mono_font()`; `code_font(size)` only for the code editor). Floating boxes use `style::animated_window` (windows) or `style::popup_frame` (prompts/popups). Hover fades go through `style::anim` (instant in retro). Expand arrows: `style::fold_arrow`. Bar heights: `style::top_bar_h()` / `status_bar_h()`. Window titles are written in normal case; the retro look upper-cases them.

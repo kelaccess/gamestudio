@@ -19,6 +19,7 @@ pub mod projects;
 mod scene_view;
 pub mod style;
 pub mod synth_panel;
+mod usage;
 
 use crate::engine::{Engine, RunState};
 use crate::project::Scene;
@@ -111,6 +112,12 @@ pub struct Prefs {
     /// 3D Modeler: Tools panel moved into a left-panel tab plus a toolbar row.
     #[serde(default)]
     pub modeler_tools_left: bool,
+    /// Project files: hide files nothing in the project uses.
+    #[serde(default = "default_true")]
+    pub hide_unused: bool,
+    /// Project files pinned to the top of the list, per project folder.
+    #[serde(default)]
+    pub pins: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn default_true() -> bool {
@@ -123,7 +130,7 @@ fn default_look_sensitivity() -> f32 {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0, show_poly_counter: true, manual_rect: None, api_rect: None, modeler_tools_left: false }
+        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0, show_poly_counter: true, manual_rect: None, api_rect: None, modeler_tools_left: false, hide_unused: true, pins: Default::default() }
     }
 }
 
@@ -225,6 +232,8 @@ pub struct Editor {
     hier_drag: Option<Handle>,
     hier_rows: Vec<Handle>,
     files: Vec<String>,
+    /// Files nothing in the project refers to (hidden while `prefs.hide_unused`).
+    unused_files: std::collections::BTreeSet<String>,
     files_time: Option<Instant>,
     asset_sel: usize,
     asset_filter: String,
@@ -304,6 +313,7 @@ impl Editor {
             hier_drag: None,
             hier_rows: Vec::new(),
             files: Vec::new(),
+            unused_files: Default::default(),
             files_time: None,
             asset_sel: 0,
             asset_filter: String::new(),
@@ -629,6 +639,12 @@ impl Editor {
             }
         }
         walk(&engine.root, &engine.root, &mut out, 0);
+        for f in &mut out {
+            *f = f.replace('\\', "/");
+        }
+        let mut roots: Vec<String> = self.code.tabs.iter().map(|t| t.path.clone()).collect();
+        roots.push(crate::project::scene_rel(&engine.scene_name));
+        self.unused_files = usage::unused_files(&engine.root, &out, &roots);
         self.files = out;
     }
 

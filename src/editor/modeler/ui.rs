@@ -8,8 +8,7 @@ impl Modeler {
     pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
         let mut add_to_scene: Option<String> = None;
         if self.tools_left {
-            let tools = new_tag("Tools");
-            if let Some(i) = panel_tabs(ui, &["Model", &tools], usize::from(self.left_tools_tab)) {
+            if let Some(i) = panel_tabs(ui, &["Model", "Tools"], usize::from(self.left_tools_tab)) {
                 self.left_tools_tab = i == 1;
             }
             if self.left_tools_tab {
@@ -1044,7 +1043,7 @@ impl Modeler {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let b = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-                let btn = egui::Button::new(egui::RichText::new(new_tag(label)).font(ui_font()).color(TEXT())).fill(PANEL_HI());
+                let btn = egui::Button::new(egui::RichText::new(label).font(ui_font()).color(TEXT())).fill(PANEL_HI());
                 tip(ui.add(btn), help).clicked()
             };
             if self.mode != EditMode::Object {

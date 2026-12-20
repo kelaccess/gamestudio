@@ -14,13 +14,22 @@ impl Editor {
         }
         let mut run_action: Option<Action> = None;
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if style::tip(ui.small_button("+ Script"), "Create a new Lua script in scripts/").clicked() {
                 run_action = Some(Action::NewScript);
             }
             if style::tip(ui.small_button("Import"), "Copy models, images, or sounds into this project").clicked() {
                 run_action = Some(Action::Import);
+            }
+            let n = self.unused_files.len();
+            if n > 0 || !self.prefs.hide_unused {
+                let label = if self.prefs.hide_unused { format!("{n} unused hidden") } else { "Hide unused".to_string() };
+                let help = "Files no scene, prefab or used script refers to. Hiding only hides them from this list, nothing is deleted";
+                if style::tip(ui.small_button(style::new_tag(&label)), help).clicked() {
+                    self.prefs.hide_unused = !self.prefs.hide_unused;
+                    self.prefs.save();
+                }
             }
         });
         ui.add_space(2.0);
@@ -32,8 +41,14 @@ impl Editor {
 
         let mut folders: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
         let mut root_files: Vec<String> = Vec::new();
+        let pin_key = engine.root.display().to_string();
+        let pins: Vec<String> = self.prefs.pins.get(&pin_key).map(|v| v.iter().filter(|p| self.files.contains(p)).cloned().collect()).unwrap_or_default();
+        let mut pin_toggle: Option<String> = None;
         for f in &self.files {
             if filtering && !f.to_lowercase().contains(&filter) {
+                continue;
+            }
+            if pins.contains(f) || (self.prefs.hide_unused && !filtering && self.unused_files.contains(f)) {
                 continue;
             }
             if let Some((dir, rest)) = f.split_once('/') {
@@ -49,6 +64,19 @@ impl Editor {
         }
 
         let mut rows: Vec<AssetRow> = Vec::new();
+        let shown_pins: Vec<&String> = pins.iter().filter(|f| !filtering || f.to_lowercase().contains(&filter)).collect();
+        if !shown_pins.is_empty() {
+            // "\u{1}" keeps the group's collapse key apart from any real folder name.
+            let key = "\u{1}pinned".to_string();
+            let count = shown_pins.len();
+            let collapsed = !filtering && collapsed_dirs.contains(&key);
+            rows.push(AssetRow::Folder { key, label: style::new_tag("pinned"), count, collapsed });
+            if !collapsed {
+                for (idx, path) in shown_pins.into_iter().enumerate() {
+                    rows.push(AssetRow::File { display: path.clone(), path: path.clone(), in_folder: true, is_last: idx + 1 == count });
+                }
+            }
+        }
         for (dir, files) in folders {
             let count = files.len();
             let collapsed = !filtering && collapsed_dirs.contains(&dir);
@@ -217,6 +245,12 @@ impl Editor {
                                     ui.close_menu();
                                 }
                                 ui.separator();
+                                let pinned = pins.contains(path);
+                                let label = if pinned { "Unpin".to_string() } else { style::new_tag("Pin to top") };
+                                if ui.button(label).clicked() {
+                                    pin_toggle = Some(path.clone());
+                                    ui.close_menu();
+                                }
                                 if ui.button("Copy path").clicked() {
                                     ctx.copy_text(path.clone());
                                     self.toast("copied path", GREEN());
@@ -248,6 +282,15 @@ impl Editor {
             ctx.data_mut(|d| {
                 *d.get_temp_mut_or_default::<std::collections::BTreeSet<String>>(collapsed_id) = collapsed_dirs;
             });
+        }
+        if let Some(f) = pin_toggle {
+            let list = self.prefs.pins.entry(pin_key).or_default();
+            if let Some(i) = list.iter().position(|p| *p == f) {
+                list.remove(i);
+            } else {
+                list.push(f);
+            }
+            self.prefs.save();
         }
         if let Some(a) = run_action {
             self.run(a, ctx, engine);
