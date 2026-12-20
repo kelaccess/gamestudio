@@ -1729,6 +1729,9 @@ impl Editor {
                     ui.label("code font size");
                     changed |= ui.add(egui::Slider::new(&mut self.prefs.code_size, 9.0..=28.0).step_by(0.5)).changed();
                     ui.end_row();
+                    ui.label("3D sensitivity");
+                    changed |= ui.add(egui::Slider::new(&mut self.prefs.look_sensitivity, 0.1..=4.0).step_by(0.05).suffix("x")).changed();
+                    ui.end_row();
                     ui.label("animated caret");
                     changed |= style::checkbox(ui, &mut self.prefs.smooth_caret, "glide + trail + pulse").changed();
                     ui.end_row();

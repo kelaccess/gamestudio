@@ -21,6 +21,7 @@ pub struct Input {
     /// Mouse position in game (low-res) pixels.
     pub mouse_game: Vec2,
     pub mouse_delta: Vec2,
+    pub mouse_sensitivity: f32,
     pub wheel: f32,
     mbtn: [bool; 3],
     mbtn_pressed: [bool; 3],
@@ -157,6 +158,7 @@ impl Input {
             mouse_px: Vec2::ZERO,
             mouse_game: Vec2::ZERO,
             mouse_delta: Vec2::ZERO,
+            mouse_sensitivity: 1.0,
             wheel: 0.0,
             mbtn: [false; 3],
             mbtn_pressed: [false; 3],
@@ -217,7 +219,8 @@ impl Input {
     }
 
     pub fn on_mouse_motion(&mut self, dx: f64, dy: f64) {
-        self.mouse_delta += Vec2::new(dx as f32, dy as f32);
+        let sens = self.mouse_sensitivity.clamp(0.1, 4.0);
+        self.mouse_delta += Vec2::new(dx as f32, dy as f32) * sens;
     }
 
     pub fn release_all(&mut self) {

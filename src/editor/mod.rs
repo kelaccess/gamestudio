@@ -94,11 +94,18 @@ pub struct Prefs {
     pub recent: Vec<String>,
     /// Folder whose projects the project viewer lists (default ~/GameStudio).
     pub projects_dir: String,
+    /// Global 3D mouse look/orbit/pan sensitivity multiplier.
+    #[serde(default = "default_look_sensitivity")]
+    pub look_sensitivity: f32,
+}
+
+fn default_look_sensitivity() -> f32 {
+    1.0
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir() }
+        Self { ui_scale: 1.0, code_size: 15.0, smooth_caret: true, auto_restart: true, layout: Layout::Docked, pico: true, scheme: String::new(), boot_screen: true, font: String::new(), cursor: "line".into(), advanced_look: false, recent: Vec::new(), projects_dir: projects::default_projects_dir(), look_sensitivity: 1.0 }
     }
 }
 
@@ -1337,6 +1344,10 @@ impl Editor {
         engine.auto_restart = self.prefs.auto_restart;
         self.code.font_size = self.prefs.code_size;
         self.code.smooth_caret = self.prefs.smooth_caret;
+        let sens = self.prefs.look_sensitivity.clamp(0.1, 4.0);
+        self.view.sensitivity = sens;
+        self.modeler.sensitivity = sens;
+        engine.shared.borrow_mut().input.mouse_sensitivity = sens;
         if engine.state != self.last_state {
             if engine.state == RunState::Editing {
                 self.game_focus = !self.visible;

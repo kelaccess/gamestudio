@@ -582,7 +582,7 @@ impl SynthDesigner {
             .id_salt("synth_sidebar_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let inner_w = (ui.available_width() - 12.0).max(160.0);
+                let inner_w = (ui.available_width() - 16.0).max(150.0);
                 ui.set_max_width(inner_w);
                 style::panel_header(ui, "SYNTH", true);
                 ui.add_space(6.0);
@@ -591,8 +591,8 @@ impl SynthDesigner {
                 ui.label(egui::RichText::new("Name").font(ui_font(14.0)).color(DIM()));
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    let save_w = 56.0_f32;
-                    let name_w = (inner_w - save_w - 14.0).max(60.0);
+                    let save_w = 60.0_f32;
+                    let name_w = (inner_w - save_w - 18.0).max(60.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sound_name)
                             .font(mono_font(14.0))
@@ -718,7 +718,7 @@ impl SynthDesigner {
                         );
                     });
                 });
-                ui.spacing_mut().slider_width = (inner_w - 92.0).max(60.0);
+                ui.spacing_mut().slider_width = (inner_w - 104.0).max(50.0);
                 let step_resp = ui.add(
                     egui::Slider::new(&mut self.step_ms, 40.0..=300.0)
                         .suffix(" ms")
@@ -735,9 +735,9 @@ impl SynthDesigner {
                             .color(DIM()),
                     );
                     ui.add_space(2.0);
-                    let label_w = 78.0_f32;
-                    let value_w = 78.0_f32;
-                    let slider_w = (inner_w - label_w - value_w - 14.0).max(40.0);
+                    let label_w = 92.0_f32;
+                    let value_w = 88.0_f32;
+                    let slider_w = (inner_w - label_w - value_w - 18.0).max(36.0);
                     egui::Grid::new("synth_single_params")
                         .num_columns(2)
                         .spacing([6.0, 6.0])

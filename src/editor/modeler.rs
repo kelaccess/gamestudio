@@ -4,7 +4,7 @@ use super::style::*;
 use crate::engine::Engine;
 use egui::{Align2, Color32, CornerRadius, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use glam::{vec3, Vec3};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
 const MAX_UNDO: usize = 32;
@@ -16,6 +16,11 @@ enum EditMode {
     Face,
     Vertex,
     Object,
+}
+
+enum FaceSelectDrag {
+    Brush,
+    Box { start: Pos2, cur: Pos2, additive: bool },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -889,8 +894,11 @@ pub struct Modeler {
     mesh: EditMesh,
     mode: EditMode,
     sel_face: Option<usize>,
+    sel_faces: BTreeSet<usize>,
     sel_vert: Option<usize>,
     sel_all: bool,
+    select_drag: Option<FaceSelectDrag>,
+    pub sensitivity: f32,
     extrude_dist: f32,
     inset_scale: f32,
     yaw: f32,
@@ -917,8 +925,11 @@ impl Default for Modeler {
             mesh: EditMesh::cube(),
             mode: EditMode::Face,
             sel_face: Some(0),
+            sel_faces: BTreeSet::from([0]),
             sel_vert: Some(0),
             sel_all: false,
+            select_drag: None,
+            sensitivity: 1.0,
             extrude_dist: 0.4,
             inset_scale: 0.75,
             yaw: 0.72,
@@ -959,11 +970,12 @@ impl Modeler {
     }
 
     pub fn has_selection(&self) -> bool {
-        self.sel_all || self.sel_face.is_some() || self.sel_vert.is_some()
+        self.sel_all || self.sel_face.is_some() || !self.sel_faces.is_empty() || self.sel_vert.is_some()
     }
 
     pub fn select_all(&mut self) {
         self.sel_all = true;
+        self.sel_faces = (0..self.mesh.faces.len()).collect();
         self.sel_face = if !self.mesh.faces.is_empty() { Some(0) } else { None };
         self.sel_vert = if !self.mesh.verts.is_empty() { Some(0) } else { None };
         self.status = format!(
@@ -975,9 +987,11 @@ impl Modeler {
 
     pub fn clear_selection(&mut self) {
         self.sel_all = false;
+        self.sel_faces.clear();
         self.sel_face = None;
         self.sel_vert = None;
         self.gizmo_drag = None;
+        self.select_drag = None;
         self.status = "selection cleared".into();
     }
 
@@ -1006,14 +1020,19 @@ impl Modeler {
     }
 
     fn clamp_selection(&mut self) {
+        self.sel_faces.retain(|&fi| fi < self.mesh.faces.len());
         if let Some(fi) = self.sel_face {
             if fi >= self.mesh.faces.len() {
-                self.sel_face = if self.mesh.faces.is_empty() {
-                    None
-                } else {
-                    Some(self.mesh.faces.len() - 1)
-                };
+                self.sel_face = self.sel_faces.iter().next_back().copied().or_else(|| {
+                    if self.mesh.faces.is_empty() {
+                        None
+                    } else {
+                        Some(self.mesh.faces.len() - 1)
+                    }
+                });
             }
+        } else {
+            self.sel_face = self.sel_faces.iter().next_back().copied();
         }
         if let Some(vi) = self.sel_vert {
             if vi >= self.mesh.verts.len() {
@@ -1031,7 +1050,11 @@ impl Modeler {
         self.push_undo();
         self.mesh = mesh;
         self.sel_all = false;
+        self.sel_faces.clear();
         self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+        if let Some(f) = self.sel_face {
+            self.sel_faces.insert(f);
+        }
         self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
         self.status = format!("created {label}");
     }
@@ -1040,6 +1063,8 @@ impl Modeler {
         self.push_undo();
         let new_face = self.mesh.append_mesh(prim, Vec3::ZERO);
         self.sel_all = false;
+        self.sel_faces.clear();
+        self.sel_faces.insert(new_face);
         self.sel_face = Some(new_face);
         self.status = format!("appended {label}");
     }
@@ -1120,7 +1145,11 @@ impl Modeler {
         self.push_undo();
         self.mesh = EditMesh::cube();
         self.sel_all = false;
+        self.sel_faces.clear();
         self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+        if let Some(f) = self.sel_face {
+            self.sel_faces.insert(f);
+        }
         self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
         self.gizmo_drag = None;
         self.name = DEFAULT_MODEL_NAME.into();
@@ -1140,7 +1169,11 @@ impl Modeler {
                     self.push_undo();
                     self.mesh = mesh;
                     self.sel_all = false;
+                    self.sel_faces.clear();
                     self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+                    if let Some(f) = self.sel_face {
+                        self.sel_faces.insert(f);
+                    }
                     self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
                     if let Some(stem) = std::path::Path::new(filename).file_stem().and_then(|s| s.to_str()) {
                         self.name = stem.to_string();
@@ -1190,10 +1223,15 @@ impl Modeler {
             return Some(sum / (self.mesh.verts.len() as f32));
         }
         match self.mode {
-            EditMode::Face => self
-                .sel_face
-                .filter(|&fi| fi < self.mesh.faces.len())
-                .map(|fi| self.mesh.face_center(fi)),
+            EditMode::Face => {
+                let verts = self.selection_verts();
+                if verts.is_empty() {
+                    None
+                } else {
+                    let sum = verts.iter().fold(Vec3::ZERO, |acc, &vi| acc + self.mesh.verts[vi]);
+                    Some(sum / (verts.len() as f32))
+                }
+            }
             EditMode::Vertex => self
                 .sel_vert
                 .filter(|&vi| vi < self.mesh.verts.len())
@@ -1205,16 +1243,30 @@ impl Modeler {
         }
     }
 
+    fn selected_faces_vec(&self) -> Vec<usize> {
+        let mut faces: Vec<usize> = self
+            .sel_faces
+            .iter()
+            .copied()
+            .filter(|&fi| fi < self.mesh.faces.len())
+            .collect();
+        if faces.is_empty() {
+            if let Some(fi) = self.sel_face.filter(|&fi| fi < self.mesh.faces.len()) {
+                faces.push(fi);
+            }
+        }
+        faces
+    }
+
     fn selection_verts(&self) -> Vec<usize> {
         if self.sel_all {
             return (0..self.mesh.verts.len()).collect();
         }
         match self.mode {
-            EditMode::Face => self
-                .sel_face
-                .filter(|&fi| fi < self.mesh.faces.len())
-                .map(|fi| self.mesh.unique_verts_of_faces(&[fi]))
-                .unwrap_or_default(),
+            EditMode::Face => {
+                let faces = self.selected_faces_vec();
+                self.mesh.unique_verts_of_faces(&faces)
+            }
             EditMode::Vertex => self
                 .sel_vert
                 .filter(|&vi| vi < self.mesh.verts.len())
@@ -1315,17 +1367,37 @@ impl Modeler {
             };
         }
         if do_extrude {
-            if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+            let mut faces = self.selected_faces_vec();
+            if !faces.is_empty() {
+                faces.sort_unstable_by(|a, b| b.cmp(a));
                 self.push_undo();
-                self.sel_face = self.mesh.extrude_face(fi, self.extrude_dist);
-                self.status = format!("extruded face #{fi} by {:.2}", self.extrude_dist);
+                let mut new_sel = BTreeSet::new();
+                for fi in faces {
+                    if let Some(nf) = self.mesh.extrude_face(fi, self.extrude_dist) {
+                        new_sel.insert(nf);
+                    }
+                }
+                self.sel_faces = new_sel;
+                self.sel_face = self.sel_faces.iter().next_back().copied();
+                self.sel_all = false;
+                self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
             }
         }
         if do_inset {
-            if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+            let mut faces = self.selected_faces_vec();
+            if !faces.is_empty() {
+                faces.sort_unstable_by(|a, b| b.cmp(a));
                 self.push_undo();
-                self.sel_face = self.mesh.inset_face(fi, self.inset_scale);
-                self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
+                let mut new_sel = BTreeSet::new();
+                for fi in faces {
+                    if let Some(nf) = self.mesh.inset_face(fi, self.inset_scale) {
+                        new_sel.insert(nf);
+                    }
+                }
+                self.sel_faces = new_sel;
+                self.sel_face = self.sel_faces.iter().next_back().copied();
+                self.sel_all = false;
+                self.status = format!("inset {} face(s) ({:.2})", self.sel_faces.len(), self.inset_scale);
             }
         }
         if move_fwd != 0.0 || move_right != 0.0 {
@@ -1380,11 +1452,18 @@ impl Modeler {
                 }
             }
             EditMode::Face => {
-                if let Some(fi) = self.sel_face.filter(|&f| f < self.mesh.faces.len()) {
+                let mut faces = self.selected_faces_vec();
+                if !faces.is_empty() {
+                    let count = faces.len();
+                    faces.sort_unstable_by(|a, b| b.cmp(a));
                     self.push_undo();
-                    self.mesh.delete_face(fi);
-                    self.clamp_selection();
-                    self.status = format!("deleted face #{fi}");
+                    for fi in faces {
+                        if fi < self.mesh.faces.len() {
+                            self.mesh.delete_face(fi);
+                        }
+                    }
+                    self.clear_selection();
+                    self.status = format!("deleted {count} face(s)");
                 }
             }
         }
@@ -1402,6 +1481,8 @@ impl Modeler {
             self.push_undo();
             if let Some(new_seed) = self.mesh.duplicate_part(fi) {
                 self.sel_all = false;
+                self.sel_faces.clear();
+                self.sel_faces.insert(new_seed);
                 self.sel_face = Some(new_seed);
                 self.status = "duplicated selected part".into();
             }
@@ -1444,6 +1525,8 @@ impl Modeler {
                         );
                         if tip(resp, "Select this connected part").clicked() {
                             self.sel_all = false;
+                            self.sel_faces.clear();
+                            self.sel_faces.insert(*seed_face);
                             self.sel_face = Some(*seed_face);
                             self.mode = EditMode::Object;
                             self.gizmo_drag = None;
@@ -1685,11 +1768,19 @@ impl Modeler {
                     ui.label(egui::RichText::new(mode_str).font(ui_font(14.0)).color(ACCENT()).strong());
                 });
                 let sel_summary = match self.mode {
-                    EditMode::Face => self
-                        .sel_face
-                        .filter(|&fi| fi < self.mesh.faces.len())
-                        .map(|fi| format!("Face #{fi} ({} verts)", self.mesh.faces[fi].len()))
-                        .unwrap_or_else(|| "None".into()),
+                    EditMode::Face => {
+                        let count = self.sel_faces.len();
+                        if self.sel_all {
+                            format!("All faces ({})", self.mesh.faces.len())
+                        } else if count > 1 {
+                            format!("{count} faces selected")
+                        } else {
+                            self.sel_face
+                                .filter(|&fi| fi < self.mesh.faces.len())
+                                .map(|fi| format!("Face #{fi} ({} verts)", self.mesh.faces[fi].len()))
+                                .unwrap_or_else(|| "None".into())
+                        }
+                    }
                     EditMode::Vertex => self
                         .sel_vert
                         .filter(|&vi| vi < self.mesh.verts.len())
@@ -1787,7 +1878,7 @@ impl Modeler {
     }
 
     fn draw_face_controls(&mut self, ui: &mut egui::Ui) {
-        let has_face = self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
+        let has_face = !self.sel_faces.is_empty() || self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
 
         ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
         ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
@@ -1807,18 +1898,38 @@ impl Modeler {
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if pair_btn(ui, "Extrude (E)", "Extrude selected face along its normal (E)", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Extrude (E)", "Extrude selected face(s) along normal (E)", TEXT()) {
+                let mut faces = self.selected_faces_vec();
+                if !faces.is_empty() {
+                    faces.sort_unstable_by(|a, b| b.cmp(a));
                     self.push_undo();
-                    self.sel_face = self.mesh.extrude_face(fi, self.extrude_dist);
-                    self.status = format!("extruded face #{fi} by {:.2}", self.extrude_dist);
+                    let mut new_sel = BTreeSet::new();
+                    for fi in faces {
+                        if let Some(nf) = self.mesh.extrude_face(fi, self.extrude_dist) {
+                            new_sel.insert(nf);
+                        }
+                    }
+                    self.sel_faces = new_sel;
+                    self.sel_face = self.sel_faces.iter().next_back().copied();
+                    self.sel_all = false;
+                    self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
                 }
             }
-            if pair_btn(ui, "Inset (I)", "Inset face toward its center (I)", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Inset (I)", "Inset selected face(s) toward center (I)", TEXT()) {
+                let mut faces = self.selected_faces_vec();
+                if !faces.is_empty() {
+                    faces.sort_unstable_by(|a, b| b.cmp(a));
                     self.push_undo();
-                    self.sel_face = self.mesh.inset_face(fi, self.inset_scale);
-                    self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
+                    let mut new_sel = BTreeSet::new();
+                    for fi in faces {
+                        if let Some(nf) = self.mesh.inset_face(fi, self.inset_scale) {
+                            new_sel.insert(nf);
+                        }
+                    }
+                    self.sel_faces = new_sel;
+                    self.sel_face = self.sel_faces.iter().next_back().copied();
+                    self.sel_all = false;
+                    self.status = format!("inset {} face(s) ({:.2})", self.sel_faces.len(), self.inset_scale);
                 }
             }
         });
@@ -1826,7 +1937,7 @@ impl Modeler {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if pair_btn(ui, "Scale 0.8x", "Scale selection down by 0.8x", TEXT()) {
-                if self.sel_all || self.mode == EditMode::Object {
+                if self.sel_all || self.mode == EditMode::Object || self.sel_faces.len() > 1 {
                     if let Some(center) = self.selection_center() {
                         let verts = self.selection_verts();
                         if !verts.is_empty() {
@@ -1846,7 +1957,7 @@ impl Modeler {
                 }
             }
             if pair_btn(ui, "Scale 1.25x", "Scale selection up by 1.25x", TEXT()) {
-                if self.sel_all || self.mode == EditMode::Object {
+                if self.sel_all || self.mode == EditMode::Object || self.sel_faces.len() > 1 {
                     if let Some(center) = self.selection_center() {
                         let verts = self.selection_verts();
                         if !verts.is_empty() {
@@ -1869,16 +1980,38 @@ impl Modeler {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if pair_btn(ui, "Move +", "Move selected face outward along normal (+0.2)", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Move +", "Move selected face(s) outward along normal (+0.2)", TEXT()) {
+                if self.sel_faces.len() > 1 {
+                    let faces = self.selected_faces_vec();
+                    let avg_n = faces.iter().fold(Vec3::ZERO, |acc, &fi| acc + self.mesh.face_normal(fi)).normalize_or_zero();
+                    let verts = self.selection_verts();
+                    if !verts.is_empty() {
+                        self.push_undo();
+                        for vi in verts {
+                            self.mesh.verts[vi] += avg_n * 0.2;
+                        }
+                        self.status = format!("moved {} faces +0.2", faces.len());
+                    }
+                } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     let n = self.mesh.face_normal(fi);
                     self.mesh.move_face(fi, n * 0.2);
                     self.status = format!("moved face #{fi} +0.2");
                 }
             }
-            if pair_btn(ui, "Move -", "Move selected face inward along normal (-0.2)", TEXT()) {
-                if let Some(fi) = self.sel_face {
+            if pair_btn(ui, "Move -", "Move selected face(s) inward along normal (-0.2)", TEXT()) {
+                if self.sel_faces.len() > 1 {
+                    let faces = self.selected_faces_vec();
+                    let avg_n = faces.iter().fold(Vec3::ZERO, |acc, &fi| acc + self.mesh.face_normal(fi)).normalize_or_zero();
+                    let verts = self.selection_verts();
+                    if !verts.is_empty() {
+                        self.push_undo();
+                        for vi in verts {
+                            self.mesh.verts[vi] -= avg_n * 0.2;
+                        }
+                        self.status = format!("moved {} faces -0.2", faces.len());
+                    }
+                } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     let n = self.mesh.face_normal(fi);
                     self.mesh.move_face(fi, n * -0.2);
@@ -1903,6 +2036,18 @@ impl Modeler {
                     self.mesh.subdivide_all();
                     self.clamp_selection();
                     self.status = "subdivided all faces".into();
+                } else if self.sel_faces.len() > 1 {
+                    let mut faces = self.selected_faces_vec();
+                    faces.sort_unstable_by(|a, b| b.cmp(a));
+                    let count = faces.len();
+                    self.push_undo();
+                    for fi in faces {
+                        if fi < self.mesh.faces.len() {
+                            self.mesh.subdivide_face(fi);
+                        }
+                    }
+                    self.clamp_selection();
+                    self.status = format!("subdivided {count} faces");
                 } else if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.subdivide_face(fi);
@@ -1919,13 +2064,8 @@ impl Modeler {
         )
         .fill(PANEL_HI())
         .min_size(Vec2::new(ui.available_width(), 26.0));
-        if tip(ui.add_enabled(has_face, del_btn), "Delete selected face (Del / X)").clicked() {
-            if let Some(fi) = self.sel_face {
-                self.push_undo();
-                self.mesh.delete_face(fi);
-                self.clamp_selection();
-                self.status = format!("deleted face #{fi}");
-            }
+        if tip(ui.add_enabled(has_face, del_btn), "Delete selected face(s) (Del / X)").clicked() {
+            self.delete_selected();
         }
     }
 
@@ -2156,16 +2296,17 @@ impl Modeler {
         }
 
         // Orbit / Pan with RMB or MMB.
+        let sens = self.sensitivity.clamp(0.1, 4.0);
         let orbit_or_pan = resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle);
         if orbit_or_pan {
             let d = resp.drag_delta();
             if shift {
                 let (_, _, right, up) = basis;
-                let pan_scale = self.dist * 0.002;
+                let pan_scale = self.dist * 0.002 * sens;
                 self.target += (-right * d.x + up * d.y) * pan_scale;
             } else {
-                self.yaw -= d.x * 0.01;
-                self.pitch = (self.pitch + d.y * 0.01).clamp(-1.45, 1.45);
+                self.yaw -= d.x * 0.01 * sens;
+                self.pitch = (self.pitch + d.y * 0.01 * sens).clamp(-1.45, 1.45);
             }
         }
 
@@ -2182,7 +2323,7 @@ impl Modeler {
             }
         }
 
-        // Start gizmo drag on LMB.
+        // Start gizmo drag or face multi-select drag on LMB.
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(press_pos) = ui.input(|i| i.pointer.press_origin()) {
                 if let Some((axis, axis_screen_dir, world_per_px)) =
@@ -2204,6 +2345,88 @@ impl Modeler {
                             start_center,
                         });
                     }
+                } else if self.mode == EditMode::Face {
+                    if shift {
+                        self.select_drag = Some(FaceSelectDrag::Box {
+                            start: press_pos,
+                            cur: press_pos,
+                            additive: ctrl,
+                        });
+                    } else {
+                        if !ctrl {
+                            self.sel_all = false;
+                            self.sel_faces.clear();
+                            self.sel_face = None;
+                        }
+                        if let Some(fi) = self.find_picked_face(press_pos, rect, &basis) {
+                            self.sel_faces.insert(fi);
+                            self.sel_face = Some(fi);
+                            self.status = format!("selected {} face(s)", self.sel_faces.len());
+                        }
+                        self.select_drag = Some(FaceSelectDrag::Brush);
+                    }
+                }
+            }
+        }
+
+        // Active face multi-select drag (brush or Shift+drag box).
+        if let Some(drag) = self.select_drag.take() {
+            if resp.dragged_by(PointerButton::Primary) {
+                match drag {
+                    FaceSelectDrag::Brush => {
+                        if let Some(cur_pos) = resp.interact_pointer_pos() {
+                            if let Some(fi) = self.find_picked_face(cur_pos, rect, &basis) {
+                                self.sel_all = false;
+                                if self.sel_faces.insert(fi) {
+                                    self.sel_face = Some(fi);
+                                    self.status = format!("selected {} face(s)", self.sel_faces.len());
+                                }
+                            }
+                        }
+                        self.select_drag = Some(FaceSelectDrag::Brush);
+                    }
+                    FaceSelectDrag::Box { start, cur, additive } => {
+                        let new_cur = resp.interact_pointer_pos().unwrap_or(cur);
+                        self.select_drag = Some(FaceSelectDrag::Box { start, cur: new_cur, additive });
+                    }
+                }
+            } else if let FaceSelectDrag::Box { start, cur, additive } = drag {
+                let box_rect = Rect::from_two_pos(start, cur);
+                if box_rect.width() > 3.0 || box_rect.height() > 3.0 {
+                    if !additive {
+                        self.sel_all = false;
+                        self.sel_faces.clear();
+                    }
+                    let cam_pos = basis.0;
+                    for (fi, f) in self.mesh.faces.iter().enumerate() {
+                        if f.len() < 3 {
+                            continue;
+                        }
+                        let n = self.mesh.face_normal(fi);
+                        let center = self.mesh.face_center(fi);
+                        if !self.wireframe && n.dot(cam_pos - center) <= 0.0 {
+                            continue;
+                        }
+                        let mut hit = self
+                            .project(center, rect, &basis)
+                            .is_some_and(|(sp, _)| box_rect.contains(sp));
+                        if !hit {
+                            for &vi in f {
+                                if self
+                                    .project(self.mesh.verts[vi], rect, &basis)
+                                    .is_some_and(|(sp, _)| box_rect.contains(sp))
+                                {
+                                    hit = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if hit {
+                            self.sel_faces.insert(fi);
+                        }
+                    }
+                    self.sel_face = self.sel_faces.iter().next_back().copied();
+                    self.status = format!("box selected {} face(s)", self.sel_faces.len());
                 }
             }
         }
@@ -2254,7 +2477,7 @@ impl Modeler {
                 // Ignore click right on gizmo arrow center.
                 if self.hit_test_gizmo(click_pos, rect, &basis).is_none() {
                     match self.mode {
-                        EditMode::Face => self.pick_face(click_pos, rect, &basis),
+                        EditMode::Face => self.pick_face(click_pos, rect, &basis, ctrl),
                         EditMode::Vertex => self.pick_vertex(click_pos, rect, &basis),
                         EditMode::Object => self.pick_part(click_pos, rect, &basis),
                     }
@@ -2307,17 +2530,33 @@ impl Modeler {
         best_hit.or(best_center).map(|(fi, _)| fi)
     }
 
-    fn pick_face(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
+    fn pick_face(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3), toggle_add: bool) {
         if let Some(fi) = self.find_picked_face(pos, rect, basis) {
-            self.sel_all = false;
-            self.sel_face = Some(fi);
-            self.status = format!("selected face #{fi}");
+            if toggle_add {
+                if self.sel_all {
+                    self.sel_faces = (0..self.mesh.faces.len()).collect();
+                    self.sel_all = false;
+                }
+                if !self.sel_faces.remove(&fi) {
+                    self.sel_faces.insert(fi);
+                }
+                self.sel_face = self.sel_faces.iter().next_back().copied();
+                self.status = format!("selected {} face(s)", self.sel_faces.len());
+            } else {
+                self.sel_all = false;
+                self.sel_faces.clear();
+                self.sel_faces.insert(fi);
+                self.sel_face = Some(fi);
+                self.status = format!("selected face #{fi}");
+            }
         }
     }
 
     fn pick_part(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
         if let Some(fi) = self.find_picked_face(pos, rect, basis) {
             self.sel_all = false;
+            self.sel_faces.clear();
+            self.sel_faces.insert(fi);
             self.sel_face = Some(fi);
             let count = self.mesh.connected_faces(fi).len();
             self.status = format!("selected part ({count} faces)");
@@ -2443,7 +2682,7 @@ impl Modeler {
             }
 
             let selected = self.sel_all
-                || (self.mode == EditMode::Face && self.sel_face == Some(fi))
+                || (self.mode == EditMode::Face && (self.sel_faces.contains(&fi) || self.sel_face == Some(fi)))
                 || (self.mode == EditMode::Object && part_set.contains(&fi));
 
             if self.wireframe {
@@ -2515,6 +2754,14 @@ impl Modeler {
             Color32::WHITE,
         );
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
+
+        // Shift+drag marquee box selection overlay.
+        if let Some(FaceSelectDrag::Box { start, cur, .. }) = self.select_drag {
+            let box_rect = Rect::from_two_pos(start, cur);
+            let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
+            painter.rect_filled(box_rect, CornerRadius::ZERO, with_alpha(ACCENT(), 45));
+            painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(stroke_w, ACCENT()), StrokeKind::Inside);
+        }
 
         // Draw 3D axis move gizmo at selection center.
         if let Some(origin) = self.selection_center() {

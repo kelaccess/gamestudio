@@ -33,6 +33,7 @@ pub struct SceneView {
     pub snap: f32,
     pub gizmo: GizmoMode,
     pub look_through: Option<Handle>,
+    pub sensitivity: f32,
 }
 
 pub struct ViewInput<'a> {
@@ -65,7 +66,7 @@ impl SceneView {
     pub fn new() -> Self {
         let mut cam = Camera { pos: Vec3::new(8.0, 7.0, 12.0), ..Default::default() };
         cam.look_at(Vec3::ZERO);
-        Self { cam, speed: 8.0, drag: None, snap: 0.5, gizmo: GizmoMode::Move, look_through: None }
+        Self { cam, speed: 8.0, drag: None, snap: 0.5, gizmo: GizmoMode::Move, look_through: None, sensitivity: 1.0 }
     }
 
     /// Which camera the renderer should use this frame.
@@ -291,16 +292,17 @@ impl SceneView {
         }
 
         // ---- camera: RMB look, MMB pan, wheel dolly, WASD/QE fly, IJKL turn
+        let sens = self.sensitivity.clamp(0.1, 4.0);
         let cam_before = (self.cam.pos, self.cam.yaw, self.cam.pitch);
         if rmb {
             let d = resp.drag_delta();
-            self.cam.yaw -= d.x * 0.25;
-            self.cam.pitch = (self.cam.pitch - d.y * 0.25).clamp(-89.0, 89.0);
+            self.cam.yaw -= d.x * 0.25 * sens;
+            self.cam.pitch = (self.cam.pitch - d.y * 0.25 * sens).clamp(-89.0, 89.0);
         }
         if resp.dragged_by(egui::PointerButton::Middle) {
             let d = resp.drag_delta();
             let up = self.cam.right().cross(self.cam.forward());
-            self.cam.pos += (-self.cam.right() * d.x + up * d.y) * 0.02 * (self.speed / 8.0);
+            self.cam.pos += (-self.cam.right() * d.x + up * d.y) * 0.02 * sens * (self.speed / 8.0);
         }
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);

@@ -1339,7 +1339,16 @@ pub fn pinned_panel<R>(ctx: &egui::Context, id: &'static str, panel: egui::SideP
     let before = PanelState::load(ctx, eid);
     let r = panel.show(ctx, |ui| {
         hold_panel_width(ui);
-        add(ui)
+        let rect = ui.available_rect_before_wrap();
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::LEFT)),
+        );
+        child.set_clip_rect(rect);
+        let out = add(&mut child);
+        ui.advance_cursor_after_rect(rect);
+        out
     });
     let dragging = ctx.read_response(eid.with("__resize")).is_some_and(|r| r.dragged());
     if let (Some(b), false) = (before, dragging) {
