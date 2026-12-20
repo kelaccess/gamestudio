@@ -7,6 +7,9 @@ use glam::{vec3, Vec3};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::f32::consts::{PI, TAU};
 
+mod knife;
+use knife::KnifeState;
+
 const MAX_UNDO: usize = 32;
 const DEFAULT_MODEL_NAME: &str = "my_model";
 const SNAP_STEP: f32 = 0.25_f32;
@@ -1110,6 +1113,7 @@ pub struct Modeler {
     gizmo_drag: Option<GizmoDrag>,
     gizmo_start_verts: Vec<(usize, Vec3)>,
     hovered_gizmo_axis: Option<usize>,
+    knife: Option<KnifeState>,
     tex: Option<egui::TextureHandle>,
 }
 
@@ -1153,6 +1157,7 @@ impl Default for Modeler {
             gizmo_drag: None,
             gizmo_start_verts: Vec::new(),
             hovered_gizmo_axis: None,
+            knife: None,
             tex: None,
         }
     }
@@ -1208,6 +1213,7 @@ impl Modeler {
     }
 
     pub fn perform_undo(&mut self) {
+        self.knife = None;
         if let Some(prev) = self.undo.pop() {
             if self.redo_stack.len() >= MAX_UNDO {
                 self.redo_stack.remove(0);
@@ -1220,6 +1226,7 @@ impl Modeler {
     }
 
     pub fn perform_redo(&mut self) {
+        self.knife = None;
         if let Some(next) = self.redo_stack.pop() {
             if self.undo.len() >= MAX_UNDO {
                 self.undo.remove(0);
@@ -1519,6 +1526,9 @@ impl Modeler {
         if ui.ctx().wants_keyboard_input() {
             return;
         }
+        if self.knife_hotkeys(ui) {
+            return;
+        }
         let mut do_undo = false;
         let mut do_redo = false;
         let mut do_select_all = false;
@@ -1608,7 +1618,7 @@ impl Modeler {
         if do_clear_sel {
             self.clear_selection();
         }
-        if do_toggle_paint {
+        if do_toggle_paint && self.knife.is_none() {
             self.select_tool = match self.select_tool {
                 SelectTool::Box => SelectTool::Paint,
                 SelectTool::Paint => SelectTool::Box,
@@ -1631,6 +1641,7 @@ impl Modeler {
             self.status = format!("brush radius: {:.0}px", self.sculpt_radius);
         }
         if let Some(m) = set_mode {
+            self.cancel_knife();
             self.mode = m;
             self.gizmo_drag = None;
             self.select_drag = None;
@@ -1642,7 +1653,7 @@ impl Modeler {
                 EditMode::Sculpt => "mode: Sculpt".into(),
             };
         }
-        if do_extrude {
+        if do_extrude && self.knife.is_none() {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -1659,7 +1670,7 @@ impl Modeler {
                 self.status = format!("extruded {} face(s) by {:.2}", self.sel_faces.len(), self.extrude_dist);
             }
         }
-        if do_inset {
+        if do_inset && self.knife.is_none() {
             let mut faces = self.selected_faces_vec();
             if !faces.is_empty() {
                 faces.sort_unstable_by(|a, b| b.cmp(a));
@@ -1685,12 +1696,15 @@ impl Modeler {
             self.target += (fwd_xz * move_fwd + right * move_right) * (dt * speed);
             ui.ctx().request_repaint();
         }
-        if do_delete {
+        if do_delete && self.knife.is_none() {
             self.delete_selected();
         }
     }
 
     pub fn delete_selected(&mut self) {
+        if self.knife.is_some() {
+            return;
+        }
         if self.sel_all {
             if !self.mesh.faces.is_empty() || !self.mesh.verts.is_empty() {
                 self.push_undo();
@@ -1747,6 +1761,9 @@ impl Modeler {
     }
 
     pub fn duplicate_selected(&mut self) {
+        if self.knife.is_some() {
+            return;
+        }
         let fi = self.sel_face.filter(|&f| f < self.mesh.faces.len()).or_else(|| {
             if self.sel_all && !self.mesh.faces.is_empty() {
                 Some(0)
@@ -1915,6 +1932,7 @@ impl Modeler {
             TEXT(),
         );
         let hint = match self.mode {
+            _ if self.knife.is_some() => self.knife_hint().unwrap_or(""),
             EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
             _ => "LMB Click/Box | Shift+Click Add | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-4 Mode",
         };
@@ -1965,6 +1983,7 @@ impl Modeler {
                             (EditMode::Sculpt, "Sculpt (4)", "Sculpt mesh with brush tools"),
                         ] {
                             if tb_btn(ui, label, self.mode == mode, hint) {
+                                self.cancel_knife();
                                 self.mode = mode;
                                 self.gizmo_drag = None;
                                 self.select_drag = None;
@@ -1980,6 +1999,21 @@ impl Modeler {
                             if tb_btn(ui, "Paint (C)", self.select_tool == SelectTool::Paint, "Circle/paint brush select (C, Esc to exit)") {
                                 self.select_tool = SelectTool::Paint;
                             }
+                        }
+                        if matches!(self.mode, EditMode::Face | EditMode::Vertex)
+                            && tb_btn(
+                                ui,
+                                "Knife (K)",
+                                self.knife.is_some(),
+                                "Knife: click to add cut points on the mesh, Enter confirm, Esc cancel, Backspace undo point (K)",
+                            )
+                        {
+                            self.toggle_knife();
+                            ui.memory_mut(|m| {
+                                if let Some(id) = m.focused() {
+                                    m.surrender_focus(id);
+                                }
+                            });
                         }
 
                         ui.separator();
@@ -2719,6 +2753,11 @@ impl Modeler {
             }
         }
 
+        if self.knife.is_some() {
+            self.knife_input(ui, rect, resp, &basis);
+            return;
+        }
+
         // Sculpt mode LMB stroke handling.
         if self.mode == EditMode::Sculpt {
             if resp.drag_started_by(PointerButton::Primary) {
@@ -3390,6 +3429,8 @@ impl Modeler {
             painter.rect_stroke(box_rect, CornerRadius::ZERO, Stroke::new(stroke_w, col), StrokeKind::Inside);
         }
 
+        self.draw_knife_overlay(&painter, rect, &basis);
+
         // Live sculpt / paint-select brush ring.
         if let Some(hp) = self.last_hover_pos {
             if self.mode == EditMode::Sculpt {
@@ -3403,7 +3444,7 @@ impl Modeler {
         }
 
         // Draw 3D axis move gizmo at selection center.
-        if let Some(origin) = self.selection_center() {
+        if let Some(origin) = self.selection_center().filter(|_| self.knife.is_none()) {
             if let Some((po, _)) = self.project(origin, rect, &basis) {
                 let len = self.gizmo_length();
                 let active_axis = self.gizmo_drag.map(|d| d.axis).or(self.hovered_gizmo_axis);
