@@ -1,6 +1,7 @@
 -- @name Blinker
 -- @category Effects
 -- @about Switches the object on and off over and over, like a warning light.
+-- @needs nothing
 --
 -- How to use: attach to any object. Change how long it stays on and off below.
 -- Only the look blinks; a physics body stays solid.

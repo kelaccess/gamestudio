@@ -1,6 +1,7 @@
 -- @name Follow lamp
 -- @category Effects
 -- @about A glowing wisp that floats beside the player and lights the way.
+-- @needs nothing
 --
 -- How to use: attach to a small sphere. Great for caves and night levels.
 -- If the player is missing it just hovers where it is.

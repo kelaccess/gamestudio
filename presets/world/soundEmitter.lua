@@ -1,6 +1,7 @@
 -- @name Sound emitter
 -- @category World
 -- @about Plays a sound over and over while the player is close; louder the closer they get.
+-- @needs nothing
 --
 -- How to use: attach to a fountain, machine, bird or anything that makes noise.
 -- Set soundFile to a file in your assets to use it instead of the built-in synth.

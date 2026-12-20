@@ -1,6 +1,7 @@
 -- @name Billboard
 -- @category Effects
 -- @about Always turns to face the camera, like a sign, sprite or name tag.
+-- @needs nothing
 --
 -- How to use: attach to a thin box (or a model) whose front faces -Z.
 -- With uprightOnly it only turns left and right, so it never tips over.

@@ -1,6 +1,7 @@
 -- @name Rain
 -- @category Effects
 -- @about Rain falling over an area around the object (or around the player).
+-- @needs nothing
 --
 -- How to use: attach to an empty object placed high up, or set followTarget
 -- so the rain always falls around the player. Drops are capped and recycled.

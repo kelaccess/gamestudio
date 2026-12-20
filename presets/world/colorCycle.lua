@@ -1,6 +1,7 @@
 -- @name Color cycle
 -- @category Effects
 -- @about Slowly runs through every colour of the rainbow.
+-- @needs nothing
 --
 -- How to use: attach to any object. Turn on tintLight to also give it a
 -- point light that changes colour with it.

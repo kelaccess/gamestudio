@@ -1,6 +1,7 @@
 -- @name Particle emitter
 -- @category Effects
 -- @about Sprays small short-lived cubes like a fountain of sparks.
+-- @needs nothing
 --
 -- How to use: attach to any object; particles shoot out of its centre.
 -- Old particles are removed automatically, so it never piles up.

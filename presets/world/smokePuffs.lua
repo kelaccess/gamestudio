@@ -1,6 +1,7 @@
 -- @name Smoke puffs
 -- @category Effects
 -- @about Soft grey puffs that rise, grow and fade away, like a chimney or a campfire.
+-- @needs nothing
 --
 -- How to use: attach to a chimney top, exhaust pipe or campfire.
 -- The number of puffs is capped and old ones are removed.

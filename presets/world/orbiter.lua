@@ -1,6 +1,7 @@
 -- @name Orbiter
 -- @category Effects
 -- @about Flies in a circle around the spot where it started (or around another object).
+-- @needs nothing
 --
 -- How to use: attach to a small object. Set centerOn to an object's name to
 -- circle that object instead, e.g. "crystal" or "player".

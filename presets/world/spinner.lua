@@ -1,6 +1,7 @@
 -- @name Spinner
 -- @category Effects
 -- @about Spins the object around forever. Good for coins, fans, signs and windmills.
+-- @needs nothing
 --
 -- How to use: attach to any object. Set the spin speed for each axis below
 -- (degrees per second, negative numbers spin the other way).

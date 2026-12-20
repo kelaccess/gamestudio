@@ -1,6 +1,7 @@
 -- @name Day/night cycle
 -- @category World
 -- @about Moves the sun across the sky and fades the sky, light and fog from day to night and back.
+-- @needs nothing
 --
 -- How to use: attach to any object (an empty one is best); only one per scene.
 -- Other scripts can read `hour` on this object (0-24) to switch lamps on at night.

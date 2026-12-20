@@ -1,6 +1,7 @@
 -- @name Fire
 -- @category Effects
 -- @about A crackling fire: glowing embers that rise and shrink, plus a flickering light.
+-- @needs nothing
 --
 -- How to use: attach to a log pile, brazier or an empty object on the ground.
 -- The number of flames is capped and old ones are removed.

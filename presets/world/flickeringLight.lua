@@ -1,6 +1,7 @@
 -- @name Flickering light
 -- @category Effects
 -- @about A torch or candle: a warm light that flickers and makes the object glow.
+-- @needs nothing
 --
 -- How to use: attach to a torch head, candle or lamp. The object itself
 -- becomes the light, so you don't need to add one.

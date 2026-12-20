@@ -1,6 +1,7 @@
 -- @name Pulse
 -- @category Effects
 -- @about Grows and shrinks smoothly, like a heartbeat or a glowing power-up.
+-- @needs nothing
 --
 -- How to use: attach to any object. Best on objects without a physics body
 -- (changing the size of a body rebuilds its collider every frame).

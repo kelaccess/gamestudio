@@ -1,6 +1,7 @@
 -- @name Falling leaves
 -- @category Effects
 -- @about Leaves that drift down from a tree, swaying and tumbling as they fall.
+-- @needs nothing
 --
 -- How to use: attach to a tree top (or an empty object above it). The number
 -- of leaves is capped and old ones are removed after landing.
