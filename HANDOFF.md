@@ -3,7 +3,7 @@
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
 - **Version:** `0.2.2` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
-- **Branch:** `beta` (cleanup, bug fixes, visual consistency; `main` stays at `4a76494` = v0.2.2). Never push.
+- **Branch:** `beta`, pushed to the PUBLIC repo https://github.com/kelaccess/gamestudio (`origin`, default branch `beta`). Push only when the user asks. `main` (v0.2.2, `4a76494`) is local only.
 - **Release commits:** v0.2.2 = `5c6ace3`, v0.2.1 = `9fc1bb1`, v0.2.0 = `cdf92f7`.
 - **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 91/91
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
