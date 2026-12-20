@@ -26,10 +26,13 @@ impl Tab {
 #[derive(Default)]
 struct Caret {
     head: Pos2,
+    head_vel: egui::Vec2,
     tail: Pos2,
+    band_y: f32,
     target: Pos2,
     height: f32,
     idle: f32,
+    pop: f32,
     init: bool,
 }
 
@@ -327,6 +330,10 @@ impl CodeEditor {
         self.find = None;
     }
 
+    pub fn clear_hl_cache(&mut self) {
+        self.hl_cache = None;
+    }
+
     fn cursor_of(ctx: &egui::Context, id: egui::Id) -> Option<CCursorRange> {
         egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range())
     }
@@ -539,8 +546,8 @@ impl CodeEditor {
                         let band = Rect::from_x_y_ranges(gutter.left()..=full_w, r.y_range());
                         if is_err {
                             bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(224, 108, 117, 40)));
-                        } else if is_cur {
-                            bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 7)));
+                        } else if is_cur && !(smooth && caret.init) {
+                            bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
                         }
                         painter.text(
                             egui::pos2(gutter.right() - 16.0, r.center().y),
@@ -561,79 +568,134 @@ impl CodeEditor {
                         line += 1;
                     }
                 }
+                // animated active-line highlight band glides smoothly between lines
+                if has_focus && smooth && caret.init {
+                    let bh = caret.height.max(font_size);
+                    let band = Rect::from_min_max(
+                        egui::pos2(gutter.left(), caret.band_y),
+                        egui::pos2(full_w, caret.band_y + bh),
+                    );
+                    bands.push(egui::Shape::rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
+                }
                 ui.painter().set(bg_slot, egui::Shape::Vec(bands));
 
-                // animated caret
+                // Zed-style animated caret: spring head, trailing smear quad, gliding line band, breathing pulse
                 if let Some(cr) = out.cursor_range {
                     let rect = galley.pos_from_cursor(&cr.primary).translate(gpos.to_vec2());
                     let target = rect.left_top();
                     let dt = ui.input(|i| i.stable_dt).min(0.05);
-                    if !caret.init || caret.target.distance(target) > 600.0 {
+                    if !caret.init || caret.target.distance(target) > 1400.0 {
                         caret.head = target;
+                        caret.head_vel = egui::Vec2::ZERO;
                         caret.tail = target;
+                        caret.band_y = target.y;
                         caret.init = true;
                     }
                     if caret.target != target {
                         caret.idle = 0.0;
+                        caret.pop = 1.0;
                     } else {
                         caret.idle += dt;
                     }
+                    caret.pop = (caret.pop - dt * 7.5).max(0.0);
                     caret.target = target;
                     caret.height = rect.height().max(font_size);
                     if smooth {
-                        caret.head = caret.head + (target - caret.head) * (1.0 - (-dt * 38.0).exp());
-                        caret.tail = caret.tail + (caret.head - caret.tail) * (1.0 - (-dt * 16.0).exp());
+                        // Snappy slightly underdamped spring for the head
+                        let omega = 26.0_f32;
+                        let zeta = 0.85_f32;
+                        let diff = target - caret.head;
+                        let acc = diff * (omega * omega) - caret.head_vel * (2.0 * zeta * omega);
+                        caret.head_vel += acc * dt;
+                        caret.head += caret.head_vel * dt;
+                        if (target - caret.head).length() < 0.25 && caret.head_vel.length() < 1.0 {
+                            caret.head = target;
+                            caret.head_vel = egui::Vec2::ZERO;
+                        }
+                        caret.tail = caret.tail + (caret.head - caret.tail) * (1.0 - (-dt * 12.0).exp());
+                        caret.band_y = caret.band_y + (target.y - caret.band_y) * (1.0 - (-dt * 22.0).exp());
                     } else {
                         caret.head = target;
+                        caret.head_vel = egui::Vec2::ZERO;
                         caret.tail = target;
+                        caret.band_y = target.y;
                     }
                     if *scroll_to_caret {
                         ui.scroll_to_rect(rect.expand(40.0), Some(egui::Align::Center));
                         *scroll_to_caret = false;
                     }
                     if has_focus {
+                        if smooth {
+                            ctx.request_repaint();
+                        }
                         let h = caret.height;
                         let pulse = if !smooth {
                             // plain blink
                             if caret.idle < 0.5 || (caret.idle * 1.8) as u32 % 2 == 0 { 1.0 } else { 0.0 }
-                        } else if caret.idle < 0.6 {
+                        } else if caret.idle < 0.55 {
                             1.0
                         } else {
-                            0.62 + 0.38 * ((caret.idle - 0.6) * 4.2).cos()
+                            0.28 + 0.72 * (0.5 + 0.5 * ((caret.idle - 0.55) * 4.2).cos())
                         };
                         let p = ui.painter();
-                        // smear trail from the lagging tail to the head
-                        let (a, b) = (caret.tail, caret.head);
-                        if a.distance(b) > 1.5 {
-                            // tapered comet: full caret height at the head, a thin fading point at the tail
-                            let head_c = caret_c(120);
-                            let tail_c = caret_c(0);
-                            let tm = a + egui::vec2(1.0, h * 0.5);
-                            let mut m = egui::Mesh::default();
-                            m.colored_vertex(tm - egui::vec2(0.0, h * 0.08), tail_c);
-                            m.colored_vertex(tm + egui::vec2(0.0, h * 0.08), tail_c);
-                            let hx = if b.x >= a.x { b.x } else { b.x + 2.0 };
-                            m.colored_vertex(egui::pos2(hx, b.y), head_c);
-                            m.colored_vertex(egui::pos2(hx, b.y + h), head_c);
-                            m.add_triangle(0, 2, 3);
-                            m.add_triangle(0, 3, 1);
-                            p.add(egui::Shape::mesh(m));
-                        }
                         let px: f32 = if font().data.is_some() { (h / font().rows).round().max(1.0) } else { 1.0 };
+                        // Oriented 4-corner smear quad from lagging tail to spring head (handles any direction)
+                        let (a, b) = (caret.tail, caret.head);
+                        let delta = b - a;
+                        let dist = delta.length();
+                        if smooth && dist > 1.2 {
+                            let dir = delta / dist;
+                            let perp = egui::vec2(-dir.y, dir.x);
+                            let (hc, tc) = match cstyle {
+                                CursorStyle::Line => (a + egui::vec2(px * 0.5, h * 0.5), b + egui::vec2(px * 0.5, h * 0.5)),
+                                CursorStyle::Block => (a + egui::vec2(char_w * 0.5, h * 0.5), b + egui::vec2(char_w * 0.5, h * 0.5)),
+                                CursorStyle::Underline => {
+                                    let th = (2.0 * px).max(2.0);
+                                    (a + egui::vec2(char_w * 0.5, h - th * 0.5), b + egui::vec2(char_w * 0.5, h - th * 0.5))
+                                }
+                            };
+                            let half_head = match cstyle {
+                                CursorStyle::Line => (h * 0.48).max(4.0),
+                                CursorStyle::Block => (h * 0.48).max(4.0),
+                                CursorStyle::Underline => (char_w * 0.48).max(3.0),
+                            };
+                            let half_tail = (half_head * 0.14).max(1.0);
+                            // Soft outer halo quad
+                            let mut halo = egui::Mesh::default();
+                            halo.colored_vertex(hc - perp * (half_tail + 2.0), caret_c(0));
+                            halo.colored_vertex(hc + perp * (half_tail + 2.0), caret_c(0));
+                            halo.colored_vertex(tc + perp * (half_head + 2.0), caret_c(55));
+                            halo.colored_vertex(tc - perp * (half_head + 2.0), caret_c(55));
+                            halo.add_triangle(0, 1, 2);
+                            halo.add_triangle(0, 2, 3);
+                            p.add(egui::Shape::mesh(halo));
+                            // Core smear quad
+                            let mut core = egui::Mesh::default();
+                            core.colored_vertex(hc - perp * half_tail, caret_c(0));
+                            core.colored_vertex(hc + perp * half_tail, caret_c(0));
+                            core.colored_vertex(tc + perp * half_head, caret_c(185));
+                            core.colored_vertex(tc - perp * half_head, caret_c(185));
+                            core.add_triangle(0, 1, 2);
+                            core.add_triangle(0, 2, 3);
+                            p.add(egui::Shape::mesh(core));
+                        }
+                        let glow_pad = 2.0 + 1.5 * caret.pop;
+                        let glow_alpha = ((45.0 + 55.0 * caret.pop) * pulse).min(140.0) as u8;
                         match cstyle {
                             CursorStyle::Line => {
                                 let head = Rect::from_min_size(b, egui::vec2(2.0_f32.max(px), h));
-                                p.rect_filled(head.expand2(egui::vec2(2.0, 1.0)), 0.0, caret_c((40.0 * pulse) as u8));
+                                p.rect_filled(head.expand(glow_pad), 0.0, caret_c(glow_alpha));
                                 p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
                             }
                             CursorStyle::Underline => {
                                 let th = (2.0 * px).max(2.0);
                                 let head = Rect::from_min_size(egui::pos2(b.x, b.y + h - th), egui::vec2(char_w, th));
-                                p.rect_filled(head.expand(1.0), 0.0, caret_c((40.0 * pulse) as u8));
+                                p.rect_filled(head.expand(glow_pad * 0.7), 0.0, caret_c(glow_alpha));
                                 p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
                             }
                             CursorStyle::Block => {
                                 let head = Rect::from_min_size(b, egui::vec2(char_w, h));
+                                p.rect_filled(head.expand(glow_pad * 0.6), 0.0, caret_c(glow_alpha));
                                 p.rect_filled(head, 0.0, ACCENT().gamma_multiply(pulse));
                                 // the letter under the block, in the background colour
                                 if pulse > 0.5 && b.distance(target) < 1.0 {

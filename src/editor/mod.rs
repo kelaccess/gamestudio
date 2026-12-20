@@ -283,6 +283,7 @@ impl Editor {
             || self.applied_font != Some(fi)
         {
             style::apply(ctx, self.prefs.ui_scale, self.prefs.pico, idx, fi);
+            self.code.clear_hl_cache();
             self.applied_scale = self.prefs.ui_scale;
             self.applied_pico = Some(self.prefs.pico);
             self.applied_scheme = Some(idx);

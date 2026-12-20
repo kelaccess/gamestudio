@@ -13,12 +13,30 @@
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Rect, Response, Sense, Stroke, TextStyle, Visuals};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 static PICO: AtomicBool = AtomicBool::new(true);
 static SCHEME: AtomicUsize = AtomicUsize::new(0);
 static FONT: AtomicUsize = AtomicUsize::new(1);
+static SCALE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static PPP: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+/// Current UI zoom scale (replaces egui's blurry `zoom_factor`).
+pub fn scale() -> f32 {
+    f32::from_bits(SCALE.load(Ordering::Relaxed)).clamp(0.6, 2.5)
+}
+
+/// Native display pixels-per-point.
+pub fn ppp() -> f32 {
+    f32::from_bits(PPP.load(Ordering::Relaxed)).max(0.5)
+}
+
+/// Snaps a logical point value to the nearest whole physical pixel.
+fn snap_px(v: f32) -> f32 {
+    let p = ppp();
+    (v * p).round() / p
+}
 
 /// An editor font. Pixel fonts are crisp at sizes that are whole multiples of `rows`.
 pub struct FontInfo {
@@ -967,22 +985,26 @@ role! {
     FIELD => field;
 }
 
-/// Font size snapped to the pixel grid of a pixel font (PICO-8 is 7 rows: 14 = 2x, 21 = 3x,
-/// 28 = 4x). Small / normal / big text aim for capitals about 10 / 15 / 20 px tall. Unchanged
-/// for the system font.
+/// Font size snapped to the physical pixel grid. For pixel fonts, sizes are whole multiples of
+/// `rows` in physical pixels (so every font pixel lands cleanly on screen pixels at any zoom).
+/// System fonts are rounded to whole physical pixels.
 pub fn sz(s: f32) -> f32 {
     let f = font();
+    let sc = scale();
+    let p = ppp();
     if f.data.is_none() {
-        return s;
+        return (s * sc * p).round().max(8.0) / p;
     }
-    let target = if s < 12.0 {
+    let base = if s < 12.0 {
         10.0
     } else if s < 20.0 {
         15.0
     } else {
         20.0
     };
-    (target / f.caps).round().max(1.0) * f.rows
+    let target_px = base * sc * p;
+    let mult = (target_px / f.caps).round().max(1.0);
+    (mult * f.rows) / p
 }
 
 pub fn ui_font(s: f32) -> FontId {
@@ -998,13 +1020,10 @@ pub fn pixel_font(s: f32) -> FontId {
     FontId::new(s, FontFamily::Name("pixel".into()))
 }
 
-/// A size that grows a little in the retro look (bars, rows) because the pixel text is bigger.
+/// A size that grows a little in the retro look (bars, rows) because the pixel text is bigger,
+/// scaled crisply by the current UI zoom.
 pub fn big(clean: f32, pico_: f32) -> f32 {
-    if pico() {
-        pico_
-    } else {
-        clean
-    }
+    ((if pico() { pico_ } else { clean }) * scale()).round()
 }
 
 
@@ -1066,11 +1085,17 @@ pub fn load_fonts(ctx: &egui::Context) {
 }
 
 pub fn apply(ctx: &egui::Context, ui_scale: f32, pico_look: bool, scheme_idx: usize, font_idx: usize) {
+    let sc = ui_scale.clamp(0.6, 2.5);
+    let p = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.5);
+    SCALE.store(sc.to_bits(), Ordering::Relaxed);
+    PPP.store(p.to_bits(), Ordering::Relaxed);
     PICO.store(pico_look, Ordering::Relaxed);
     FONT.store(font_idx.min(FONTS.len() - 1), Ordering::Relaxed);
     SCHEME.store(scheme_idx.min(SCHEMES.len() - 1), Ordering::Relaxed);
     load_fonts(ctx);
-    ctx.set_zoom_factor(ui_scale);
+    // Keep egui zoom_factor at 1.0 so fonts, icons, and strokes rasterize natively instead of
+    // being resampled blurrily.
+    ctx.set_zoom_factor(1.0);
     let pk = pico_look;
     let s = scheme();
     let mut style = (*ctx.style()).clone();
@@ -1080,24 +1105,28 @@ pub fn apply(ctx: &egui::Context, ui_scale: f32, pico_look: bool, scheme_idx: us
     v.menu_corner_radius = sq;
     if pk {
         // hard pixel drop shadows instead of soft blur
-        v.window_shadow = egui::Shadow { offset: [4, 4], blur: 0, spread: 0, color: Color32::from_black_alpha(160) };
-        v.popup_shadow = egui::Shadow { offset: [3, 3], blur: 0, spread: 0, color: Color32::from_black_alpha(160) };
+        let ox = (4.0 * sc).round().max(1.0) as i8;
+        let ox2 = (3.0 * sc).round().max(1.0) as i8;
+        v.window_shadow = egui::Shadow { offset: [ox, ox], blur: 0, spread: 0, color: Color32::from_black_alpha(160) };
+        v.popup_shadow = egui::Shadow { offset: [ox2, ox2], blur: 0, spread: 0, color: Color32::from_black_alpha(160) };
     } else {
-        v.window_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(90) };
-        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(80) };
+        v.window_shadow = egui::Shadow { offset: [0, (6.0 * sc).round() as i8], blur: (18.0 * sc).round() as u8, spread: 0, color: Color32::from_black_alpha(90) };
+        v.popup_shadow = egui::Shadow { offset: [0, (4.0 * sc).round() as i8], blur: (12.0 * sc).round() as u8, spread: 0, color: Color32::from_black_alpha(80) };
     }
     v.window_fill = s.panel;
     v.panel_fill = s.panel;
     v.faint_bg_color = s.panel_hi;
     v.extreme_bg_color = s.field;
     v.code_bg_color = s.bg;
-    v.window_stroke = Stroke::new(if pk { 2.0_f32 } else { 1.0_f32 }, s.stroke);
+    let win_stroke_w = (if pk { 2.0_f32 } else { 1.0_f32 } * sc * p).round().max(1.0) / p;
+    let thin_stroke_w = (1.0_f32 * sc * p).round().max(1.0) / p;
+    v.window_stroke = Stroke::new(win_stroke_w, s.stroke);
     v.selection.bg_fill = s.accent_dim;
-    v.selection.stroke = Stroke::new(1.0_f32, s.accent);
+    v.selection.stroke = Stroke::new(thin_stroke_w, s.accent);
     v.hyperlink_color = s.accent;
     v.override_text_color = Some(s.text);
-    v.text_cursor.stroke = Stroke::new(if pk { 3.0_f32 } else { 2.0_f32 }, s.accent);
-    v.resize_corner_size = 10.0;
+    v.text_cursor.stroke = Stroke::new((if pk { 3.0_f32 } else { 2.0_f32 } * sc * p).round().max(1.0) / p, s.accent);
+    v.resize_corner_size = (10.0 * sc).round();
     v.striped = false;
     v.slider_trailing_fill = true;
     for (w, fill) in [
@@ -1112,41 +1141,42 @@ pub fn apply(ctx: &egui::Context, ui_scale: f32, pico_look: bool, scheme_idx: us
         w.weak_bg_fill = fill;
         w.expansion = 0.0;
     }
-    let line = if pk { 2.0_f32 } else { 1.0_f32 };
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, s.border);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, s.text);
+    let line = win_stroke_w;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(thin_stroke_w, s.border);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(thin_stroke_w, s.text);
     v.widgets.inactive.bg_stroke = Stroke::NONE;
     v.widgets.inactive.fg_stroke = Stroke::new(line, s.text);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, if pk { s.text } else { s.dim });
+    v.widgets.hovered.bg_stroke = Stroke::new(thin_stroke_w, if pk { s.text } else { s.dim });
     v.widgets.hovered.fg_stroke = Stroke::new(line, s.on_hover);
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, s.accent);
+    v.widgets.active.bg_stroke = Stroke::new(thin_stroke_w, s.accent);
     v.widgets.active.fg_stroke = Stroke::new(line, s.on_hover);
     v.widgets.open.fg_stroke = Stroke::new(line, s.on_hover);
     style.visuals = v;
     if pk {
-        style.spacing.item_spacing = egui::vec2(9.0, 6.0);
-        style.spacing.button_padding = egui::vec2(12.0, 3.0);
-        style.spacing.interact_size = egui::vec2(48.0, 28.0);
-        style.spacing.icon_width = 21.0;
-        style.spacing.icon_width_inner = 9.0;
-        style.spacing.indent = 21.0;
-        style.spacing.scroll.bar_width = 9.0;
-        style.spacing.scroll.handle_min_length = 24.0;
+        style.spacing.item_spacing = egui::vec2((9.0 * sc).round(), (6.0 * sc).round());
+        style.spacing.button_padding = egui::vec2((12.0 * sc).round(), (3.0 * sc).round());
+        style.spacing.interact_size = egui::vec2((48.0 * sc).round(), (28.0 * sc).round());
+        style.spacing.icon_width = (21.0 * sc).round();
+        style.spacing.icon_width_inner = (9.0 * sc).round();
+        style.spacing.indent = (21.0 * sc).round();
+        style.spacing.scroll.bar_width = (9.0 * sc).round().max(4.0);
+        style.spacing.scroll.handle_min_length = (24.0 * sc).round();
         style.spacing.scroll.floating = false;
     } else {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 4.0);
-        style.spacing.interact_size = egui::vec2(40.0, 24.0);
-        style.spacing.icon_width = 14.0;
-        style.spacing.icon_width_inner = 8.0;
-        style.spacing.indent = 16.0;
-        style.spacing.scroll.bar_width = 8.0;
+        style.spacing.item_spacing = egui::vec2((8.0 * sc).round(), (6.0 * sc).round());
+        style.spacing.button_padding = egui::vec2((10.0 * sc).round(), (4.0 * sc).round());
+        style.spacing.interact_size = egui::vec2((40.0 * sc).round(), (24.0 * sc).round());
+        style.spacing.icon_width = (14.0 * sc).round();
+        style.spacing.icon_width_inner = (8.0 * sc).round();
+        style.spacing.indent = (16.0 * sc).round();
+        style.spacing.scroll.bar_width = (8.0 * sc).round().max(4.0);
+        style.spacing.scroll.handle_min_length = (24.0 * sc).round();
         style.spacing.scroll.floating = true;
     }
-    style.spacing.window_margin = egui::Margin::same(10);
-    style.spacing.menu_margin = egui::Margin::same(6);
-    style.spacing.slider_width = 120.0;
-    style.spacing.combo_width = 120.0;
+    style.spacing.window_margin = egui::Margin::same((10.0 * sc).round() as i8);
+    style.spacing.menu_margin = egui::Margin::same((6.0 * sc).round() as i8);
+    style.spacing.slider_width = (120.0 * sc).round();
+    style.spacing.combo_width = (120.0 * sc).round();
     style.text_styles.insert(TextStyle::Body, ui_font(15.0));
     style.text_styles.insert(TextStyle::Button, ui_font(15.0));
     style.text_styles.insert(TextStyle::Small, ui_font(if pk { 11.0 } else { 13.0 }));
@@ -1169,7 +1199,7 @@ pub fn panel_header(ui: &mut egui::Ui, title: &str, focused: bool) {
     if focused {
         p.rect_filled(Rect::from_min_size(rect.min + egui::vec2(0.0, 7.0), egui::vec2(2.0, 16.0)), 0.0, ACCENT());
     }
-    p.text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, FontId::proportional(14.0), if focused { TEXT() } else { DIM() });
+    p.text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, ui_font(14.0), if focused { TEXT() } else { DIM() });
 }
 
 /// True only while a text field has keyboard focus. (egui's `wants_keyboard_input` is true for
@@ -1183,21 +1213,24 @@ pub fn typing(ctx: &egui::Context) -> bool {
 
 // ---------------------------------------------------------------- pixel art
 
-/// Paints a tiny bitmap ('#' = pixel), centred, each pixel `scale` points big.
+/// Paints a tiny bitmap ('#' = pixel), centred, each pixel `scale` points big (snapped to whole physical pixels).
 pub fn pixel_icon(p: &egui::Painter, center: egui::Pos2, rows: &[&str], scale: f32, col: Color32) {
     let h = rows.len() as f32;
     let w = rows.iter().map(|r| r.len()).max().unwrap_or(0) as f32;
-    let origin = (center - egui::vec2(w, h) * scale / 2.0).round();
+    let pp = ppp();
+    let s = (scale * pp).round().max(1.0) / pp;
+    let raw = center - egui::vec2(w, h) * s / 2.0;
+    let origin = egui::pos2(snap_px(raw.x), snap_px(raw.y));
     for (y, row) in rows.iter().enumerate() {
         let mut x = 0;
         let b = row.as_bytes();
         while x < b.len() {
             if b[x] == b'#' {
-                let s = x;
+                let start = x;
                 while x < b.len() && b[x] == b'#' {
                     x += 1;
                 }
-                p.rect_filled(Rect::from_min_size(origin + egui::vec2(s as f32, y as f32) * scale, egui::vec2((x - s) as f32 * scale, scale)), 0.0, col);
+                p.rect_filled(Rect::from_min_size(origin + egui::vec2(start as f32, y as f32) * s, egui::vec2((x - start) as f32 * s, s)), 0.0, col);
             } else {
                 x += 1;
             }
@@ -1209,10 +1242,11 @@ const ARROW_RIGHT: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
 const ARROW_DOWN: [&str; 3] = ["#####", ".###.", "..#.."];
 const CHECK: [&str; 5] = ["....#", "...##", "#.##.", "###..", ".#..."];
 
-/// Pixel scale for icons: matches the pixel font in the retro look.
+/// Pixel scale for icons: matches the pixel font in the retro look and snaps to whole physical pixels.
 #[allow(dead_code)]
 pub fn px() -> f32 {
-    big(2.0, 3.0)
+    let p = ppp();
+    ((if pico() { 3.0 } else { 2.0 }) * scale() * p).round().max(1.0) / p
 }
 
 /// Checkbox: a chunky pixel box in the retro look, egui's own otherwise.
