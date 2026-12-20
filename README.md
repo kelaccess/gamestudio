@@ -4,11 +4,19 @@ A small, fast 3D game engine written in Rust that you program in Lua, with a bui
 PICO-8 simplicity (`init` / `update` / `draw`, one-line sounds, built-in shapes) with Godot-style freedom
 (objects with scripts, parenting, physics, model import). Runs well on old hardware (an AMD Phenom with a 4 GB GPU is the target).
 
+![GameStudio retro editor](docs/screenshots/editor-retro.png)
+
+| Clean editor | Code editor |
+|---|---|
+| ![Clean editor](docs/screenshots/editor-clean.png) | ![Code editor](docs/screenshots/code-editor.png) |
+| **Preset scripts** | **Project viewer** |
+| ![Preset scripts](docs/screenshots/presets.png) | ![Project viewer](docs/screenshots/projects.png) |
+
 ## Features
 **Engine**
 - One renderer with dials: lighting per vertex or per pixel, sharp or filtered textures, shine, sun shadows (strength and softness), tonemap.
-  Presets: Retro, Modern, PS1, N64 and Clean pixel, or mix your own.
-- Pixel pipeline: any pixel size, Bayer dithering, colour levels, palette lock with perceptual colour matching (OKLab, keeps brightness) and a strength slider, saturation, contrast, scanlines, vignette, PS1 vertex wobble and texture warp.
+  6 game looks: Retro, Modern, PS1, N64, Clean pixel and Cute, or mix your own.
+- Pixel pipeline: any pixel size, Bayer dithering, colour levels, palette lock with perceptual colour matching (OKLab, keeps brightness) including the `cute` pastel palette and a strength slider, saturation, contrast, scanlines, vignette, PS1 vertex wobble and texture warp.
 - Instanced rendering with frustum culling (thousands of objects in a handful of draw calls).
 - Rapier physics: static / dynamic / kinematic / character bodies, raycasts, and invisible trigger zones with enter / exit events.
 - Multiple scenes per project, switched from Lua with `go("level2")` (globals survive, objects marked `keep` too).
@@ -20,8 +28,9 @@ PICO-8 simplicity (`init` / `update` / `draw`, one-line sounds, built-in shapes)
 
 **Editor**
 - Two looks: *Retro* (PICO-8 style, pixel font, one screen at a time: Scene, Code, Console) and *Clean* (Zed / VS Code style docked panels and tabs).
-- 19 colour schemes (PICO-8, Clean dark, Nord, Game Boy, Commodore 64, Amber and Green terminal, Sweetie 16, Dracula, Gruvbox, Solarized Dark, Monokai, Catppuccin, Tokyo Night, Vaporwave, Matrix, Ocean, Forest, Coffee), any of them with either look.
-- 6 editor fonts: System plus five hand-made pixel fonts (PICO-8 3x5, Classic 5x7, Chunky 8x8, Tall 4x8, Rounded 6x8), always drawn crisp.
+- 20 colour schemes (PICO-8, Clean dark, Nord, Game Boy, Commodore 64, Amber and Green terminal, Sweetie 16, Dracula, Gruvbox, Solarized Dark, Monokai, Catppuccin, Tokyo Night, Vaporwave, Matrix, Ocean, Forest, Coffee, Cute), any of them with either look.
+- 12 editor fonts: System plus 11 hand-made pixel fonts (PICO-8, Classic 5x7, Chunky 8x8, Tall 4x8, Rounded 6x8, Tiny 3x5, Wide 7x7, Terminal 8x14, Serif 7x9, Thin 5x9, Slant 5x9), always drawn crisp.
+- Project viewer with thumbnails (File > Projects..., Ctrl+Shift+O): browse recent projects, examples and your projects folder with live filtering and keyboard navigation.
 - Code editor with Lua highlighting, error lines, find, go to line, auto-indent, and an animated cursor (line, block or underline).
 - Scene view with a fly camera, picking, a move gizmo, and a pixel-art toolbar to add objects (including invisible trigger zones, drawn as dashed boxes while editing).
 - Preset script library: ready-made object scripts (player controllers, cameras, pickups, doors, enemies, platforms, effects ...).
