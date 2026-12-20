@@ -177,6 +177,122 @@ impl EditMesh {
         Self { verts, faces }
     }
 
+    fn cone(segments: usize) -> Self {
+        let segs = segments.max(3);
+        let r = 0.5_f32;
+        let mut verts = Vec::with_capacity(segs + 1);
+        for i in 0..segs {
+            let a = (i as f32 / segs as f32) * TAU;
+            verts.push(vec3(a.cos() * r, 0.0, -a.sin() * r));
+        }
+        let apex = verts.len();
+        verts.push(vec3(0.0, 1.0, 0.0));
+
+        let mut faces = Vec::with_capacity(segs + 1);
+        let mut bottom = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let n = (i + 1) % segs;
+            faces.push(vec![i, n, apex]);
+            bottom.push(i);
+        }
+        bottom.reverse();
+        faces.push(bottom);
+        Self { verts, faces }
+    }
+
+    fn capsule(segments: usize, half_rings: usize) -> Self {
+        let segs = segments.max(6);
+        let hrings = half_rings.max(2);
+        let r = 0.35_f32;
+        let top_c = vec3(0.0, 1.0 - r, 0.0);
+        let bot_c = vec3(0.0, r, 0.0);
+
+        let mut verts = Vec::new();
+        let top_pole = 0usize;
+        verts.push(top_c + vec3(0.0, r, 0.0));
+
+        let mut ring_starts = Vec::new();
+        // Top hemisphere rings (excluding pole, including top equator).
+        for ri in 1..=hrings {
+            let phi = (ri as f32 / hrings as f32) * (PI * 0.5);
+            let y = phi.cos() * r;
+            let ring_r = phi.sin() * r;
+            ring_starts.push(verts.len());
+            for si in 0..segs {
+                let theta = (si as f32 / segs as f32) * TAU;
+                verts.push(top_c + vec3(theta.cos() * ring_r, y, -theta.sin() * ring_r));
+            }
+        }
+        // Bottom hemisphere rings (including bottom equator, excluding pole).
+        for ri in 0..hrings {
+            let phi = (PI * 0.5) + (ri as f32 / hrings as f32) * (PI * 0.5);
+            let y = phi.cos() * r;
+            let ring_r = phi.sin() * r;
+            ring_starts.push(verts.len());
+            for si in 0..segs {
+                let theta = (si as f32 / segs as f32) * TAU;
+                verts.push(bot_c + vec3(theta.cos() * ring_r, y, -theta.sin() * ring_r));
+            }
+        }
+
+        let bot_pole = verts.len();
+        verts.push(bot_c + vec3(0.0, -r, 0.0));
+
+        let mut faces = Vec::new();
+        let first_ring = ring_starts[0];
+        for si in 0..segs {
+            let n = (si + 1) % segs;
+            faces.push(vec![top_pole, first_ring + si, first_ring + n]);
+        }
+        for w in ring_starts.windows(2) {
+            let a = w[0];
+            let b = w[1];
+            for si in 0..segs {
+                let n = (si + 1) % segs;
+                faces.push(vec![a + si, b + si, b + n, a + n]);
+            }
+        }
+        let last_ring = *ring_starts.last().unwrap();
+        for si in 0..segs {
+            let n = (si + 1) % segs;
+            faces.push(vec![last_ring + si, bot_pole, last_ring + n]);
+        }
+        Self { verts, faces }
+    }
+
+    fn ramp() -> Self {
+        let verts = vec![
+            vec3(-0.5, 0.0, -0.5), // 0 back-left bottom
+            vec3(0.5, 0.0, -0.5),  // 1 back-right bottom
+            vec3(0.5, 0.0, 0.5),   // 2 front-right bottom
+            vec3(-0.5, 0.0, 0.5),  // 3 front-left bottom
+            vec3(-0.5, 1.0, -0.5), // 4 back-left top
+            vec3(0.5, 1.0, -0.5),  // 5 back-right top
+        ];
+        let faces = vec![
+            vec![0, 1, 2, 3], // -Y bottom
+            vec![1, 0, 4, 5], // -Z back
+            vec![3, 2, 5, 4], // +Y/+Z slope
+            vec![2, 1, 5],    // +X right
+            vec![0, 3, 4],    // -X left
+        ];
+        Self { verts, faces }
+    }
+
+    fn primitive_by_kind(kind: &str) -> Option<(Self, &'static str)> {
+        match kind.to_ascii_lowercase().as_str() {
+            "cube" => Some((Self::cube(), "cube")),
+            "sphere" => Some((Self::sphere(12, 8), "sphere")),
+            "plane" => Some((Self::plane(), "plane")),
+            "cylinder" => Some((Self::cylinder(12), "cylinder")),
+            "cone" => Some((Self::cone(12), "cone")),
+            "capsule" => Some((Self::capsule(12, 3), "capsule")),
+            "ramp" => Some((Self::ramp(), "ramp")),
+            "pyramid" => Some((Self::pyramid(), "pyramid")),
+            _ => None,
+        }
+    }
+
     fn append_mesh(&mut self, mut other: EditMesh, offset: Vec3) -> usize {
         for v in &mut other.verts {
             *v += offset;
@@ -197,19 +313,25 @@ impl EditMesh {
     }
 
     fn count_components(&self) -> usize {
+        self.list_components().len()
+    }
+
+    /// Returns `(seed_face, face_count)` for each connected component in the mesh.
+    fn list_components(&self) -> Vec<(usize, usize)> {
         let mut visited = vec![false; self.faces.len()];
-        let mut count = 0;
+        let mut out = Vec::new();
         for fi in 0..self.faces.len() {
             if visited[fi] {
                 continue;
             }
-            count += 1;
             let comp = self.connected_faces(fi);
+            let len = comp.len();
             for cf in comp {
                 visited[cf] = true;
             }
+            out.push((fi, len));
         }
-        count
+        out
     }
 
     fn connected_faces(&self, seed_face: usize) -> Vec<usize> {
@@ -883,6 +1005,17 @@ impl Modeler {
         self.status = format!("appended {label}");
     }
 
+    /// Appends a named primitive (`"cube"`, `"sphere"`, `"plane"`, `"cylinder"`, `"cone"`,
+    /// `"capsule"`, `"ramp"`, `"pyramid"`) to the mesh, pushes undo, selects it, and updates status.
+    pub fn add_primitive(&mut self, kind: &str) {
+        if let Some((mut prim, label)) = EditMesh::primitive_by_kind(kind) {
+            prim.scale_uniform(0.6);
+            self.append_primitive(prim, label);
+        } else {
+            self.status = format!("unknown primitive: {kind}");
+        }
+    }
+
     fn sanitized_name(&self) -> String {
         let s: String = self
             .name
@@ -1105,312 +1238,468 @@ impl Modeler {
         }
     }
 
-    /// Renders the 3D modeler inside a panel or window.
+    /// Left sidebar panel: Add Primitive, Parts hierarchy, and File / OBJ controls.
     /// Returns `Some("assets/<name>.obj")` when the user clicks "Add to Scene".
-    pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
-        self.handle_hotkeys(ui);
+    pub fn left_panel(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
         let mut add_to_scene: Option<String> = None;
+        panel_header(ui, "Model", true);
 
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(if pico() { "3D MODELER" } else { "3D modeler" })
-                    .font(ui_font(16.0))
-                    .color(ACCENT())
-                    .strong(),
-            );
-            ui.separator();
-
-            let small_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
-                let b = egui::Button::new(
-                    egui::RichText::new(label)
-                        .font(ui_font(11.5))
-                        .color(if active { BG() } else { TEXT() }),
-                )
-                .fill(if active { ACCENT() } else { PANEL_HI() });
-                tip(ui.add(b), help).clicked()
-            };
-
-            if small_btn(ui, "Persp", false, "Perspective 3/4 view") {
-                self.yaw = 0.72;
-                self.pitch = 0.48;
-            }
-            if small_btn(ui, "Front", false, "Front view (+Z)") {
-                self.yaw = 0.0;
-                self.pitch = 0.0;
-            }
-            if small_btn(ui, "Side", false, "Side view (+X)") {
-                self.yaw = std::f32::consts::FRAC_PI_2;
-                self.pitch = 0.0;
-            }
-            if small_btn(ui, "Top", false, "Top view (+Y)") {
-                self.yaw = 0.0;
-                self.pitch = 1.44;
-            }
-            if small_btn(ui, "Reset", false, "Reset camera target and distance") {
-                self.yaw = 0.72;
-                self.pitch = 0.48;
-                self.dist = 3.6;
-                self.target = vec3(0.0, 0.5, 0.0);
-            }
-            if small_btn(ui, "Wireframe", self.wireframe, "Toggle wireframe view") {
-                self.wireframe = !self.wireframe;
-            }
-            if small_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
-                self.snap = !self.snap;
-            }
-        });
-
-        ui.add_space(4.0);
-
-        // Top toolbar: primitives and undo/redo.
-        ui.horizontal_wrapped(|ui| {
-            let prim_btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-                let b = egui::Button::new(egui::RichText::new(label).font(ui_font(12.0)).color(TEXT()))
-                    .fill(PANEL_HI());
-                tip(ui.add(b), help).clicked()
-            };
-            ui.label(egui::RichText::new("New:").font(ui_font(11.5)).color(DIM()));
-            if prim_btn(ui, "Cube", "Replace mesh with a unit cube") {
-                self.replace_mesh(EditMesh::cube(), "cube");
-            }
-            if prim_btn(ui, "Cylinder", "Replace mesh with a 12-segment cylinder") {
-                self.replace_mesh(EditMesh::cylinder(12), "cylinder");
-            }
-            if prim_btn(ui, "Pyramid", "Replace mesh with a pyramid") {
-                self.replace_mesh(EditMesh::pyramid(), "pyramid");
-            }
-            if prim_btn(ui, "Sphere", "Replace mesh with a UV sphere") {
-                self.replace_mesh(EditMesh::sphere(12, 8), "sphere");
-            }
-
-            ui.separator();
-            ui.label(egui::RichText::new("Add:").font(ui_font(11.5)).color(DIM()));
-            if prim_btn(ui, "+Cube", "Append a cube") {
-                self.append_primitive(EditMesh::box_at(vec3(0.0, 0.3, 0.0), Vec3::splat(0.6)), "cube");
-            }
-            if prim_btn(ui, "+Cylinder", "Append a cylinder") {
-                let mut c = EditMesh::cylinder(12);
-                c.scale_uniform(0.6);
-                self.append_primitive(c, "cylinder");
-            }
-            if prim_btn(ui, "+Pyramid", "Append a pyramid") {
-                let mut p = EditMesh::pyramid();
-                p.scale_uniform(0.6);
-                self.append_primitive(p, "pyramid");
-            }
-            if prim_btn(ui, "+Sphere", "Append a sphere") {
-                let mut s = EditMesh::sphere(12, 8);
-                s.scale_uniform(0.6);
-                self.append_primitive(s, "sphere");
-            }
-            if prim_btn(ui, "+Plane", "Append a flat plane") {
-                let mut pl = EditMesh::plane();
-                pl.scale_uniform(0.6);
-                self.append_primitive(pl, "plane");
-            }
-
-            ui.separator();
-            let undo_enabled = !self.undo.is_empty();
-            let undo_btn = egui::Button::new(
-                egui::RichText::new(format!("Undo ({})", self.undo.len()))
-                    .font(ui_font(11.5))
-                    .color(if undo_enabled { TEXT() } else { DIM() }),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add_enabled(undo_enabled, undo_btn), "Undo last edit (Ctrl+Z)").clicked() {
-                self.perform_undo();
-            }
-
-            let redo_enabled = !self.redo_stack.is_empty();
-            let redo_btn = egui::Button::new(
-                egui::RichText::new(format!("Redo ({})", self.redo_stack.len()))
-                    .font(ui_font(11.5))
-                    .color(if redo_enabled { TEXT() } else { DIM() }),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add_enabled(redo_enabled, redo_btn), "Redo edit (Ctrl+Y / Ctrl+Shift+Z)").clicked() {
-                self.perform_redo();
-            }
-        });
-
-        ui.add_space(6.0);
-
-        // Interactive 3D viewport.
-        let avail_w = ui.available_width().max(220.0);
-        let vp_h = (ui.available_height() - 220.0).clamp(220.0, 480.0);
-        let (vp_rect, vp_resp) = ui.allocate_exact_size(Vec2::new(avail_w, vp_h), Sense::click_and_drag());
-        self.handle_viewport_input(ui, vp_rect, &vp_resp);
-        self.draw_viewport(ui, vp_rect);
-
-        ui.add_space(6.0);
-
-        // Edit mode tabs.
-        ui.horizontal(|ui| {
-            for (mode, label, hint) in [
-                (EditMode::Face, "Face (1)", "Select and edit faces"),
-                (EditMode::Vertex, "Vertex (2)", "Select and move vertices"),
-                (EditMode::Object, "Part (3)", "Select and transform connected parts"),
-            ] {
-                let active = self.mode == mode;
-                let btn = egui::Button::new(
-                    egui::RichText::new(label)
-                        .font(ui_font(12.0))
-                        .color(if active { BG() } else { TEXT() }),
-                )
-                .fill(if active { ACCENT() } else { PANEL_HI() });
-                if tip(ui.add(btn), hint).clicked() {
-                    self.mode = mode;
-                    self.gizmo_drag = None;
+        egui::ScrollArea::vertical().id_salt("modeler_left_scroll").show(ui, |ui| {
+            // Add Primitive section.
+            section(ui, "Add Primitive", true, |ui| {
+                let prims: [(&str, &str, &str); 8] = [
+                    ("cube", "Cube", "Append a cube"),
+                    ("sphere", "Sphere", "Append a UV sphere"),
+                    ("plane", "Plane", "Append a flat plane"),
+                    ("cylinder", "Cylinder", "Append a 12-segment cylinder"),
+                    ("cone", "Cone", "Append a 12-segment cone"),
+                    ("capsule", "Capsule", "Append a capsule"),
+                    ("ramp", "Ramp", "Append a wedge ramp"),
+                    ("pyramid", "Pyramid", "Append a pyramid"),
+                ];
+                let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                for row in prims.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for &(kind, label, help) in row {
+                            let b = egui::Button::new(
+                                egui::RichText::new(format!("+ {label}")).font(ui_font(12.0)).color(TEXT()),
+                            )
+                            .fill(PANEL_HI())
+                            .min_size(Vec2::new(btn_w, 24.0));
+                            if tip(ui.add(b), help).clicked() {
+                                self.add_primitive(kind);
+                            }
+                        }
+                    });
+                    ui.add_space(2.0);
                 }
-            }
-        });
 
-        ui.add_space(4.0);
-
-        // Mode-specific controls.
-        match self.mode {
-            EditMode::Face => self.draw_face_controls(ui),
-            EditMode::Vertex => self.draw_vertex_controls(ui),
-            EditMode::Object => self.draw_object_controls(ui),
-        }
-
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(4.0);
-
-        // Load existing OBJ row.
-        let existing_objs = self.list_project_objs(engine);
-        if self.selected_obj.is_empty() {
-            if let Some(first) = existing_objs.first() {
-                self.selected_obj = first.clone();
-            }
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Load").font(ui_font(12.0)).color(DIM()));
-            let combo_label = if self.selected_obj.is_empty() {
-                "(none)".to_string()
-            } else {
-                self.selected_obj.clone()
-            };
-            egui::ComboBox::from_id_salt("modeler_obj_picker")
-                .selected_text(combo_label)
-                .width(170.0)
-                .show_ui(ui, |ui| {
-                    for f in &existing_objs {
-                        ui.selectable_value(&mut self.selected_obj, f.clone(), f);
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("New (replace mesh)").font(ui_font(11.0)).color(DIM()));
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    for &(kind, label, _) in &prims {
+                        let b = egui::Button::new(
+                            egui::RichText::new(label).font(ui_font(11.0)).color(SOFT()),
+                        )
+                        .fill(PANEL_HI());
+                        if tip(ui.add(b), "Replace the entire mesh with this primitive").clicked() {
+                            if let Some((mesh, name)) = EditMesh::primitive_by_kind(kind) {
+                                self.replace_mesh(mesh, name);
+                            }
+                        }
                     }
                 });
-            let can_load = !self.selected_obj.is_empty();
-            let load_btn = egui::Button::new(
-                egui::RichText::new("Load OBJ")
-                    .font(ui_font(12.0))
-                    .color(if can_load { TEXT() } else { DIM() }),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add_enabled(can_load, load_btn), "Load selected assets/*.obj into editor").clicked() {
-                let target_file = self.selected_obj.clone();
-                self.load_obj(engine, &target_file);
-            }
-        });
+            });
 
-        ui.add_space(4.0);
+            // Parts section (connected components, like Hierarchy).
+            section(ui, "Parts", true, |ui| {
+                let comps = self.mesh.list_components();
+                let active_part: HashSet<usize> = self
+                    .sel_face
+                    .filter(|&fi| fi < self.mesh.faces.len())
+                    .map(|fi| self.mesh.connected_faces(fi).into_iter().collect())
+                    .unwrap_or_default();
 
-        // Save / Add to Scene row.
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Name").font(ui_font(12.0)).color(DIM()));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.name)
-                    .desired_width(140.0)
-                    .font(mono_font(12.5)),
-            );
-
-            let save_btn = egui::Button::new(
-                egui::RichText::new("Save OBJ").font(ui_font(12.0)).color(TEXT()),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add(save_btn), "Export mesh to assets/<name>.obj").clicked() {
-                self.save_obj(engine);
-            }
-
-            let add_btn = egui::Button::new(
-                egui::RichText::new("Add to Scene").font(ui_font(12.0)).color(BG()),
-            )
-            .fill(ACCENT());
-            if tip(ui.add(add_btn), "Save OBJ and insert it into the scene").clicked() {
-                if let Some(rel) = self.save_obj(engine) {
-                    add_to_scene = Some(rel);
+                if comps.is_empty() {
+                    ui.label(egui::RichText::new("(empty mesh)").font(ui_font(11.5)).color(DIM()));
+                } else {
+                    for (idx, (seed_face, face_count)) in comps.iter().enumerate() {
+                        let selected = active_part.contains(seed_face);
+                        let label = format!("Part {} ({} faces)", idx + 1, face_count);
+                        let fill = if selected { ACCENT_DIM() } else { Color32::TRANSPARENT };
+                        let fg = if selected { ACCENT() } else { TEXT() };
+                        let resp = ui.add_sized(
+                            Vec2::new(ui.available_width(), 22.0),
+                            egui::Button::new(egui::RichText::new(label).font(ui_font(12.0)).color(fg))
+                                .fill(fill)
+                                .stroke(if selected {
+                                    Stroke::new(1.0_f32, ACCENT())
+                                } else {
+                                    Stroke::NONE
+                                }),
+                        );
+                        if tip(resp, "Select this connected part").clicked() {
+                            self.sel_face = Some(*seed_face);
+                            self.mode = EditMode::Object;
+                            self.gizmo_drag = None;
+                            self.status = format!("selected part {} ({} faces)", idx + 1, face_count);
+                        }
+                    }
                 }
-            }
+            });
+
+            // File / OBJ section.
+            section(ui, "File / OBJ", true, |ui| {
+                let existing_objs = self.list_project_objs(engine);
+                if self.selected_obj.is_empty() {
+                    if let Some(first) = existing_objs.first() {
+                        self.selected_obj = first.clone();
+                    }
+                }
+
+                ui.label(egui::RichText::new("Load OBJ").font(ui_font(11.5)).color(DIM()));
+                let combo_label = if self.selected_obj.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    self.selected_obj.clone()
+                };
+                egui::ComboBox::from_id_salt("modeler_obj_picker")
+                    .selected_text(combo_label)
+                    .width((ui.available_width() - 4.0).max(80.0))
+                    .show_ui(ui, |ui| {
+                        for f in &existing_objs {
+                            ui.selectable_value(&mut self.selected_obj, f.clone(), f);
+                        }
+                    });
+                ui.add_space(2.0);
+                let can_load = !self.selected_obj.is_empty();
+                let load_btn = egui::Button::new(
+                    egui::RichText::new("Load OBJ")
+                        .font(ui_font(12.0))
+                        .color(if can_load { TEXT() } else { DIM() }),
+                )
+                .fill(PANEL_HI())
+                .min_size(Vec2::new(ui.available_width(), 24.0));
+                if tip(ui.add_enabled(can_load, load_btn), "Load selected assets/*.obj into editor").clicked() {
+                    let target_file = self.selected_obj.clone();
+                    self.load_obj(engine, &target_file);
+                }
+
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Name").font(ui_font(11.5)).color(DIM()));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .desired_width(ui.available_width())
+                        .font(mono_font(12.0)),
+                );
+                ui.add_space(4.0);
+
+                let half_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let save_btn = egui::Button::new(
+                        egui::RichText::new("Save OBJ").font(ui_font(11.5)).color(TEXT()),
+                    )
+                    .fill(PANEL_HI())
+                    .min_size(Vec2::new(half_w, 25.0));
+                    if tip(ui.add(save_btn), "Export mesh to assets/<name>.obj").clicked() {
+                        self.save_obj(engine);
+                    }
+
+                    let add_btn = egui::Button::new(
+                        egui::RichText::new("Add to Scene").font(ui_font(11.5)).color(BG()),
+                    )
+                    .fill(ACCENT())
+                    .min_size(Vec2::new(half_w, 25.0));
+                    if tip(ui.add(add_btn), "Save OBJ and insert it into the scene").clicked() {
+                        if let Some(rel) = self.save_obj(engine) {
+                            add_to_scene = Some(rel);
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(&self.status).font(ui_font(11.0)).color(DIM()));
         });
 
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(&self.status).font(ui_font(11.5)).color(DIM()));
+        add_to_scene
+    }
+
+    /// Center edge-to-edge 3D viewport with compact floating toolbar at top-left.
+    pub fn viewport_panel(&mut self, ui: &mut egui::Ui) {
+        self.handle_hotkeys(ui);
+        let avail = ui.available_size();
+        let size = Vec2::new(avail.x.max(120.0), avail.y.max(120.0));
+        let (vp_rect, vp_resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+
+        // Draw floating toolbar first? No, draw viewport first, then paint toolbar on top
+        // so it visually floats over the 3D scene and still receives pointer clicks.
+        self.draw_viewport(ui, vp_rect);
+        let over_toolbar = self.draw_floating_toolbar(ui, vp_rect);
+        if !over_toolbar {
+            self.handle_viewport_input(ui, vp_rect, &vp_resp);
+        }
+    }
+
+    /// Compact floating toolbar at top-left of the 3D viewport (matching Scene view's floating bar).
+    /// Returns true if the pointer is interacting with the toolbar.
+    fn draw_floating_toolbar(&mut self, ui: &mut egui::Ui, vp_rect: Rect) -> bool {
+        let bar_rect = Rect::from_min_max(
+            vp_rect.min + Vec2::new(8.0, 8.0),
+            Pos2::new(vp_rect.max.x - 8.0, (vp_rect.min.y + 42.0).min(vp_rect.max.y)),
+        );
+        let mut over = false;
+        let child_resp = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
+            ui.set_clip_rect(bar_rect);
+            let frame_resp = egui::Frame::new()
+                .fill(with_alpha(PANEL(), 225))
+                .stroke(Stroke::new(1.0_f32, BORDER()))
+                .corner_radius(CornerRadius::ZERO)
+                .inner_margin(egui::Margin::symmetric(6, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let tb_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
+                            let b = egui::Button::new(
+                                egui::RichText::new(label)
+                                    .font(ui_font(11.0))
+                                    .color(if active { BG() } else { TEXT() }),
+                            )
+                            .fill(if active { ACCENT() } else { PANEL_HI() });
+                            tip(ui.add(b), help).clicked()
+                        };
+
+                        for (mode, label, hint) in [
+                            (EditMode::Face, "Face (1)", "Select and edit faces"),
+                            (EditMode::Vertex, "Vert (2)", "Select and move vertices"),
+                            (EditMode::Object, "Part (3)", "Select and transform connected parts"),
+                        ] {
+                            if tb_btn(ui, label, self.mode == mode, hint) {
+                                self.mode = mode;
+                                self.gizmo_drag = None;
+                            }
+                        }
+
+                        ui.separator();
+
+                        if tb_btn(ui, "Persp", false, "Perspective 3/4 view") {
+                            self.yaw = 0.72;
+                            self.pitch = 0.48;
+                        }
+                        if tb_btn(ui, "Front", false, "Front view (+Z)") {
+                            self.yaw = 0.0;
+                            self.pitch = 0.0;
+                        }
+                        if tb_btn(ui, "Side", false, "Side view (+X)") {
+                            self.yaw = std::f32::consts::FRAC_PI_2;
+                            self.pitch = 0.0;
+                        }
+                        if tb_btn(ui, "Top", false, "Top view (+Y)") {
+                            self.yaw = 0.0;
+                            self.pitch = 1.44;
+                        }
+
+                        ui.separator();
+
+                        if tb_btn(ui, "Wire", self.wireframe, "Toggle wireframe view") {
+                            self.wireframe = !self.wireframe;
+                        }
+                        if tb_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
+                            self.snap = !self.snap;
+                        }
+
+                        ui.separator();
+
+                        let undo_enabled = !self.undo.is_empty();
+                        let undo_btn = egui::Button::new(
+                            egui::RichText::new("Undo")
+                                .font(ui_font(11.0))
+                                .color(if undo_enabled { TEXT() } else { DIM() }),
+                        )
+                        .fill(PANEL_HI());
+                        if tip(ui.add_enabled(undo_enabled, undo_btn), "Undo last edit (Ctrl+Z)").clicked() {
+                            self.perform_undo();
+                        }
+
+                        let redo_enabled = !self.redo_stack.is_empty();
+                        let redo_btn = egui::Button::new(
+                            egui::RichText::new("Redo")
+                                .font(ui_font(11.0))
+                                .color(if redo_enabled { TEXT() } else { DIM() }),
+                        )
+                        .fill(PANEL_HI());
+                        if tip(ui.add_enabled(redo_enabled, redo_btn), "Redo edit (Ctrl+Y / Ctrl+Shift+Z)").clicked() {
+                            self.perform_redo();
+                        }
+                    });
+                });
+            if ui.rect_contains_pointer(frame_resp.response.rect) {
+                over = true;
+            }
+        });
+        let _ = child_resp;
+        over
+    }
+
+    /// Right inspector panel: Selection, Face Ops, Vertex Ops, and Mesh & Symmetry tools.
+    pub fn right_panel(&mut self, ui: &mut egui::Ui) {
+        panel_header(ui, "Tools", true);
+
+        egui::ScrollArea::vertical().id_salt("modeler_right_scroll").show(ui, |ui| {
+            // Selection section.
+            section(ui, "Selection", true, |ui| {
+                let mode_str = match self.mode {
+                    EditMode::Face => "Face",
+                    EditMode::Vertex => "Vertex",
+                    EditMode::Object => "Part",
+                };
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Mode").font(ui_font(11.5)).color(DIM()));
+                    ui.label(egui::RichText::new(mode_str).font(ui_font(11.5)).color(ACCENT()).strong());
+                });
+                let sel_summary = match self.mode {
+                    EditMode::Face => self
+                        .sel_face
+                        .filter(|&fi| fi < self.mesh.faces.len())
+                        .map(|fi| format!("Face #{fi} ({} verts)", self.mesh.faces[fi].len()))
+                        .unwrap_or_else(|| "None".into()),
+                    EditMode::Vertex => self
+                        .sel_vert
+                        .filter(|&vi| vi < self.mesh.verts.len())
+                        .map(|vi| format!("Vertex #{vi}"))
+                        .unwrap_or_else(|| "None".into()),
+                    EditMode::Object => self
+                        .sel_face
+                        .filter(|&fi| fi < self.mesh.faces.len())
+                        .map(|fi| format!("Part ({} faces)", self.mesh.connected_faces(fi).len()))
+                        .unwrap_or_else(|| "None".into()),
+                };
+                ui.label(egui::RichText::new(sel_summary).font(ui_font(12.0)).color(TEXT()));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "V: {}   F: {}   T: {}   Parts: {}",
+                        self.mesh.verts.len(),
+                        self.mesh.faces.len(),
+                        self.mesh.tri_count(),
+                        self.mesh.count_components()
+                    ))
+                    .font(mono_font(11.0))
+                    .color(DIM()),
+                );
+            });
+
+            // Face Ops section.
+            section(ui, "Face Ops", true, |ui| {
+                self.draw_face_controls(ui);
+            });
+
+            // Vertex Ops section.
+            section(ui, "Vertex Ops", self.mode == EditMode::Vertex, |ui| {
+                self.draw_vertex_controls(ui);
+            });
+
+            // Mesh & Symmetry section.
+            section(ui, "Mesh & Symmetry", true, |ui| {
+                self.draw_object_controls(ui);
+            });
+        });
+    }
+
+    /// Renders the 3-pane modeler layout (`left_panel` ~230px | `viewport_panel` flex | `right_panel` ~260px).
+    /// Returns `Some("assets/<name>.obj")` when the user clicks "Add to Scene".
+    pub fn show_contents(&mut self, ui: &mut egui::Ui, engine: &mut Engine) -> Option<String> {
+        let mut add_to_scene: Option<String> = None;
+        let full = ui.available_rect_before_wrap();
+        let total_w = full.width().max(320.0);
+        let left_w = 230.0_f32.min(total_w * 0.28);
+        let right_w = 260.0_f32.min(total_w * 0.30);
+
+        let left_rect = Rect::from_min_max(full.min, Pos2::new(full.min.x + left_w, full.max.y));
+        let right_rect = Rect::from_min_max(Pos2::new(full.max.x - right_w, full.min.y), full.max);
+        let center_rect = Rect::from_min_max(
+            Pos2::new(left_rect.max.x, full.min.y),
+            Pos2::new(right_rect.min.x, full.max.y),
+        );
+
+        // Left PANEL().
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+            ui.set_clip_rect(left_rect);
+            egui::Frame::new()
+                .fill(PANEL())
+                .stroke(Stroke::new(1.0_f32, BORDER()))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if let Some(p) = self.left_panel(ui, engine) {
+                        add_to_scene = Some(p);
+                    }
+                });
+        });
+
+        // Center edge-to-edge 3D viewport.
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+            ui.set_clip_rect(center_rect);
+            self.viewport_panel(ui);
+        });
+
+        // Right PANEL().
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+            ui.set_clip_rect(right_rect);
+            egui::Frame::new()
+                .fill(PANEL())
+                .stroke(Stroke::new(1.0_f32, BORDER()))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    self.right_panel(ui);
+                });
+        });
 
         add_to_scene
     }
 
     fn draw_face_controls(&mut self, ui: &mut egui::Ui) {
-        let sel_label = match self.sel_face {
-            Some(fi) => format!("Face #{fi}"),
-            None => "No face".into(),
+        let has_face = self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
+
+        ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
+        ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
+        ui.add_space(4.0);
+
+        let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+        let pair_btn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
+            let b = egui::Button::new(
+                egui::RichText::new(label)
+                    .font(ui_font(11.5))
+                    .color(if has_face { col } else { DIM() }),
+            )
+            .fill(PANEL_HI())
+            .min_size(Vec2::new(btn_w, 24.0));
+            tip(ui.add_enabled(has_face, b), help).clicked()
         };
-        let has_face = self.sel_face.is_some();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(sel_label).font(ui_font(12.0)).color(ACCENT()));
-            ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
-            ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
-        });
-
-        ui.horizontal_wrapped(|ui| {
-            let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-                let b = egui::Button::new(
-                    egui::RichText::new(label)
-                        .font(ui_font(11.5))
-                        .color(if has_face { TEXT() } else { DIM() }),
-                )
-                .fill(PANEL_HI());
-                tip(ui.add_enabled(has_face, b), help).clicked()
-            };
-
-            if btn(ui, "Extrude", "Extrude selected face along its normal (E)") {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pair_btn(ui, "Extrude (E)", "Extrude selected face along its normal (E)", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.sel_face = self.mesh.extrude_face(fi, self.extrude_dist);
                     self.status = format!("extruded face #{fi} by {:.2}", self.extrude_dist);
                 }
             }
-            if btn(ui, "Inset", "Inset face toward its center (I)") {
+            if pair_btn(ui, "Inset (I)", "Inset face toward its center (I)", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.sel_face = self.mesh.inset_face(fi, self.inset_scale);
                     self.status = format!("inset face #{fi} ({:.2})", self.inset_scale);
                 }
             }
-            if btn(ui, "Scale 0.8x", "Scale selected face down by 0.8x") {
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pair_btn(ui, "Scale 0.8x", "Scale selected face down by 0.8x", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.scale_face(fi, 0.8);
                     self.status = format!("scaled face #{fi} by 0.8x");
                 }
             }
-            if btn(ui, "Scale 1.25x", "Scale selected face up by 1.25x") {
+            if pair_btn(ui, "Scale 1.25x", "Scale selected face up by 1.25x", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.scale_face(fi, 1.25);
                     self.status = format!("scaled face #{fi} by 1.25x");
                 }
             }
-            if btn(ui, "Pinch", "Collapse selected face to a single point") {
-                if let Some(fi) = self.sel_face {
-                    self.push_undo();
-                    self.mesh.pinch_face_to_point(fi);
-                    self.clamp_selection();
-                    self.status = format!("pinched face #{fi} to point");
-                }
-            }
-            if btn(ui, "Move +", "Move selected face outward along normal (+0.2)") {
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pair_btn(ui, "Move +", "Move selected face outward along normal (+0.2)", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     let n = self.mesh.face_normal(fi);
@@ -1418,7 +1707,7 @@ impl Modeler {
                     self.status = format!("moved face #{fi} +0.2");
                 }
             }
-            if btn(ui, "Move -", "Move selected face inward along normal (-0.2)") {
+            if pair_btn(ui, "Move -", "Move selected face inward along normal (-0.2)", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     let n = self.mesh.face_normal(fi);
@@ -1426,7 +1715,19 @@ impl Modeler {
                     self.status = format!("moved face #{fi} -0.2");
                 }
             }
-            if btn(ui, "Subdivide", "Split selected face into triangles around center") {
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pair_btn(ui, "Pinch", "Collapse selected face to a single point", TEXT()) {
+                if let Some(fi) = self.sel_face {
+                    self.push_undo();
+                    self.mesh.pinch_face_to_point(fi);
+                    self.clamp_selection();
+                    self.status = format!("pinched face #{fi} to point");
+                }
+            }
+            if pair_btn(ui, "Subdivide", "Split selected face into triangles around center", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.subdivide_face(fi);
@@ -1434,39 +1735,42 @@ impl Modeler {
                     self.status = format!("subdivided face #{fi}");
                 }
             }
-            let del_btn = egui::Button::new(
-                egui::RichText::new("Delete")
-                    .font(ui_font(11.5))
-                    .color(if has_face { RED() } else { DIM() }),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add_enabled(has_face, del_btn), "Delete selected face (Del / X)").clicked() {
-                if let Some(fi) = self.sel_face {
-                    self.push_undo();
-                    self.mesh.delete_face(fi);
-                    self.clamp_selection();
-                    self.status = format!("deleted face #{fi}");
-                }
-            }
         });
+        ui.add_space(2.0);
+        let del_btn = egui::Button::new(
+            egui::RichText::new("Delete Face")
+                .font(ui_font(11.5))
+                .color(if has_face { RED() } else { DIM() }),
+        )
+        .fill(PANEL_HI())
+        .min_size(Vec2::new(ui.available_width(), 24.0));
+        if tip(ui.add_enabled(has_face, del_btn), "Delete selected face (Del / X)").clicked() {
+            if let Some(fi) = self.sel_face {
+                self.push_undo();
+                self.mesh.delete_face(fi);
+                self.clamp_selection();
+                self.status = format!("deleted face #{fi}");
+            }
+        }
     }
 
     fn draw_vertex_controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if let Some(vi) = self.sel_vert.filter(|&i| i < self.mesh.verts.len()) {
-                let mut v = self.mesh.verts[vi];
-                let mut any_dragging = false;
-                let mut any_started = false;
-                let mut changed = false;
+        if let Some(vi) = self.sel_vert.filter(|&i| i < self.mesh.verts.len()) {
+            let mut v = self.mesh.verts[vi];
+            let mut any_dragging = false;
+            let mut any_started = false;
+            let mut changed = false;
 
-                ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(12.0)).color(CYAN()));
-
+            ui.label(egui::RichText::new(format!("Vertex #{vi}")).font(ui_font(12.0)).color(CYAN()));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for (axis, col, val) in [
                     ("X", AXIS[0], &mut v.x),
                     ("Y", AXIS[1], &mut v.y),
                     ("Z", AXIS[2], &mut v.z),
                 ] {
-                    ui.label(egui::RichText::new(axis).font(ui_font(12.0)).color(col).strong());
+                    ui.label(egui::RichText::new(axis).font(ui_font(11.5)).color(col).strong());
                     let resp = ui.add(egui::DragValue::new(val).speed(0.03));
                     drag_lock(&resp);
                     if resp.drag_started() {
@@ -1479,61 +1783,67 @@ impl Modeler {
                         changed = true;
                     }
                 }
+            });
 
-                if any_started && !self.drag_undo_pushed {
-                    self.push_undo();
-                    self.drag_undo_pushed = true;
-                }
-                if changed {
-                    if !self.drag_undo_pushed && !any_dragging {
-                        self.push_undo();
-                    }
-                    self.mesh.verts[vi] = v;
-                }
-                if !any_dragging {
-                    self.drag_undo_pushed = false;
-                }
-            } else {
-                ui.label(
-                    egui::RichText::new("Click a vertex in the viewport.")
-                        .font(ui_font(12.0))
-                        .color(DIM()),
-                );
-            }
-
-            ui.separator();
-            let merge_btn = egui::Button::new(
-                egui::RichText::new("Merge").font(ui_font(11.5)).color(TEXT()),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add(merge_btn), "Weld nearby vertices within 0.05 distance").clicked() {
+            if any_started && !self.drag_undo_pushed {
                 self.push_undo();
-                let count = self.mesh.weld_vertices(0.05);
-                self.clamp_selection();
-                self.status = format!("welded {count} nearby vertices");
+                self.drag_undo_pushed = true;
             }
-        });
+            if changed {
+                if !self.drag_undo_pushed && !any_dragging {
+                    self.push_undo();
+                }
+                self.mesh.verts[vi] = v;
+            }
+            if !any_dragging {
+                self.drag_undo_pushed = false;
+            }
+        } else {
+            ui.label(
+                egui::RichText::new("Switch to Vert (2) and click a vertex.")
+                    .font(ui_font(11.5))
+                    .color(DIM()),
+            );
+        }
+
+        ui.add_space(4.0);
+        let merge_btn = egui::Button::new(
+            egui::RichText::new("Merge Nearby").font(ui_font(11.5)).color(TEXT()),
+        )
+        .fill(PANEL_HI())
+        .min_size(Vec2::new(ui.available_width(), 24.0));
+        if tip(ui.add(merge_btn), "Weld nearby vertices within 0.05 distance").clicked() {
+            self.push_undo();
+            let count = self.mesh.weld_vertices(0.05);
+            self.clamp_selection();
+            self.status = format!("welded {count} nearby vertices");
+        }
     }
 
     fn draw_object_controls(&mut self, ui: &mut egui::Ui) {
         let has_part = self.sel_face.map_or(false, |fi| fi < self.mesh.faces.len());
-        ui.horizontal_wrapped(|ui| {
-            let pbtn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-                let b = egui::Button::new(
-                    egui::RichText::new(label)
-                        .font(ui_font(11.5))
-                        .color(if has_part { TEXT() } else { DIM() }),
-                )
-                .fill(PANEL_HI());
-                tip(ui.add_enabled(has_part, b), help).clicked()
-            };
-            let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
-                let b = egui::Button::new(egui::RichText::new(label).font(ui_font(11.5)).color(TEXT()))
-                    .fill(PANEL_HI());
-                tip(ui.add(b), help).clicked()
-            };
+        let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
 
-            if pbtn(ui, "Duplicate", "Duplicate the selected connected part") {
+        let pbtn = |ui: &mut egui::Ui, label: &str, help: &str, col: Color32| -> bool {
+            let b = egui::Button::new(
+                egui::RichText::new(label)
+                    .font(ui_font(11.5))
+                    .color(if has_part { col } else { DIM() }),
+            )
+            .fill(PANEL_HI())
+            .min_size(Vec2::new(btn_w, 24.0));
+            tip(ui.add_enabled(has_part, b), help).clicked()
+        };
+        let btn = |ui: &mut egui::Ui, label: &str, help: &str| -> bool {
+            let b = egui::Button::new(egui::RichText::new(label).font(ui_font(11.5)).color(TEXT()))
+                .fill(PANEL_HI())
+                .min_size(Vec2::new(btn_w, 24.0));
+            tip(ui.add(b), help).clicked()
+        };
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if pbtn(ui, "Duplicate", "Duplicate the selected connected part", TEXT()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     if let Some(new_seed) = self.mesh.duplicate_part(fi) {
@@ -1542,13 +1852,7 @@ impl Modeler {
                     }
                 }
             }
-            let del_btn = egui::Button::new(
-                egui::RichText::new("Delete Part")
-                    .font(ui_font(11.5))
-                    .color(if has_part { RED() } else { DIM() }),
-            )
-            .fill(PANEL_HI());
-            if tip(ui.add_enabled(has_part, del_btn), "Delete selected connected part (Del / X)").clicked() {
+            if pbtn(ui, "Delete Part", "Delete selected connected part (Del / X)", RED()) {
                 if let Some(fi) = self.sel_face {
                     self.push_undo();
                     self.mesh.delete_part(fi);
@@ -1556,6 +1860,10 @@ impl Modeler {
                     self.status = "deleted selected part".into();
                 }
             }
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Subdivide All", "Subdivide all faces into quads using shared edge midpoints") {
                 self.push_undo();
                 self.mesh.subdivide_all();
@@ -1567,6 +1875,10 @@ impl Modeler {
                 self.mesh.mirror_x_copy();
                 self.status = "mirrored symmetry copy across X".into();
             }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Ground", "Shift mesh vertically so min Y = 0") {
                 self.push_undo();
                 self.mesh.ground();
@@ -1577,6 +1889,10 @@ impl Modeler {
                 self.mesh.center_xz();
                 self.status = "centered mesh on XZ".into();
             }
+        });
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if btn(ui, "Flip Normals", "Reverse winding of every face") {
                 self.push_undo();
                 self.mesh.flip_normals();
@@ -1838,7 +2154,7 @@ impl Modeler {
     fn draw_viewport(&self, ui: &egui::Ui, rect: Rect) {
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, BG());
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, STROKE()), StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
 
         let basis = self.camera_basis();
 
@@ -1998,7 +2314,7 @@ impl Modeler {
             }
         }
 
-        // Compact viewport HUD.
+        // Compact viewport HUD (below the floating top-left toolbar).
         let stats = format!(
             "V:{}  F:{}  T:{}",
             self.mesh.verts.len(),
@@ -2006,7 +2322,7 @@ impl Modeler {
             self.mesh.tri_count()
         );
         painter.text(
-            rect.min + Vec2::new(8.0, 6.0),
+            rect.min + Vec2::new(10.0, 44.0),
             Align2::LEFT_TOP,
             stats,
             mono_font(11.5),
@@ -2021,6 +2337,24 @@ impl Modeler {
             with_alpha(TEXT(), 175),
         );
     }
+}
+
+/// Collapsible inspector section matching `panels.rs`.
+fn section(ui: &mut egui::Ui, title: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(2.0);
+    let t = if pico() {
+        egui::RichText::new(title).color(ACCENT())
+    } else {
+        egui::RichText::new(title).strong().color(TEXT())
+    };
+    collapsing(t)
+        .id_salt(("modeler_section", title))
+        .default_open(open)
+        .show_unindented(ui, |ui| {
+            ui.add_space(2.0);
+            add(ui);
+            ui.add_space(4.0);
+        });
 }
 
 fn with_alpha(c: Color32, a: u8) -> Color32 {

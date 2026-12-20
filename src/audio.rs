@@ -228,6 +228,41 @@ impl Audio {
         }
     }
 
+    /// Plays a 16-step (or arbitrary length) chiptune sequence of optional `(freq_hz, volume)` notes.
+    pub fn play_sequence(&mut self, steps: &[Option<(f32, f32)>], wave: Wave, step_dur: f32) {
+        if self.handle.is_none() || steps.is_empty() {
+            return;
+        }
+        let step_dur = step_dur.clamp(0.03, 1.0);
+        let step_samples = (RATE as f32 * step_dur) as usize;
+        let mut all = Vec::with_capacity(steps.len() * step_samples);
+        let d = Synth::default();
+        for step in steps {
+            match step {
+                Some((freq, vol)) => {
+                    let s = Synth {
+                        wave,
+                        freq: *freq,
+                        dur: step_dur,
+                        vol: vol.clamp(0.0, 1.0),
+                        attack: 0.005,
+                        release: (step_dur * 0.25).min(0.04),
+                        ..d
+                    };
+                    let mut buf = render_synth(&s);
+                    buf.resize(step_samples, 0.0);
+                    all.extend_from_slice(&buf);
+                }
+                None => all.resize(all.len() + step_samples, 0.0),
+            }
+        }
+        if let Some(sink) = self.new_sink() {
+            sink.set_volume(self.master);
+            sink.append(SamplesBuffer::new(1, RATE, all));
+            self.sinks.push(sink);
+        }
+    }
+
     pub fn stop_all(&mut self) {
         for s in self.sinks.drain(..) {
             s.stop();

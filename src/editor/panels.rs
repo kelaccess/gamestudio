@@ -427,6 +427,8 @@ impl Editor {
         let mut clicked = None;
         let mut dbl = None;
         let mut rename_done: Option<Option<String>> = None;
+        let mut ctx_action: Option<(Handle, Action)> = None;
+        let mut ctx_unparent: Option<Handle> = None;
         if rows.is_empty() {
             ui.add_space(8.0);
             let msg = if self.hier_filter.is_empty() {
@@ -486,7 +488,7 @@ impl Editor {
                     p.text(egui::pos2(x, rect.center().y), Align2::LEFT_CENTER, name, ui_font(14.5), col);
                     p.text(rect.right_center() - egui::vec2(6.0, 0.0), Align2::RIGHT_CENTER, tags, ui_font(12.5), DIM());
                 }
-                style::help_if(resp.hovered(), "Click to select. Drag onto another object to parent it. Double-click or F2 renames, Ctrl+D duplicates, Delete removes it");
+                style::help_if(resp.hovered(), "Click to select. Right-click for menu. Drag onto another object to parent it. Double-click or F2 renames");
                 if !renaming && resp.drag_started() {
                     self.hier_drag = Some(h);
                 }
@@ -496,6 +498,44 @@ impl Editor {
                 if resp.double_clicked() {
                     dbl = Some(h);
                 }
+                let has_parent = engine.shared.borrow().world.get(h).is_some_and(|o| o.parent.is_some());
+                resp.context_menu(|ui| {
+                    clicked = Some(h);
+                    if ui.button("Rename  (F2)").clicked() {
+                        dbl = Some(h);
+                        ui.close_menu();
+                    }
+                    if ui.button("Duplicate  (Ctrl+D)").clicked() {
+                        ctx_action = Some((h, Action::Duplicate));
+                        ui.close_menu();
+                    }
+                    if ui.button("Frame selected  (F)").clicked() {
+                        ctx_action = Some((h, Action::FocusSelected));
+                        ui.close_menu();
+                    }
+                    if ui.button("Snap to ground").clicked() {
+                        ctx_action = Some((h, Action::SnapToGround));
+                        ui.close_menu();
+                    }
+                    if has_parent && ui.button("Unparent (make root)").clicked() {
+                        ctx_unparent = Some(h);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Add preset script...").clicked() {
+                        ctx_action = Some((h, Action::AddPreset));
+                        ui.close_menu();
+                    }
+                    if ui.button("Save as prefab...").clicked() {
+                        ctx_action = Some((h, Action::SavePrefab));
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Delete  (Del)").clicked() {
+                        ctx_action = Some((h, Action::Delete));
+                        ui.close_menu();
+                    }
+                });
             }
         });
         if let Some(dragged) = self.hier_drag {
@@ -536,6 +576,17 @@ impl Editor {
         if let Some(h) = clicked {
             self.selected = Some(h);
             self.focus = Panel::Hierarchy;
+        }
+        if let Some(h) = ctx_unparent {
+            if engine.shared.borrow_mut().world.set_parent(h, None) {
+                self.touched = true;
+                self.toast("moved to root", GREEN());
+            }
+        }
+        if let Some((h, act)) = ctx_action {
+            self.selected = Some(h);
+            self.focus = Panel::Hierarchy;
+            self.run(act, &ctx, engine);
         }
         if let Some(h) = dbl {
             let name = infos.get(&h).map(|i| i.0.clone()).unwrap_or_default();
@@ -730,7 +781,71 @@ impl Editor {
                             if resp.double_clicked() {
                                 activate = Some(path.clone());
                             }
-                            style::tip(resp, "Enter or double-click: open code, add a prefab or model, put a texture on the selected object, or play a sound");
+                            let mut open_json: Option<String> = None;
+                            let mut attach_script: Option<String> = None;
+                            let has_sel = self.selected.is_some();
+                            let is_prefab = path.starts_with("prefabs/") && path.ends_with(".json");
+                            let kind = kind_of(path).0;
+                            resp.context_menu(|ui| {
+                                self.asset_sel = i;
+                                self.focus = Panel::Assets;
+                                if is_prefab {
+                                    if ui.button("Add prefab to scene").clicked() {
+                                        activate = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Open JSON").clicked() {
+                                        open_json = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                } else if kind == "lua" {
+                                    if ui.button("Open in code editor").clicked() {
+                                        activate = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if has_sel && ui.button("Attach script to selected").clicked() {
+                                        attach_script = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                } else if kind == "model" {
+                                    if ui.button("Add model to scene").clicked() {
+                                        activate = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                } else if kind == "image" {
+                                    if has_sel && ui.button("Apply texture to selected").clicked() {
+                                        activate = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                } else if kind == "sound" {
+                                    if ui.button("Play sound").clicked() {
+                                        activate = Some(path.clone());
+                                        ui.close_menu();
+                                    }
+                                } else if ui.button("Open").clicked() {
+                                    activate = Some(path.clone());
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                if ui.button("Copy path").clicked() {
+                                    ctx.copy_text(path.clone());
+                                    self.toast("copied path", GREEN());
+                                    ui.close_menu();
+                                }
+                            });
+                            if let Some(p) = open_json {
+                                self.open_file(ctx, engine, &p);
+                            }
+                            if let Some(sp) = attach_script {
+                                if let Some(h) = self.selected {
+                                    if let Some(o) = engine.shared.borrow_mut().world.get_mut(h) {
+                                        o.script = sp.clone();
+                                    }
+                                    self.touched = true;
+                                    self.toast(format!("attached {sp}"), GREEN());
+                                }
+                            }
+                            style::tip(resp, "Enter or double-click: open code, add a prefab or model, put a texture on the selected object, or play a sound. Right-click for menu");
                         }
                     }
                 }

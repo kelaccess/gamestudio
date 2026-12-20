@@ -1046,13 +1046,23 @@ impl Editor {
             ZoomIn => self.prefs.ui_scale = (self.prefs.ui_scale + 0.1).min(2.5),
             ZoomOut => self.prefs.ui_scale = (self.prefs.ui_scale - 0.1).max(0.6),
             ZoomReset => self.prefs.ui_scale = 1.0,
-            AddCube => self.add_object(engine, "cube"),
-            AddSphere => self.add_object(engine, "sphere"),
-            AddPlane => self.add_object(engine, "plane"),
-            AddCylinder => self.add_object(engine, "cylinder"),
-            AddCone => self.add_object(engine, "cone"),
-            AddCapsule => self.add_object(engine, "capsule"),
-            AddRamp => self.add_object(engine, "ramp"),
+            AddCube | AddSphere | AddPlane | AddCylinder | AddCone | AddCapsule | AddRamp => {
+                let kind = match a {
+                    AddCube => "cube",
+                    AddSphere => "sphere",
+                    AddPlane => "plane",
+                    AddCylinder => "cylinder",
+                    AddCone => "cone",
+                    AddCapsule => "capsule",
+                    _ => "ramp",
+                };
+                if Screen::of(self.focus) == Screen::Modeler || self.center_modeler {
+                    self.modeler.add_primitive(kind);
+                    self.toast(format!("added {kind} to model"), GREEN());
+                } else {
+                    self.add_object(engine, kind);
+                }
+            }
             AddLight => self.add_object(engine, "light"),
             AddCamera => self.add_object(engine, "camera"),
             AddEmpty => self.add_object(engine, "empty"),
@@ -1989,8 +1999,22 @@ impl Editor {
             }
             Screen::Modeler => {
                 let mut add_path = None;
-                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(12))).show(ctx, |ui| {
-                    add_path = self.modeler.show_contents(ui, engine);
+                let left = style::pinned_panel(ctx, "p8_mod_left", egui::SidePanel::left("p8_mod_left").resizable(true).default_width(280.0).width_range(200.0..=480.0).frame(side), |ui| {
+                    add_path = self.modeler.left_panel(ui, engine);
+                });
+                if clicked(left.response.rect) {
+                    self.focus = Panel::Modeler;
+                    self.game_focus = false;
+                }
+                let right = style::pinned_panel(ctx, "p8_mod_right", egui::SidePanel::right("p8_mod_right").resizable(true).default_width(310.0).width_range(220.0..=520.0).frame(side), |ui| {
+                    self.modeler.right_panel(ui);
+                });
+                if clicked(right.response.rect) {
+                    self.focus = Panel::Modeler;
+                    self.game_focus = false;
+                }
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(ctx, |ui| {
+                    self.modeler.viewport_panel(ui);
                 });
                 if let Some(p) = add_path {
                     self.add_object(engine, &p);
