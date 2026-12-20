@@ -1242,13 +1242,6 @@ const ARROW_RIGHT: [&str; 5] = ["#..", "##.", "###", "##.", "#.."];
 const ARROW_DOWN: [&str; 3] = ["#####", ".###.", "..#.."];
 const CHECK: [&str; 5] = ["....#", "...##", "#.##.", "###..", ".#..."];
 
-/// Pixel scale for icons: matches the pixel font in the retro look and snaps to whole physical pixels.
-#[allow(dead_code)]
-pub fn px() -> f32 {
-    let p = ppp();
-    ((if pico() { 3.0 } else { 2.0 }) * scale() * p).round().max(1.0) / p
-}
-
 /// Checkbox: a chunky pixel box in the retro look, egui's own otherwise.
 pub fn checkbox(ui: &mut egui::Ui, value: &mut bool, text: impl Into<egui::WidgetText>) -> Response {
     if !pico() {

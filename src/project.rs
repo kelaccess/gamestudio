@@ -291,7 +291,6 @@ pub fn load_prefab(root: &Path, name: &str) -> Result<Vec<SceneNode>, String> {
     Ok(scene.objects)
 }
 
-#[allow(dead_code)]
 pub fn list_prefabs(root: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(prefabs_dir(root))
         .map(|rd| {

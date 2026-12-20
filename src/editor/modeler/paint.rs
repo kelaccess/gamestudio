@@ -40,8 +40,6 @@
 //!   - `retile_face(fi, &parent)`: re-derive an existing face's tile and uvs after its vertices
 //!     were replaced.
 //!   - `replace_faces_resampled(&snapshot, list)`: like `replace_faces_from` but resampled.
-//!   - `insert_edge_corner(fi, edge, vi, t)`: put an existing vertex into a face after corner
-//!     `edge`, with the uv interpolated by `t` along that edge.
 //! `push_face_from` / `replace_faces_from` stay whole-tile copies for ops where position does not
 //! matter (duplicate, mirror, append, delete).
 
@@ -58,19 +56,6 @@ const PICO8: [u32; 16] = [
     0x000000, 0x1d2b53, 0x7e2553, 0x008751, 0xab5236, 0x5f574f, 0xc2c3c7, 0xfff1e8, 0xff004d, 0xffa300, 0xffec27,
     0x00e436, 0x29adff, 0x83769c, 0xff77a8, 0xffccaa,
 ];
-
-fn to_c32(c: [u8; 4]) -> Color32 {
-    Color32::from_rgb(c[0], c[1], c[2])
-}
-
-fn from_c32(c: Color32) -> [u8; 4] {
-    [c.r(), c.g(), c.b(), 255]
-}
-
-fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
-}
 
 /// Square RGBA tile (row 0 is the top of the face's "up" direction). Cheap to clone (shared pixels).
 #[derive(Clone)]
@@ -530,25 +515,6 @@ impl EditMesh {
         if let Some(cf) = self.face_frame(fi) {
             self.face_paint[fi] = parent.tile_for(&cf, self.tile_res);
         }
-    }
-
-    /// Inserts vertex `vi` into face `fi` right after corner `edge` (between `edge` and the next
-    /// corner); its uv is interpolated by `t` along that edge, so the picture does not move.
-    #[allow(dead_code)]
-    pub(super) fn insert_edge_corner(&mut self, fi: usize, edge: usize, vi: usize, t: f32) {
-        self.ensure_synced();
-        let Some(f) = self.faces.get(fi) else { return };
-        let n = f.len();
-        if edge >= n {
-            return;
-        }
-        let uvs = self.corner_uvs(fi).into_owned();
-        let (a, b) = (uvs[edge], uvs[(edge + 1) % n]);
-        let uv = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        self.faces[fi].insert(edge + 1, vi);
-        let mut uvs = uvs;
-        uvs.insert(edge + 1, uv);
-        self.face_uv[fi] = uvs;
     }
 
     /// Removes vertex `vi`: it drops out of every face (with its corner uv), faces left with fewer
@@ -1480,70 +1446,6 @@ impl Modeler {
     }
 }
 
-impl SoftBuf {
-    /// Like `fill_triangle` but samples `tile` with affine (screen-space) texel coordinates,
-    /// multiplied by the flat `shade` and optionally blended toward a highlight tint.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn fill_triangle_tex(
-        &mut self,
-        v0: (f32, f32, f32),
-        v1: (f32, f32, f32),
-        v2: (f32, f32, f32),
-        t0: (f32, f32),
-        t1: (f32, f32),
-        t2: (f32, f32),
-        tile: &FaceTile,
-        shade: f32,
-        tint: Option<(Color32, f32)>,
-    ) {
-        let min_x = v0.0.min(v1.0).min(v2.0).floor().max(0.0) as i32;
-        let max_x = v0.0.max(v1.0).max(v2.0).ceil().min(self.w.saturating_sub(1) as f32) as i32;
-        let min_y = v0.1.min(v1.1).min(v2.1).floor().max(0.0) as i32;
-        let max_y = v0.1.max(v1.1).max(v2.1).ceil().min(self.h.saturating_sub(1) as f32) as i32;
-        if min_x > max_x || min_y > max_y {
-            return;
-        }
-        let area = (v1.0 - v0.0) * (v2.1 - v0.1) - (v2.0 - v0.0) * (v1.1 - v0.1);
-        if area.abs() < 1e-4 {
-            return;
-        }
-        let inv_area = 1.0 / area;
-        let iz0 = 1.0 / v0.2.max(0.05);
-        let iz1 = 1.0 / v1.2.max(0.05);
-        let iz2 = 1.0 / v2.2.max(0.05);
-        let res = tile.res() as i32;
-        for y in min_y..=max_y {
-            let py = y as f32 + 0.5;
-            for x in min_x..=max_x {
-                let px = x as f32 + 0.5;
-                let w0 = ((v1.0 - px) * (v2.1 - py) - (v2.0 - px) * (v1.1 - py)) * inv_area;
-                let w1 = ((v2.0 - px) * (v0.1 - py) - (v0.0 - px) * (v2.1 - py)) * inv_area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
-                    let iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
-                    if iz > 0.0 {
-                        let z = 1.0 / iz;
-                        let idx = y as usize * self.w + x as usize;
-                        if z >= self.depth[idx] {
-                            continue;
-                        }
-                        let u = w0 * t0.0 + w1 * t1.0 + w2 * t2.0;
-                        let v = w0 * t0.1 + w1 * t1.1 + w2 * t2.1;
-                        let tx = (u.floor() as i32).clamp(0, res - 1) as usize;
-                        let ty = (v.floor() as i32).clamp(0, res - 1) as usize;
-                        let mut col = scale_color(to_c32(tile.get(tx, ty)), shade);
-                        if let Some((tc, amt)) = tint {
-                            col = mix_color(col, tc, amt);
-                        }
-                        self.depth[idx] = z;
-                        self.pixels[idx] = col;
-                    }
-                }
-            }
-        }
-    }
-}
-
 impl Modeler {
     /// Draws one painted face into the software viewport buffer. `pts` are buffer-space vertices.
     pub(super) fn draw_painted_face(
@@ -2342,34 +2244,6 @@ mod paint_tests {
         let px = ((v.uv[0] * tex.width() as f32).floor() as u32).min(tex.width() - 1);
         let py = ((v.uv[1] * tex.height() as f32).floor() as u32).min(tex.height() - 1);
         assert_eq!(tex.get_pixel((px + 1).min(tex.width() - 1), (py + 1).min(tex.height() - 1)).0, RED);
-    }
-
-    #[test]
-    fn edge_vertex_insertion_interpolates_the_uv() {
-        let mut m = EditMesh::cube();
-        m.face_paint[0].edit(|px, res| {
-            for y in 0..res {
-                for x in 0..res {
-                    px[y * res + x] = if x < res / 2 { RED } else { BLUE };
-                }
-            }
-        });
-        let colors = corner_colors(&m, 0);
-        let (a, b) = (m.faces[0][1], m.faces[0][2]);
-        let p = m.verts[a].lerp(m.verts[b], 0.25);
-        m.verts.push(p);
-        let vi = m.verts.len() - 1;
-        let (ua, ub) = (m.face_uv[0][1], m.face_uv[0][2]);
-        m.insert_edge_corner(0, 1, vi, 0.25);
-        assert_synced(&m);
-        assert_eq!(m.faces[0].len(), 5);
-        assert_eq!(m.faces[0][2], vi);
-        let uv = m.face_uv[0][2];
-        assert!((uv[0] - (ua[0] + (ub[0] - ua[0]) * 0.25)).abs() < 1e-5);
-        assert!((uv[1] - (ua[1] + (ub[1] - ua[1]) * 0.25)).abs() < 1e-5);
-        // The picture did not move: the old corners still show their colors.
-        let after = corner_colors(&m, 0);
-        assert_eq!([after[0], after[1], after[3], after[4]], [colors[0], colors[1], colors[2], colors[3]]);
     }
 
     #[test]
