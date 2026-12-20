@@ -888,6 +888,7 @@ pub struct Modeler {
     mode: EditMode,
     sel_face: Option<usize>,
     sel_vert: Option<usize>,
+    sel_all: bool,
     extrude_dist: f32,
     inset_scale: f32,
     yaw: f32,
@@ -896,7 +897,7 @@ pub struct Modeler {
     target: Vec3,
     wireframe: bool,
     snap: bool,
-    name: String,
+    pub name: String,
     selected_obj: String,
     status: String,
     undo: Vec<EditMesh>,
@@ -915,6 +916,7 @@ impl Default for Modeler {
             mode: EditMode::Face,
             sel_face: Some(0),
             sel_vert: Some(0),
+            sel_all: false,
             extrude_dist: 0.4,
             inset_scale: 0.75,
             yaw: 0.72,
@@ -946,7 +948,38 @@ impl Modeler {
         self.redo_stack.clear();
     }
 
-    fn perform_undo(&mut self) {
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.sel_all || self.sel_face.is_some() || self.sel_vert.is_some()
+    }
+
+    pub fn select_all(&mut self) {
+        self.sel_all = true;
+        self.sel_face = if !self.mesh.faces.is_empty() { Some(0) } else { None };
+        self.sel_vert = if !self.mesh.verts.is_empty() { Some(0) } else { None };
+        self.status = format!(
+            "selected all ({} verts, {} faces)",
+            self.mesh.verts.len(),
+            self.mesh.faces.len()
+        );
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.sel_all = false;
+        self.sel_face = None;
+        self.sel_vert = None;
+        self.gizmo_drag = None;
+        self.status = "selection cleared".into();
+    }
+
+    pub fn perform_undo(&mut self) {
         if let Some(prev) = self.undo.pop() {
             if self.redo_stack.len() >= MAX_UNDO {
                 self.redo_stack.remove(0);
@@ -958,7 +991,7 @@ impl Modeler {
         }
     }
 
-    fn perform_redo(&mut self) {
+    pub fn perform_redo(&mut self) {
         if let Some(next) = self.redo_stack.pop() {
             if self.undo.len() >= MAX_UNDO {
                 self.undo.remove(0);
@@ -994,6 +1027,7 @@ impl Modeler {
     fn replace_mesh(&mut self, mesh: EditMesh, label: &str) {
         self.push_undo();
         self.mesh = mesh;
+        self.sel_all = false;
         self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
         self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
         self.status = format!("created {label}");
@@ -1003,6 +1037,7 @@ impl Modeler {
         self.push_undo();
         let offset = self.mesh.next_append_offset();
         let new_face = self.mesh.append_mesh(prim, offset);
+        self.sel_all = false;
         self.sel_face = Some(new_face);
         self.status = format!("appended {label}");
     }
@@ -1057,6 +1092,40 @@ impl Modeler {
         names
     }
 
+    pub fn list_model_names(&self, engine: &Engine) -> Vec<String> {
+        self.list_project_objs(engine)
+            .into_iter()
+            .filter_map(|fname| {
+                std::path::Path::new(&fname)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            })
+            .collect()
+    }
+
+    pub fn load_model_by_name(&mut self, engine: &Engine, name: &str) {
+        let filename = format!("{name}.obj");
+        self.load_obj(engine, &filename);
+        self.name = name.into();
+    }
+
+    pub fn save_current_model(&mut self, engine: &mut Engine) -> Option<String> {
+        self.save_obj(engine)
+    }
+
+    pub fn new_model(&mut self) {
+        self.push_undo();
+        self.mesh = EditMesh::cube();
+        self.sel_all = false;
+        self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
+        self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
+        self.gizmo_drag = None;
+        self.name = DEFAULT_MODEL_NAME.into();
+        self.selected_obj.clear();
+        self.status = "new cube model".into();
+    }
+
     fn load_obj(&mut self, engine: &Engine, filename: &str) {
         if filename.is_empty() {
             self.status = "no OBJ file selected".into();
@@ -1068,6 +1137,7 @@ impl Modeler {
                 Ok(mesh) => {
                     self.push_undo();
                     self.mesh = mesh;
+                    self.sel_all = false;
                     self.sel_face = if self.mesh.faces.is_empty() { None } else { Some(0) };
                     self.sel_vert = if self.mesh.verts.is_empty() { None } else { Some(0) };
                     if let Some(stem) = std::path::Path::new(filename).file_stem().and_then(|s| s.to_str()) {
@@ -1110,6 +1180,13 @@ impl Modeler {
     }
 
     fn selection_center(&self) -> Option<Vec3> {
+        if self.sel_all {
+            if self.mesh.verts.is_empty() {
+                return None;
+            }
+            let sum = self.mesh.verts.iter().fold(Vec3::ZERO, |acc, &v| acc + v);
+            return Some(sum / (self.mesh.verts.len() as f32));
+        }
         match self.mode {
             EditMode::Face => self
                 .sel_face
@@ -1127,6 +1204,9 @@ impl Modeler {
     }
 
     fn selection_verts(&self) -> Vec<usize> {
+        if self.sel_all {
+            return (0..self.mesh.verts.len()).collect();
+        }
         match self.mode {
             EditMode::Face => self
                 .sel_face
@@ -1155,6 +1235,8 @@ impl Modeler {
         }
         let mut do_undo = false;
         let mut do_redo = false;
+        let mut do_select_all = false;
+        let mut do_clear_sel = false;
         let mut do_extrude = false;
         let mut do_inset = false;
         let mut do_delete = false;
@@ -1171,6 +1253,12 @@ impl Modeler {
                     }
                 } else if i.key_pressed(egui::Key::Y) {
                     do_redo = true;
+                } else if i.key_pressed(egui::Key::A) {
+                    if i.modifiers.shift {
+                        do_clear_sel = true;
+                    } else {
+                        do_select_all = true;
+                    }
                 }
             } else if !i.modifiers.alt {
                 if i.key_pressed(egui::Key::Num1) {
@@ -1194,6 +1282,12 @@ impl Modeler {
         }
         if do_redo {
             self.perform_redo();
+        }
+        if do_select_all {
+            self.select_all();
+        }
+        if do_clear_sel {
+            self.clear_selection();
         }
         if let Some(m) = set_mode {
             self.mode = m;
@@ -1324,6 +1418,7 @@ impl Modeler {
                                 }),
                         );
                         if tip(resp, "Select this connected part").clicked() {
+                            self.sel_all = false;
                             self.sel_face = Some(*seed_face);
                             self.mode = EditMode::Object;
                             self.gizmo_drag = None;
@@ -2018,11 +2113,15 @@ impl Modeler {
             }
         }
 
-        // Scroll zoom.
+        // Scroll zoom (Shift+Scroll pans vertically).
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.01 {
-                self.dist = (self.dist * (1.0 - scroll * 0.0025)).clamp(0.8, 24.0);
+                if shift {
+                    self.target.y += scroll * self.dist * 0.0025;
+                } else {
+                    self.dist = (self.dist * (1.0 - scroll * 0.0025)).clamp(0.8, 24.0);
+                }
             }
         }
 
@@ -2146,6 +2245,7 @@ impl Modeler {
 
     fn pick_face(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
         if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+            self.sel_all = false;
             self.sel_face = Some(fi);
             self.status = format!("selected face #{fi}");
         }
@@ -2153,6 +2253,7 @@ impl Modeler {
 
     fn pick_part(&mut self, pos: Pos2, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) {
         if let Some(fi) = self.find_picked_face(pos, rect, basis) {
+            self.sel_all = false;
             self.sel_face = Some(fi);
             let count = self.mesh.connected_faces(fi).len();
             self.status = format!("selected part ({count} faces)");
@@ -2170,6 +2271,7 @@ impl Modeler {
             }
         }
         if let Some((vi, _)) = best {
+            self.sel_all = false;
             self.sel_vert = Some(vi);
             self.status = format!("selected vertex #{vi}");
         }
@@ -2276,7 +2378,8 @@ impl Modeler {
                 continue;
             }
 
-            let selected = (self.mode == EditMode::Face && self.sel_face == Some(fi))
+            let selected = self.sel_all
+                || (self.mode == EditMode::Face && self.sel_face == Some(fi))
                 || (self.mode == EditMode::Object && part_set.contains(&fi));
 
             if self.wireframe {
@@ -2312,6 +2415,20 @@ impl Modeler {
             }
         }
 
+        // Pixelated vertex dots in Vertex mode (stamped directly into SoftBuf).
+        if self.mode == EditMode::Vertex {
+            let border = BORDER();
+            for (vi, &v) in self.mesh.verts.iter().enumerate() {
+                if let Some((sp, z)) = self.project(v, rect, &basis) {
+                    let (bx, by, bz) = to_buf(sp, z);
+                    let selected = self.sel_all || self.sel_vert == Some(vi);
+                    let half = if selected { 2 } else { 1 };
+                    let fill = if selected { CYAN() } else { TEXT() };
+                    buf.draw_pixel_dot(bx.round() as i32, by.round() as i32, bz, half, fill, border);
+                }
+            }
+        }
+
         // Upload low-res buffer with nearest-neighbor sampling and paint across viewport rect.
         let img = buf.into_color_image();
         let ctx = ui.ctx();
@@ -2334,19 +2451,6 @@ impl Modeler {
             Color32::WHITE,
         );
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, BORDER()), StrokeKind::Inside);
-
-        // Vertex dots in Vertex mode.
-        if self.mode == EditMode::Vertex {
-            for (vi, &v) in self.mesh.verts.iter().enumerate() {
-                if let Some((sp, _)) = self.project(v, rect, &basis) {
-                    let selected = self.sel_vert == Some(vi);
-                    let r = if selected { 5.0_f32 } else { 3.0_f32 };
-                    let col = if selected { CYAN() } else { TEXT() };
-                    painter.circle_filled(sp, r, col);
-                    painter.circle_stroke(sp, r, Stroke::new(1.0_f32, BORDER()));
-                }
-            }
-        }
 
         // Draw 3D axis move gizmo at selection center.
         if let Some(origin) = self.selection_center() {
@@ -2535,6 +2639,18 @@ impl SoftBuf {
                         self.set_pixel_depth(x, y, z, col);
                     }
                 }
+            }
+        }
+    }
+
+    /// Stamps a crisp square pixel block with a 1-texel border and depth bias.
+    fn draw_pixel_dot(&mut self, cx: i32, cy: i32, z: f32, half: i32, fill: Color32, border: Color32) {
+        let zb = z - 0.03;
+        for dy in -half..=half {
+            for dx in -half..=half {
+                let is_border = dx == -half || dx == half || dy == -half || dy == half;
+                let col = if is_border { border } else { fill };
+                self.set_pixel_depth(cx + dx, cy + dy, zb, col);
             }
         }
     }

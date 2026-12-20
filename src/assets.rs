@@ -99,9 +99,35 @@ impl Assets {
         if let Some(&id) = self.mesh_names.get(name) {
             return Ok(id);
         }
-        let path = self.resolve(name);
-        let ext = ext_of(name);
         let ctx = |e: String| format!("can't load mesh '{name}': {e}");
+        let mut ext = ext_of(name);
+        let path = if ext.is_empty() {
+            let candidates = [
+                format!("assets/{name}.obj"),
+                format!("assets/{name}.glb"),
+                format!("assets/{name}.gltf"),
+                format!("{name}.obj"),
+            ];
+            let mut found = None;
+            for cand in &candidates {
+                let p = self.resolve(cand);
+                if p.exists() {
+                    ext = ext_of(cand);
+                    found = Some(p);
+                    break;
+                }
+            }
+            match found {
+                Some(p) => p,
+                None => {
+                    return Err(format!(
+                        "unknown mesh '{name}' (use a primitive like \"cube\", a model name in assets/, or an .obj/.gltf/.glb file)"
+                    ));
+                }
+            }
+        } else {
+            self.resolve(name)
+        };
         let (data, tex) = match ext.as_str() {
             "obj" => (mesh::load_obj(&path).map_err(ctx)?, None),
             "gltf" | "glb" => mesh::load_gltf(&path).map_err(ctx)?,

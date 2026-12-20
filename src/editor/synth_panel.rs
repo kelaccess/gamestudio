@@ -1,7 +1,7 @@
 //! Chiptune synth designer with a 16-step piano-roll and volume timeline.
 
 use super::style::{self, *};
-use crate::audio::{preset, Synth, Wave};
+use crate::audio::{list_sfx_assets, load_sfx_asset, preset, sanitize_sfx_name, save_sfx_asset, wave_from_name, SfxAsset, Synth, Wave};
 use crate::engine::Engine;
 use std::time::Instant;
 
@@ -36,6 +36,8 @@ enum Mode {
 pub struct SynthDesigner {
     pub synth: Synth,
     pub preset_name: String,
+    pub sound_name: String,
+    status: String,
     mode: Mode,
     notes: [Option<i32>; STEPS],
     vols: [f32; STEPS],
@@ -51,6 +53,8 @@ impl Default for SynthDesigner {
         Self {
             synth: preset("jump").unwrap_or_default(),
             preset_name: "jump".into(),
+            sound_name: "jump".into(),
+            status: String::new(),
             mode: Mode::Timeline,
             notes,
             vols,
@@ -322,6 +326,94 @@ fn lua_snippet_timeline(
 }
 
 impl SynthDesigner {
+    pub fn list_sound_names(&self, engine: &Engine) -> Vec<String> {
+        list_sfx_assets(&engine.root)
+    }
+
+    pub fn load_sound_by_name(&mut self, engine: &Engine, name: &str) {
+        let clean = sanitize_sfx_name(name);
+        if let Some(asset) = load_sfx_asset(&engine.root, &clean) {
+            self.mode = if asset.mode == "sliders" {
+                Mode::Single
+            } else {
+                Mode::Timeline
+            };
+            self.synth = Synth {
+                wave: wave_from_name(&asset.wave),
+                freq: asset.freq,
+                slide: asset.slide,
+                dur: asset.dur,
+                vol: asset.vol,
+                attack: asset.attack,
+                release: asset.release,
+                vibrato: asset.vibrato,
+                vib_rate: asset.vib_rate,
+                arp: asset.arp,
+            };
+            self.step_ms = asset.step_ms.clamp(40.0, 300.0);
+            self.notes = [None; STEPS];
+            for (i, n) in asset.notes.into_iter().take(STEPS).enumerate() {
+                self.notes[i] = n.map(|m| m.clamp(MIN_MIDI, MAX_MIDI));
+            }
+            self.vols = [0.7_f32; STEPS];
+            for (i, v) in asset.vols.into_iter().take(STEPS).enumerate() {
+                self.vols[i] = v.clamp(0.1, 1.0);
+            }
+            self.sound_name = clean.clone();
+            self.play_start = None;
+            self.status = format!("Loaded sfx/{clean}.json");
+        } else {
+            self.status = format!("Not found: sfx/{clean}.json");
+        }
+    }
+
+    pub fn save_current_sound(&mut self, engine: &Engine) {
+        let clean = sanitize_sfx_name(&self.sound_name);
+        self.sound_name = clean.clone();
+        let asset = SfxAsset {
+            mode: match self.mode {
+                Mode::Timeline => "timeline".into(),
+                Mode::Single => "sliders".into(),
+            },
+            wave: wave_name(self.synth.wave).into(),
+            step_ms: self.step_ms,
+            notes: self.notes.to_vec(),
+            vols: self.vols.to_vec(),
+            freq: self.synth.freq,
+            slide: self.synth.slide,
+            dur: self.synth.dur,
+            vol: self.synth.vol,
+            attack: self.synth.attack,
+            release: self.synth.release,
+            vibrato: self.synth.vibrato,
+            vib_rate: self.synth.vib_rate,
+            arp: self.synth.arp,
+        };
+        match save_sfx_asset(&engine.root, &clean, &asset) {
+            Ok(_) => self.status = format!("Saved sfx/{clean}.json"),
+            Err(e) => self.status = e,
+        }
+    }
+
+    pub fn new_sound(&mut self, engine: &Engine) {
+        let existing = self.list_sound_names(engine);
+        let mut idx = 1usize;
+        let name = loop {
+            let candidate = format!("sound_{idx}");
+            if !existing.iter().any(|n| n == &candidate) {
+                break candidate;
+            }
+            idx += 1;
+        };
+        self.sound_name = name;
+        self.synth = Synth::default();
+        self.notes = [None; STEPS];
+        self.vols = [0.7_f32; STEPS];
+        self.step_ms = 120.0;
+        self.play_start = None;
+        self.save_current_sound(engine);
+    }
+
     fn next_rand(&mut self) -> u32 {
         let mut x = self.rng_state;
         if x == 0 {
@@ -492,6 +584,38 @@ impl SynthDesigner {
             .show(ui, |ui| {
                 style::panel_header(ui, "SYNTH", true);
                 ui.add_space(6.0);
+
+                // Sound Name + Save row
+                ui.label(egui::RichText::new("Name").font(ui_font(14.0)).color(DIM()));
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    let save_w = 56.0_f32;
+                    let name_w = (ui.available_width() - save_w - 6.0).max(80.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.sound_name)
+                            .font(mono_font(14.0))
+                            .desired_width(name_w)
+                            .hint_text("sound_name"),
+                    );
+                    let save_btn = egui::Button::new(
+                        egui::RichText::new("Save").font(ui_font(14.0)).color(BG()),
+                    )
+                    .fill(ACCENT())
+                    .min_size(egui::vec2(save_w, 26.0));
+                    if tip(ui.add(save_btn), "Save to sfx/<name>.json").clicked() {
+                        self.save_current_sound(engine);
+                    }
+                });
+                if !self.status.is_empty() {
+                    let col = if self.status.starts_with("Saved") || self.status.starts_with("Loaded") {
+                        GREEN()
+                    } else {
+                        YELLOW()
+                    };
+                    ui.label(egui::RichText::new(&self.status).font(mono_font(12.0)).color(col));
+                }
+
+                ui.add_space(8.0);
 
                 // Prominent, unclipped Timeline | Sliders toggle
                 ui.horizontal(|ui| {
@@ -673,6 +797,7 @@ impl SynthDesigner {
 
         // Top toolbar
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             let play_btn = egui::Button::new(
                 egui::RichText::new("Play").font(ui_font(14.0)).color(BG()),
             )
@@ -714,23 +839,33 @@ impl SynthDesigner {
                 self.shift_octave(1);
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let steps_text = format!("{active_count}/{STEPS} steps");
+            if ui.available_width() >= 96.0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(steps_text)
+                            .font(mono_font(14.0))
+                            .color(DIM()),
+                    );
+                });
+            } else {
+                ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(format!("{active_count}/{STEPS} steps"))
+                    egui::RichText::new(steps_text)
                         .font(mono_font(14.0))
                         .color(DIM()),
                 );
-            });
+            }
         });
 
         ui.add_space(6.0);
 
-        // Compute heights so the piano roll, volume strip, and bottom Lua box fit nicely
+        // Compute heights so the piano roll, volume strip, and compact footer fit cleanly
         let avail_h = ui.available_height();
-        let bottom_box_h = big(98.0, 112.0);
-        let vol_header_h = 22.0;
-        let vol_strip_h = big(78.0, 88.0);
-        let step_num_h = 22.0;
+        let bottom_box_h = big(34.0, 38.0);
+        let vol_header_h = 20.0;
+        let vol_strip_h = big(74.0, 84.0);
+        let step_num_h = 20.0;
         let min_grid_h = 200.0;
         let grid_h = (avail_h - bottom_box_h - vol_header_h - vol_strip_h - step_num_h - 18.0)
             .max(min_grid_h);
@@ -776,7 +911,7 @@ impl SynthDesigner {
         );
 
         let p = ui.painter_at(roll_rect);
-        p.rect_filled(roll_rect, 0.0, FIELD());
+        p.rect_filled(roll_rect, 0.0, BG());
 
         // Rows: top = MAX_MIDI (C5), bottom = MIN_MIDI (C3)
         for row in 0..PITCHES {
@@ -956,7 +1091,7 @@ impl SynthDesigner {
         p.rect_stroke(
             roll_rect,
             0.0,
-            egui::Stroke::new(stroke_w, STROKE()),
+            egui::Stroke::new(stroke_w, BORDER()),
             egui::StrokeKind::Inside,
         );
 
@@ -1021,7 +1156,7 @@ impl SynthDesigner {
             vol_rect.max,
         );
         let vp = ui.painter_at(vol_rect);
-        vp.rect_filled(vol_rect, 0.0, FIELD());
+        vp.rect_filled(vol_rect, 0.0, BG());
 
         // Axis label
         let axis_rect = egui::Rect::from_min_max(
@@ -1112,7 +1247,7 @@ impl SynthDesigner {
         vp.rect_stroke(
             vol_rect,
             0.0,
-            egui::Stroke::new(stroke_w, STROKE()),
+            egui::Stroke::new(stroke_w, BORDER()),
             egui::StrokeKind::Inside,
         );
 
@@ -1125,7 +1260,8 @@ impl SynthDesigner {
         }
 
         ui.add_space(6.0);
-        self.draw_lua_footer(ui, ctx, snippet, 3);
+        let _ = snippet;
+        self.draw_lua_footer(ui, engine, ctx);
     }
 
     fn draw_single_pane(
@@ -1166,7 +1302,7 @@ impl SynthDesigner {
             egui::Sense::hover(),
         );
         let p = ui.painter_at(card);
-        p.rect_filled(card, 0.0, FIELD());
+        p.rect_filled(card, 0.0, BG());
         p.hline(
             card.x_range(),
             card.center().y,
@@ -1193,42 +1329,72 @@ impl SynthDesigner {
         p.rect_stroke(
             card,
             0.0,
-            egui::Stroke::new(if is_pico { 2.0_f32 } else { 1.0_f32 }, STROKE()),
+            egui::Stroke::new(if is_pico { 2.0_f32 } else { 1.0_f32 }, BORDER()),
             egui::StrokeKind::Inside,
         );
 
         ui.add_space(10.0);
-        self.draw_lua_footer(ui, ctx, snippet, 4);
+        let _ = snippet;
+        self.draw_lua_footer(ui, engine, ctx);
     }
 
     fn draw_lua_footer(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
+        engine: &mut Engine,
         ctx: &egui::Context,
-        snippet: &str,
-        rows: usize,
     ) {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Lua snippet").font(ui_font(14.0)).color(DIM()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let copy_btn = egui::Button::new(
-                    egui::RichText::new("Copy Lua").font(ui_font(14.0)).color(TEXT()),
-                )
-                .fill(PANEL_HI());
-                if tip(ui.add(copy_btn), "Copy Lua snippet to clipboard").clicked() {
-                    ctx.copy_text(snippet.to_string());
-                }
-            });
-        });
-        let mut shown = snippet.to_string();
-        ui.add(
-            egui::TextEdit::multiline(&mut shown)
-                .font(mono_font(14.0))
-                .text_color(TEXT())
-                .desired_rows(rows)
-                .desired_width(ui.available_width())
-                .interactive(false)
-                .frame(true),
+        let is_pico = pico();
+        let stroke_w = if is_pico { 2.0_f32 } else { 1.0_f32 };
+        let clean = sanitize_sfx_name(&self.sound_name);
+        let call = format!("sfx(\"{clean}\")");
+        let footer_h = big(34.0, 38.0);
+        let (bar_rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(120.0), footer_h),
+            egui::Sense::hover(),
         );
+        let fp = ui.painter_at(bar_rect);
+        fp.rect_filled(bar_rect, 0.0, PANEL());
+        fp.rect_stroke(
+            bar_rect,
+            0.0,
+            egui::Stroke::new(stroke_w, BORDER()),
+            egui::StrokeKind::Inside,
+        );
+
+        let inner = bar_rect.shrink2(egui::vec2(8.0, 4.0));
+        let mut bar_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        bar_ui.set_clip_rect(inner);
+        bar_ui.label(
+            egui::RichText::new("Use in Lua:")
+                .font(ui_font(14.0))
+                .color(DIM()),
+        );
+        bar_ui.label(
+            egui::RichText::new(&call)
+                .font(mono_font(14.0))
+                .color(CYAN()),
+        );
+        bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let save_btn = egui::Button::new(
+                egui::RichText::new("Save").font(ui_font(14.0)).color(BG()),
+            )
+            .fill(ACCENT());
+            if tip(ui.add(save_btn), "Save current sound to sfx/<name>.json").clicked() {
+                self.save_current_sound(engine);
+            }
+            let copy_btn = egui::Button::new(
+                egui::RichText::new("Copy").font(ui_font(14.0)).color(TEXT()),
+            )
+            .fill(PANEL_HI());
+            if tip(ui.add(copy_btn), "Copy sfx(\"<name>\") call to clipboard").clicked() {
+                ctx.copy_text(call.clone());
+            }
+        });
     }
 }

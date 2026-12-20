@@ -1445,7 +1445,15 @@ impl Editor {
 
     pub(super) fn profiler_window(&mut self, ctx: &egui::Context, engine: &Engine, prof: &Profiler) {
         let mut open = true;
-        egui::Window::new("PROFILER   Ctrl+F").open(&mut open).default_pos([60.0, 80.0]).default_size([420.0, 300.0]).resizable(true).show(ctx, |ui| {
+        style::animated_window(
+            ctx,
+            egui::Id::new("gs_profiler"),
+            "PROFILER   Ctrl+F",
+            &mut open,
+            Some([60.0, 80.0]),
+            Some([420.0, 300.0]),
+            true,
+            |ui| {
             let last = prof.samples.back().copied().unwrap_or_default();
             let avg = |f: fn(&super::Sample) -> f32| prof.samples.iter().map(f).sum::<f32>() / prof.samples.len().max(1) as f32;
             let st = engine.shared.borrow();
@@ -1526,7 +1534,15 @@ impl Editor {
         }
         if self.show_api {
             let mut open = true;
-            egui::Window::new("LUA API   F12").open(&mut open).default_pos([200.0, 70.0]).default_size([620.0, 560.0]).show(ctx, |ui| {
+            style::animated_window(
+                ctx,
+                egui::Id::new("gs_lua_api"),
+                "LUA API   F12",
+                &mut open,
+                Some([200.0, 70.0]),
+                Some([620.0, 560.0]),
+                true,
+                |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("search").color(DIM()));
                     ui.add(egui::TextEdit::singleline(&mut self.api_filter).desired_width(f32::INFINITY).hint_text(egui::RichText::new("e.g. spawn, raycast, sfx").color(DIM())));
@@ -1554,7 +1570,15 @@ impl Editor {
         }
         if self.show_shortcuts {
             let mut open = true;
-            egui::Window::new("KEYBOARD SHORTCUTS   Ctrl+/").open(&mut open).default_pos([240.0, 70.0]).default_size([560.0, 560.0]).show(ctx, |ui| {
+            style::animated_window(
+                ctx,
+                egui::Id::new("gs_shortcuts"),
+                "KEYBOARD SHORTCUTS   Ctrl+/",
+                &mut open,
+                Some([240.0, 70.0]),
+                Some([560.0, 560.0]),
+                true,
+                |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let extra: &[(&str, &str)] = &[
                         ("Alt+F/E/G/V/O/H", "open a menu (arrows + Enter inside)"),
@@ -1594,7 +1618,15 @@ impl Editor {
         }
         if self.show_about {
             let mut open = true;
-            egui::Window::new("ABOUT").open(&mut open).collapsible(false).resizable(false).default_pos([300.0, 160.0]).show(ctx, |ui| {
+            style::animated_window(
+                ctx,
+                egui::Id::new("gs_about"),
+                "ABOUT",
+                &mut open,
+                Some([300.0, 160.0]),
+                None,
+                false,
+                |ui| {
                 ui.label(RichText::new("GameStudio").color(ACCENT()).size(sz(22.0)).strong());
                 ui.label(format!("version {}", env!("CARGO_PKG_VERSION")));
                 ui.label("A small, fast 3D engine with Lua scripting.");
@@ -1605,7 +1637,15 @@ impl Editor {
         if self.show_prefs {
             let mut open = true;
             let mut changed = false;
-            egui::Window::new("Preferences").open(&mut open).default_pos([300.0, 120.0]).show(ctx, |ui| {
+            style::animated_window(
+                ctx,
+                egui::Id::new("gs_prefs"),
+                "Preferences",
+                &mut open,
+                Some([300.0, 120.0]),
+                None,
+                true,
+                |ui| {
                 egui::Grid::new("prefs").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     ui.label("look");
                     ui.horizontal(|ui| {

@@ -1389,3 +1389,99 @@ pub fn tip(resp: Response, text: &str) -> Response {
         resp.on_hover_text(text)
     }
 }
+
+/// Linear interpolation between two RGBA colors.
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| ((x as f32) + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
+}
+
+/// Floating window with an animated custom title bar and hover-lit close `X` button.
+#[allow(clippy::too_many_arguments)]
+pub fn animated_window(
+    ctx: &egui::Context,
+    id: egui::Id,
+    title: &str,
+    open: &mut bool,
+    default_pos: Option<[f32; 2]>,
+    default_size: Option<[f32; 2]>,
+    resizable: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    if !*open {
+        return;
+    }
+    let stroke_w = if pico() { 2.0_f32 } else { 1.0_f32 };
+    let mut win = egui::Window::new(title)
+        .id(id)
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(resizable)
+        .movable(true)
+        .frame(
+            egui::Frame::window(&ctx.style())
+                .fill(PANEL())
+                .stroke(Stroke::new(stroke_w, STROKE()))
+                .corner_radius(egui::CornerRadius::ZERO)
+                .inner_margin(egui::Margin::ZERO),
+        );
+    if let Some(pos) = default_pos {
+        win = win.default_pos(pos);
+    }
+    if let Some(size) = default_size {
+        win = win.default_size(size);
+    }
+
+    let mut close_clicked = false;
+    win.show(ctx, |ui| {
+        let bar_h = big(28.0, 32.0);
+        let (bar_rect, bar_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), bar_h), egui::Sense::hover());
+        let bar_hover = ctx.animate_bool_with_time(id.with("bar_hover"), bar_resp.hovered(), 0.14);
+
+        let p = ui.painter();
+        p.rect_filled(bar_rect, 0.0, lerp_color(PANEL_HI(), lerp_color(PANEL_HI(), ACCENT(), 0.12), bar_hover));
+        p.hline(bar_rect.x_range(), bar_rect.top(), Stroke::new(1.0_f32, lerp_color(BORDER(), ACCENT(), 0.4 + 0.6 * bar_hover)));
+        p.hline(bar_rect.x_range(), bar_rect.bottom(), Stroke::new(stroke_w, BORDER()));
+        p.text(
+            egui::pos2(bar_rect.left() + 10.0, bar_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            ui_font(14.0),
+            if pico() { ACCENT() } else { TEXT() },
+        );
+
+        let close_w = big(28.0, 32.0);
+        let close_rect = Rect::from_min_max(
+            egui::pos2(bar_rect.right() - close_w, bar_rect.top()),
+            bar_rect.max,
+        );
+        let close_resp = ui.interact(close_rect, id.with("close_btn"), egui::Sense::click());
+        let close_t = ctx.animate_bool_with_time(id.with("close_hover"), close_resp.hovered(), 0.12);
+        let pressed = close_resp.is_pointer_button_down_on();
+        let bg_target = if pressed { lerp_color(RED(), Color32::BLACK, 0.25) } else { RED() };
+        let bg = lerp_color(Color32::TRANSPARENT, bg_target, close_t);
+        if close_t > 0.01 {
+            p.rect_filled(close_rect.shrink(1.0), 0.0, bg);
+        }
+        let x_col = lerp_color(DIM(), Color32::WHITE, close_t);
+        let cx = close_rect.center();
+        let r = 5.0_f32;
+        p.line_segment([cx + egui::vec2(-r, -r), cx + egui::vec2(r, r)], Stroke::new(2.0_f32, x_col));
+        p.line_segment([cx + egui::vec2(-r, r), cx + egui::vec2(r, -r)], Stroke::new(2.0_f32, x_col));
+        if close_resp.clicked() {
+            close_clicked = true;
+        }
+        if close_resp.hovered() {
+            help_if(true, "Close window (Esc)");
+        }
+
+        egui::Frame::new()
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, body);
+    });
+
+    if close_clicked {
+        *open = false;
+    }
+}

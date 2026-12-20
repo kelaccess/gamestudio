@@ -74,6 +74,15 @@ struct Bar {
     just_opened: bool,
 }
 
+#[derive(Clone, Debug)]
+struct SnippetSession {
+    tab_path: String,
+    stops: Vec<(usize, usize)>,
+    current: usize,
+    exit_char: usize,
+    last_text_len: usize,
+}
+
 pub struct CodeEditor {
     pub tabs: Vec<Tab>,
     pub active: usize,
@@ -93,6 +102,8 @@ pub struct CodeEditor {
     diag_cache: Option<(u64, String, Option<super::lua_assist::Diag>)>,
     suggest_sel: usize,
     suggest_dismissed: Option<(usize, usize)>,
+    suggest_armed: bool,
+    snippet: Option<SnippetSession>,
 }
 
 const KEYWORDS: &[&str] = &[
@@ -283,17 +294,25 @@ impl CodeEditor {
             diag_cache: None,
             suggest_sel: 0,
             suggest_dismissed: None,
+            suggest_armed: false,
+            snippet: None,
         }
     }
 
     pub fn open(&mut self, root: &Path, rel: &str) -> Result<(), String> {
         if let Some(i) = self.tabs.iter().position(|t| t.path == rel) {
+            if self.active != i {
+                self.suggest_armed = false;
+                self.snippet = None;
+            }
             self.active = i;
         } else {
             let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("can't open {rel}: {e}"))?;
             self.tabs.push(Tab { path: rel.to_string(), saved: text.clone(), text });
             self.active = self.tabs.len() - 1;
             self.pending_cursor = Some((0, 0));
+            self.suggest_armed = false;
+            self.snippet = None;
         }
         self.want_focus = true;
         self.caret.init = false;
@@ -302,6 +321,10 @@ impl CodeEditor {
 
     pub fn goto_line(&mut self, rel: &str, line: usize) {
         if let Some(i) = self.tabs.iter().position(|t| t.path == rel) {
+            if self.active != i {
+                self.suggest_armed = false;
+                self.snippet = None;
+            }
             self.active = i;
             let c = line_start_char(&self.tabs[i].text, line);
             self.pending_cursor = Some((c, c));
@@ -340,6 +363,8 @@ impl CodeEditor {
             self.tabs.remove(self.active);
             self.active = self.active.saturating_sub(1).min(self.tabs.len().saturating_sub(1));
             self.caret.init = false;
+            self.suggest_armed = false;
+            self.snippet = None;
         }
     }
 
@@ -384,6 +409,58 @@ impl CodeEditor {
             s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
             s.store(ctx, id);
         }
+    }
+
+    fn apply_suggestion(
+        ctx: &egui::Context,
+        tab: &mut Tab,
+        start_c: usize,
+        end_c: usize,
+        item: &super::lua_assist::Suggestion,
+    ) -> Option<SnippetSession> {
+        let (cursor_sel, sess) = if item.is_call && !item.args.is_empty() {
+            let joined = item.args.join(", ");
+            let full = format!("{}({})", item.insert, joined);
+            let mut stops = Vec::with_capacity(item.args.len());
+            let mut pos = start_c + item.insert.chars().count() + 1;
+            for (i, arg) in item.args.iter().enumerate() {
+                let len = arg.chars().count();
+                stops.push((pos, pos + len));
+                pos += len;
+                if i + 1 < item.args.len() {
+                    pos += 2;
+                }
+            }
+            let exit_char = pos + 1;
+            let sb = char_to_byte(&tab.text, start_c);
+            let eb = char_to_byte(&tab.text, end_c);
+            tab.text.replace_range(sb..eb, &full);
+            let last_text_len = tab.text.chars().count();
+            let first = stops[0];
+            let sess = SnippetSession {
+                tab_path: tab.path.clone(),
+                stops,
+                current: 0,
+                exit_char,
+                last_text_len,
+            };
+            (first, Some(sess))
+        } else if item.is_call {
+            let full = format!("{}()", item.insert);
+            let sb = char_to_byte(&tab.text, start_c);
+            let eb = char_to_byte(&tab.text, end_c);
+            tab.text.replace_range(sb..eb, &full);
+            let new_c = start_c + full.chars().count();
+            ((new_c, new_c), None)
+        } else {
+            let sb = char_to_byte(&tab.text, start_c);
+            let eb = char_to_byte(&tab.text, end_c);
+            tab.text.replace_range(sb..eb, &item.insert);
+            let new_c = start_c + item.insert.chars().count();
+            ((new_c, new_c), None)
+        };
+        Self::set_cursor(ctx, tab.id(), cursor_sel.0, cursor_sel.1);
+        sess
     }
 
     fn find_next(&mut self, ctx: &egui::Context, backwards: bool) {
@@ -539,15 +616,23 @@ impl CodeEditor {
         let font_size = self.font_size;
         let smooth = self.smooth_caret;
         let cstyle = self.cursor;
-        let CodeEditor { tabs, active, caret, hl_cache, pending_cursor, scroll_to_caret, want_focus, line_col, suggest_sel, suggest_dismissed, open_manual_req, .. } = self;
+        let CodeEditor { tabs, active, caret, hl_cache, pending_cursor, scroll_to_caret, want_focus, line_col, suggest_sel, suggest_dismissed, suggest_armed, snippet, open_manual_req, .. } = self;
         let tab = &mut tabs[*active];
         let id = tab.id();
+        if snippet.as_ref().is_some_and(|s| s.tab_path != tab.path) {
+            *snippet = None;
+        }
         if let Some((a, b)) = pending_cursor.take() {
             Self::set_cursor(&ctx, id, a, b);
         }
-        // ---- context-aware autocomplete (keys handled before TextEdit consumes them)
-        let mut accept_suggest: Option<(usize, usize, String)> = None;
-        let active_suggest = if is_lua && ctx.memory(|m| m.has_focus(id)) {
+        // ---- context-aware autocomplete & snippet tab-stops (keys handled before TextEdit consumes them)
+        let has_focus_now = ctx.memory(|m| m.has_focus(id));
+        if is_lua && has_focus_now && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
+            *suggest_armed = true;
+            *suggest_dismissed = None;
+        }
+        let mut accept_suggest: Option<(usize, usize, super::lua_assist::Suggestion)> = None;
+        let mut active_suggest = if is_lua && has_focus_now && *suggest_armed {
             let ci = Self::cursor_of(&ctx, id).map(|r| r.primary.index).unwrap_or(0);
             let cur_len = tab.text.chars().count();
             if *suggest_dismissed == Some((ci, cur_len)) {
@@ -560,27 +645,66 @@ impl CodeEditor {
         } else {
             None
         };
+        let mut clear_active = false;
         if let Some((ci, cur_len, ref res)) = active_suggest {
             if *suggest_sel >= res.items.len() {
                 *suggest_sel = 0;
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 *suggest_dismissed = Some((ci, cur_len));
+                *suggest_armed = false;
+                *snippet = None;
+                clear_active = true;
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
                 *suggest_sel = (*suggest_sel + 1) % res.items.len();
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
                 *suggest_sel = (*suggest_sel + res.items.len() - 1) % res.items.len();
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
-                accept_suggest = Some((res.replace_start_char, ci, res.items[*suggest_sel].insert.clone()));
+                accept_suggest = Some((res.replace_start_char, ci, res.items[*suggest_sel].clone()));
+                clear_active = true;
+            }
+        } else if has_focus_now {
+            if let Some(s) = snippet.as_mut().filter(|s| s.tab_path == tab.path) {
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    *snippet = None;
+                    *suggest_armed = false;
+                } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    *snippet = None;
+                } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+                    s.current += 1;
+                    if s.current < s.stops.len() {
+                        let (a, b) = s.stops[s.current];
+                        Self::set_cursor(&ctx, id, a, b);
+                    } else {
+                        Self::set_cursor(&ctx, id, s.exit_char, s.exit_char);
+                        *snippet = None;
+                    }
+                }
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                *suggest_armed = false;
             }
         }
-        if let Some((start_c, end_c, insert)) = accept_suggest.take() {
-            let sb = char_to_byte(&tab.text, start_c);
-            let eb = char_to_byte(&tab.text, end_c);
-            tab.text.replace_range(sb..eb, &insert);
-            let new_c = start_c + insert.chars().count();
-            Self::set_cursor(&ctx, id, new_c, new_c);
+        if clear_active {
+            active_suggest = None;
+        }
+        let nav_pressed = has_focus_now
+            && (ctx.input(|i| {
+                i.key_pressed(egui::Key::ArrowLeft)
+                    || i.key_pressed(egui::Key::ArrowRight)
+                    || i.key_pressed(egui::Key::Home)
+                    || i.key_pressed(egui::Key::End)
+                    || i.key_pressed(egui::Key::PageUp)
+                    || i.key_pressed(egui::Key::PageDown)
+            }) || (active_suggest.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowDown))));
+        if nav_pressed {
+            *suggest_armed = false;
+            active_suggest = None;
+        }
+        if let Some((start_c, end_c, item)) = accept_suggest.take() {
+            *snippet = Self::apply_suggestion(&ctx, tab, start_c, end_c, &item);
             *suggest_sel = 0;
+            *suggest_armed = false;
         }
         let old_len = tab.text.chars().count();
         let mut has_focus = false;
@@ -621,6 +745,9 @@ impl CodeEditor {
                     .layouter(&mut layouter)
                     .show(ui);
                 has_focus = out.response.has_focus();
+                if !has_focus || out.response.clicked() {
+                    *suggest_armed = false;
+                }
                 if *want_focus {
                     out.response.request_focus();
                     *want_focus = false;
@@ -843,6 +970,8 @@ impl CodeEditor {
 
                 // auto-indent on Enter, tabs become two spaces
                 if out.response.changed() {
+                    *suggest_armed = true;
+                    *suggest_dismissed = None;
                     if let Some(cr) = out.cursor_range {
                         let mut ci = cr.primary.ccursor.index;
                         if tab.text.contains('\t') {
@@ -875,13 +1004,36 @@ impl CodeEditor {
                             }
                         }
                     }
+                    if let Some(s) = snippet.as_mut().filter(|s| s.tab_path == tab.path) {
+                        let cur_len = tab.text.chars().count();
+                        let delta = cur_len as isize - s.last_text_len as isize;
+                        if delta != 0 {
+                            if let Some(stop) = s.stops.get_mut(s.current) {
+                                stop.1 = (stop.1 as isize + delta).max(0) as usize;
+                            }
+                            for stop in s.stops.iter_mut().skip(s.current + 1) {
+                                stop.0 = (stop.0 as isize + delta).max(0) as usize;
+                                stop.1 = (stop.1 as isize + delta).max(0) as usize;
+                            }
+                            s.exit_char = (s.exit_char as isize + delta).max(0) as usize;
+                            s.last_text_len = cur_len;
+                        }
+                    }
+                }
+                if let (Some(cr), Some(s)) = (out.cursor_range, snippet.as_ref().filter(|s| s.tab_path == tab.path)) {
+                    if let Some(first) = s.stops.first() {
+                        let p = cr.primary.ccursor.index;
+                        if p < first.0 || p > s.exit_char {
+                            *snippet = None;
+                        }
+                    }
                 }
             });
         });
         // ---- floating autocomplete popup anchored below the caret
         if has_focus {
             if let Some((ci, _, res)) = active_suggest {
-                let mut picked: Option<String> = None;
+                let mut picked: Option<super::lua_assist::Suggestion> = None;
                 let anchor = egui::pos2(
                     self.caret.target.x.min((ctx.screen_rect().right() - big(480.0, 580.0)).max(8.0)),
                     (self.caret.target.y + self.caret.height + 4.0).min((ctx.screen_rect().bottom() - 260.0).max(8.0)),
@@ -922,21 +1074,16 @@ impl CodeEditor {
                                     clip.text(egui::pos2(rect.left() + 8.0 + kind_col_w, rect.center().y), egui::Align2::LEFT_CENTER, &item.label, mono_font(14.0), if sel { TEXT() } else { SOFT() });
                                     clip.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &item.detail, ui_font(14.0), DIM());
                                     if resp.clicked() {
-                                        picked = Some(item.insert.clone());
+                                        picked = Some(item.clone());
                                     }
                                 }
-                                ui.add_space(4.0);
-                                ui.label(egui::RichText::new("Tab accepts | Up/Down picks | Esc closes").font(ui_font(14.0)).color(DIM()));
                             });
                     });
-                if let Some(insert) = picked {
+                if let Some(item) = picked {
                     let tab = &mut self.tabs[self.active];
-                    let sb = char_to_byte(&tab.text, res.replace_start_char);
-                    let eb = char_to_byte(&tab.text, ci);
-                    tab.text.replace_range(sb..eb, &insert);
-                    let new_c = res.replace_start_char + insert.chars().count();
-                    Self::set_cursor(&ctx, tab.id(), new_c, new_c);
+                    self.snippet = Self::apply_suggestion(&ctx, tab, res.replace_start_char, ci, &item);
                     self.suggest_sel = 0;
+                    self.suggest_armed = false;
                 }
             }
         }

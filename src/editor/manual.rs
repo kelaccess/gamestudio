@@ -1,7 +1,7 @@
 //! Built-in, Godot-inspired quick manual with Ctrl+Click symbol lookup from the code editor.
 
 use super::style::*;
-use egui::{CornerRadius, Stroke};
+use egui::Stroke;
 
 pub struct Entry {
     pub symbol: &'static str,
@@ -344,19 +344,15 @@ impl Manual {
         }
         let mut open = self.open;
         let title = if pico() { "MANUAL" } else { "Manual" };
-        egui::Window::new(title)
-            .id(egui::Id::new("gs_manual"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([big(720.0, 800.0), big(480.0, 520.0)])
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(PANEL())
-                    .stroke(Stroke::new(if pico() { 2.0_f32 } else { 1.0_f32 }, STROKE()))
-                    .corner_radius(CornerRadius::ZERO),
-            )
-            .show(ctx, |ui| {
+        animated_window(
+            ctx,
+            egui::Id::new("gs_manual"),
+            title,
+            &mut open,
+            None,
+            Some([big(720.0, 800.0), big(480.0, 520.0)]),
+            true,
+            |ui| {
                 ui.horizontal(|ui| {
                     // Left sidebar: search + page list
                     ui.vertical(|ui| {
@@ -382,14 +378,32 @@ impl Manual {
                                 }
                             }
                             let sel = self.page == i;
-                            let btn = egui::Button::new(
-                                egui::RichText::new(page.title)
-                                    .font(ui_font(14.0))
-                                    .color(if sel { TEXT() } else { SOFT() }),
-                            )
-                            .fill(if sel { ACCENT_DIM() } else { PANEL() })
-                            .min_size(egui::vec2(sw, big(24.0, 28.0)));
-                            if ui.add(btn).clicked() {
+                            let bh = big(24.0, 28.0);
+                            let (brect, bresp) = ui.allocate_exact_size(egui::vec2(sw, bh), egui::Sense::click());
+                            let ht = ctx.animate_bool_with_time(egui::Id::new(("manual_page_h", i)), bresp.hovered() || sel, 0.12);
+                            let bp = ui.painter();
+                            let bg = if sel {
+                                ACCENT_DIM()
+                            } else {
+                                lerp_color(PANEL(), PANEL_HI(), ht)
+                            };
+                            bp.rect_filled(brect, 0.0, bg);
+                            if ht > 0.02 {
+                                let bar_w = if sel { 3.0_f32 } else { 2.0_f32 * ht };
+                                bp.rect_filled(
+                                    egui::Rect::from_min_size(brect.min, egui::vec2(bar_w, brect.height())),
+                                    0.0,
+                                    if sel { ACCENT() } else { lerp_color(DIM(), ACCENT(), ht) },
+                                );
+                            }
+                            bp.text(
+                                egui::pos2(brect.left() + 10.0, brect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                page.title,
+                                ui_font(14.0),
+                                if sel { TEXT() } else { lerp_color(SOFT(), TEXT(), ht) },
+                            );
+                            if bresp.clicked() {
                                 self.page = i;
                                 self.highlight = None;
                             }

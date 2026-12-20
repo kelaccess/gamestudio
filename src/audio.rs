@@ -71,6 +71,88 @@ pub fn wave_from_name(s: &str) -> Wave {
     }
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SfxAsset {
+    pub mode: String, // "timeline" or "sliders"
+    pub wave: String,
+    pub step_ms: f32,
+    pub notes: Vec<Option<i32>>,
+    pub vols: Vec<f32>,
+    pub freq: f32,
+    pub slide: f32,
+    pub dur: f32,
+    pub vol: f32,
+    pub attack: f32,
+    pub release: f32,
+    pub vibrato: f32,
+    pub vib_rate: f32,
+    pub arp: f32,
+}
+
+pub fn sanitize_sfx_name(name: &str) -> String {
+    let trimmed = name.trim();
+    let base = trimmed.strip_suffix(".json").unwrap_or(trimmed);
+    let mut out = String::with_capacity(base.len());
+    for c in base.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c.to_ascii_lowercase());
+        } else if (c.is_whitespace() || c == '.' || c == '/' || c == '\\')
+            && !out.is_empty()
+            && !out.ends_with('_')
+        {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches(|c| c == '_' || c == '-').to_string();
+    if out.is_empty() {
+        "sound".into()
+    } else {
+        out
+    }
+}
+
+pub fn list_sfx_assets(root: &Path) -> Vec<String> {
+    let dir = root.join("sfx");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+pub fn load_sfx_asset(root: &Path, name: &str) -> Option<SfxAsset> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') {
+        return None;
+    }
+    let clean = sanitize_sfx_name(trimmed);
+    let path = root.join("sfx").join(format!("{clean}.json"));
+    let data = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+pub fn save_sfx_asset(root: &Path, name: &str, asset: &SfxAsset) -> Result<PathBuf, String> {
+    let dir = root.join("sfx");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("can't create sfx dir: {e}"))?;
+    let clean = sanitize_sfx_name(name);
+    let path = dir.join(format!("{clean}.json"));
+    let json = serde_json::to_string_pretty(asset)
+        .map_err(|e| format!("can't serialize sfx '{clean}': {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("can't write sfx '{}': {e}", path.display()))?;
+    Ok(path)
+}
+
 pub fn preset(name: &str) -> Option<Synth> {
     let d = Synth::default();
     Some(match name {
@@ -260,6 +342,42 @@ impl Audio {
             sink.set_volume(self.master);
             sink.append(SamplesBuffer::new(1, RATE, all));
             self.sinks.push(sink);
+        }
+    }
+
+    pub fn play_sfx_asset(&mut self, asset: &SfxAsset, vol_scale: f32, pitch_scale: f32) {
+        let wave = wave_from_name(&asset.wave);
+        let vol_scale = vol_scale.max(0.0);
+        let pitch_scale = pitch_scale.max(0.05);
+        if asset.mode == "timeline" {
+            let steps: Vec<Option<(f32, f32)>> = asset
+                .notes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    n.map(|midi| {
+                        let freq = 440.0 * 2.0_f32.powf((midi - 69) as f32 / 12.0) * pitch_scale;
+                        let vol = (asset.vols.get(i).copied().unwrap_or(0.7) * vol_scale)
+                            .clamp(0.0, 1.0);
+                        (freq, vol)
+                    })
+                })
+                .collect();
+            self.play_sequence(&steps, wave, asset.step_ms / 1000.0);
+        } else {
+            let syn = Synth {
+                wave,
+                freq: (asset.freq * pitch_scale).max(10.0),
+                slide: asset.slide * pitch_scale,
+                dur: asset.dur,
+                vol: (asset.vol * vol_scale).clamp(0.0, 1.0),
+                attack: asset.attack,
+                release: asset.release,
+                vibrato: asset.vibrato,
+                vib_rate: asset.vib_rate,
+                arp: asset.arp,
+            };
+            self.play_synth(&syn);
         }
     }
 

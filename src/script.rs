@@ -1604,11 +1604,33 @@ pub fn register(lua: &Lua) -> LResult<()> {
     func!("mouse_locked", |lua, ()| Ok(sh(lua).borrow().input.want_lock));
 
     // ---- audio
-    func!("sfx", |lua, (path, vol, pitch): (String, Option<f32>, Option<f32>)| {
+    func!("sfx", |lua, (name, vol, pitch): (String, Option<f32>, Option<f32>)| {
         let s = sh(lua);
         let mut st = s.borrow_mut();
-        let full = st.assets.resolve(&path);
-        if let Err(e) = st.audio.play_file(&full, vol.unwrap_or(1.0), pitch.unwrap_or(1.0)) {
+        let v = vol.unwrap_or(1.0);
+        let p = pitch.unwrap_or(1.0);
+        if let Some(asset) = audio::load_sfx_asset(&st.assets.root, &name) {
+            st.audio.play_sfx_asset(&asset, v, p);
+            return Ok(());
+        }
+        if let Some(mut syn) = audio::preset(&name) {
+            syn.vol = (syn.vol * v.max(0.0)).clamp(0.0, 1.0);
+            syn.freq = (syn.freq * p.max(0.05)).max(10.0);
+            syn.slide *= p.max(0.05);
+            st.audio.play_synth(&syn);
+            return Ok(());
+        }
+        let mut full = st.assets.resolve(&name);
+        if !full.exists() {
+            for ext in ["wav", "ogg", "mp3"] {
+                let candidate = st.assets.root.join("assets").join(format!("{name}.{ext}"));
+                if candidate.exists() {
+                    full = candidate;
+                    break;
+                }
+            }
+        }
+        if let Err(e) = st.audio.play_file(&full, v, p) {
             st.console.error(e);
         }
         Ok(())

@@ -894,8 +894,20 @@ impl Editor {
                 let _ = std::process::Command::new("xdg-open").arg(&engine.root).spawn();
             }
             Quit => self.request_quit(engine),
-            Undo => self.undo(engine),
-            Redo => self.redo(engine),
+            Undo => {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.perform_undo();
+                } else {
+                    self.undo(engine);
+                }
+            }
+            Redo => {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.perform_redo();
+                } else {
+                    self.redo(engine);
+                }
+            }
             Duplicate => {
                 if let Some(h) = self.selected {
                     let sh = engine.shared.clone();
@@ -926,7 +938,13 @@ impl Editor {
                     self.focus = Panel::Hierarchy;
                 }
             }
-            Deselect => self.selected = None,
+            Deselect => {
+                if self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler) {
+                    self.modeler.clear_selection();
+                } else {
+                    self.selected = None;
+                }
+            }
             Find => {
                 self.set_focus(ctx, engine, Panel::Code);
                 self.code.open_find();
@@ -1454,28 +1472,32 @@ impl Editor {
 
     fn top_bar(&mut self, ctx: &egui::Context, engine: &mut Engine) {
         let editing = engine.state == RunState::Editing;
+        let modeler_active = self.focus == Panel::Modeler || (!self.prefs.pico && self.center_modeler);
+        let synth_active = (pico() && Screen::of(self.focus) == Screen::Synth) || (!pico() && self.center_synth);
         let flags = (
             editing,
-            self.selected.is_some(),
+            if modeler_active { self.modeler.has_selection() } else { self.selected.is_some() },
             self.show_profiler,
             self.prefs.auto_restart,
             self.prefs.layout,
             self.detached,
-            !self.undo.is_empty(),
-            !self.redo.is_empty(),
+            if modeler_active { self.modeler.can_undo() } else { !self.undo.is_empty() },
+            if modeler_active { self.modeler.can_redo() } else { !self.redo.is_empty() },
             !self.code.tabs.is_empty(),
             self.visible,
             self.prefs.pico,
             self.focus == Panel::Synth || self.center_synth,
             self.show_files,
+            modeler_active,
         );
         let state = move |a: Action| -> (bool, Option<bool>) {
             use Action::*;
-            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk, synth, files) = flags;
+            let (editing, sel, prof, auto, _layout, det, cu, cr, tabs, vis, pk, synth, files, mod_on) = flags;
             match a {
-                Undo => (editing && cu, None),
-                Redo => (editing && cr, None),
-                Duplicate | Delete | Rename | FocusSelected | Deselect | SnapToGround | SavePrefab => (sel, None),
+                Undo => ((editing || mod_on) && cu, None),
+                Redo => ((editing || mod_on) && cr, None),
+                Duplicate | Delete | Rename | FocusSelected | SnapToGround | SavePrefab => (sel, None),
+                Deselect => (sel, None),
                 CloseTab | Find | GotoLine => (tabs, None),
                 Profiler => (true, Some(prof)),
                 SynthDesigner => (true, Some(synth)),
@@ -1556,14 +1578,131 @@ impl Editor {
                             screen_click = Some(*panel);
                         }
                     }
+                    // Global Sound / Model picker in the open space between run controls and screen tabs
+                    if synth_active || modeler_active {
+                        let picker_area = Rect::from_min_max(
+                            egui::pos2(c.x + 76.0, full.top()),
+                            egui::pos2(full.right() - 8.0 - w * 5.0 - 12.0, full.max.y),
+                        );
+                        if picker_area.width() > 140.0 {
+                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(picker_area).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if synth_active {
+                                    let sounds = self.synth_designer.list_sound_names(engine);
+                                    if style::tip(ui.button(egui::RichText::new("Save").color(TEXT())), "Save current sound to sfx/<name>.json").clicked() {
+                                        self.synth_designer.save_current_sound(engine);
+                                    }
+                                    if style::tip(ui.button(egui::RichText::new("+").color(TEXT())), "Create a new named sound").clicked() {
+                                        self.synth_designer.new_sound(engine);
+                                    }
+                                    let shown = if self.synth_designer.sound_name.is_empty() { "(sound)".to_string() } else { self.synth_designer.sound_name.clone() };
+                                    egui::ComboBox::from_id_salt("top_sound_picker")
+                                        .selected_text(shown)
+                                        .width((picker_area.width() - 150.0).clamp(80.0, 150.0))
+                                        .icon(style::combo_icon)
+                                        .show_ui(ui, |ui| {
+                                            if sounds.is_empty() {
+                                                ui.label(egui::RichText::new("(no saved sounds)").color(DIM()));
+                                            }
+                                            for s in &sounds {
+                                                if ui.selectable_label(self.synth_designer.sound_name == *s, s).clicked() {
+                                                    self.synth_designer.load_sound_by_name(engine, s);
+                                                }
+                                            }
+                                        });
+                                    ui.label(egui::RichText::new("Sound").color(BAR_TEXT()));
+                                } else if modeler_active {
+                                    let models = self.modeler.list_model_names(engine);
+                                    if style::tip(ui.button(egui::RichText::new("Save").color(TEXT())), "Save current model to assets/<name>.obj").clicked() {
+                                        self.modeler.save_current_model(engine);
+                                    }
+                                    if style::tip(ui.button(egui::RichText::new("+").color(TEXT())), "Start a new blank cube model").clicked() {
+                                        self.modeler.new_model();
+                                    }
+                                    let shown = if self.modeler.name.is_empty() { "(model)".to_string() } else { self.modeler.name.clone() };
+                                    egui::ComboBox::from_id_salt("top_model_picker")
+                                        .selected_text(shown)
+                                        .width((picker_area.width() - 150.0).clamp(80.0, 150.0))
+                                        .icon(style::combo_icon)
+                                        .show_ui(ui, |ui| {
+                                            if models.is_empty() {
+                                                ui.label(egui::RichText::new("(no saved models)").color(DIM()));
+                                            }
+                                            for m in &models {
+                                                if ui.selectable_label(self.modeler.name == *m, m).clicked() {
+                                                    self.modeler.load_model_by_name(engine, m);
+                                                }
+                                            }
+                                        });
+                                    ui.label(egui::RichText::new("Model").color(BAR_TEXT()));
+                                }
+                            });
+                        }
+                    }
                     return;
                 }
 
-                // look controls, right aligned
+                // look controls, right aligned (or Sound/Model picker when those tabs are open)
                 let right = Rect::from_min_max(egui::pos2(c.x + 80.0, full.top()), full.max);
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(10.0);
+                    if synth_active {
+                        let sounds = self.synth_designer.list_sound_names(engine);
+                        if style::tip(ui.button("Save"), "Save current sound to sfx/<name>.json").clicked() {
+                            self.synth_designer.save_current_sound(engine);
+                        }
+                        ui.add_space(4.0);
+                        if style::tip(ui.button("+"), "Create a new named sound").clicked() {
+                            self.synth_designer.new_sound(engine);
+                        }
+                        ui.add_space(4.0);
+                        let shown = if self.synth_designer.sound_name.is_empty() { "(sound)".to_string() } else { self.synth_designer.sound_name.clone() };
+                        egui::ComboBox::from_id_salt("top_sound_picker_clean")
+                            .selected_text(shown)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                if sounds.is_empty() {
+                                    ui.label(egui::RichText::new("(no saved sounds)").color(DIM()));
+                                }
+                                for s in &sounds {
+                                    if ui.selectable_label(self.synth_designer.sound_name == *s, s).clicked() {
+                                        self.synth_designer.load_sound_by_name(engine, s);
+                                    }
+                                }
+                            });
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Sound").color(DIM()));
+                        return;
+                    }
+                    if modeler_active {
+                        let models = self.modeler.list_model_names(engine);
+                        if style::tip(ui.button("Save"), "Save current model to assets/<name>.obj").clicked() {
+                            self.modeler.save_current_model(engine);
+                        }
+                        ui.add_space(4.0);
+                        if style::tip(ui.button("+"), "Start a new blank cube model").clicked() {
+                            self.modeler.new_model();
+                        }
+                        ui.add_space(4.0);
+                        let shown = if self.modeler.name.is_empty() { "(model)".to_string() } else { self.modeler.name.clone() };
+                        egui::ComboBox::from_id_salt("top_model_picker_clean")
+                            .selected_text(shown)
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                if models.is_empty() {
+                                    ui.label(egui::RichText::new("(no saved models)").color(DIM()));
+                                }
+                                for m in &models {
+                                    if ui.selectable_label(self.modeler.name == *m, m).clicked() {
+                                        self.modeler.load_model_by_name(engine, m);
+                                    }
+                                }
+                            });
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Model").color(DIM()));
+                        return;
+                    }
                     let cur = engine.shared.borrow().world.env.look.preset.clone();
                     let shown = crate::world::LOOK_PRESETS.iter().find(|p| p.0 == cur).map(|p| p.1).unwrap_or("Custom");
                     let mut cb = egui::ComboBox::from_id_salt("top_look").selected_text(shown).width(130.0);

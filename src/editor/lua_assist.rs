@@ -17,6 +17,19 @@ pub struct Suggestion {
     pub label: String,
     pub detail: String,
     pub kind: &'static str,
+    pub is_call: bool,
+    pub args: Vec<String>,
+}
+
+fn parse_sig(label: &str) -> (bool, Vec<String>) {
+    let Some(open) = label.find('(') else { return (false, Vec::new()) };
+    let Some(close) = label[open + 1..].find(')') else { return (false, Vec::new()) };
+    let inner = label[open + 1..open + 1 + close].trim();
+    if inner.is_empty() {
+        return (true, Vec::new());
+    }
+    let args = inner.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    (true, args)
 }
 
 #[derive(Clone, Debug)]
@@ -213,6 +226,7 @@ const GLOBALS: &[(&str, &str, &str)] = &[
     ("find", "find(name)", "find an object by name"),
     ("findAll", "findAll(tag)", "list all objects (or by tag)"),
     ("raycast", "raycast(x, y, z, dx, dy, dz, max)", "cast a physics ray"),
+    ("sfx", "sfx(name)", "play a project sound or preset by name"),
     ("synth", "synth(presetOrTable)", "play a chiptune sound effect"),
     ("sound", "sound(path)", "play a wav/ogg sound"),
     ("music", "music(path)", "play looping background music"),
@@ -281,7 +295,8 @@ pub fn suggest(src: &str, cursor_char: usize) -> Option<SuggestResult> {
         } else {
             return;
         };
-        items.push((score, Suggestion { insert: insert.to_string(), label: label.to_string(), detail: detail.to_string(), kind }));
+        let (is_call, args) = parse_sig(label);
+        items.push((score, Suggestion { insert: insert.to_string(), label: label.to_string(), detail: detail.to_string(), kind, is_call, args }));
     };
 
     if sep == Some(':') {
