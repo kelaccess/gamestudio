@@ -179,6 +179,9 @@ pub(super) fn obj_newindex(lua: &Lua, h: Handle, key: Value, val: Value) -> LRes
                 }
                 "parent" => {
                     let p = as_obj(&val);
+                    if p.is_some_and(|p| st.world.would_cycle(h, p)) {
+                        return Err(err("can't parent an object to itself or to one of its children"));
+                    }
                     // keep the world transform when re-parenting
                     let world_m = st.world.world_matrix(h);
                     let parent_m = p.map(|p| st.world.world_matrix(p)).unwrap_or(glam::Mat4::IDENTITY);

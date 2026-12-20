@@ -507,6 +507,20 @@ impl World {
 
     /// Reparents `child` under `new_parent` (or root when `None`), preserving its world transform
     /// and rejecting cycles. Returns true if the parent changed.
+    /// Whether making `p` the parent of `child` would form a loop. Bounded, so a loop already in a
+    /// broken file can't hang it (counts as a loop).
+    pub fn would_cycle(&self, child: Handle, p: Handle) -> bool {
+        let mut cur = Some(p);
+        for _ in 0..=256 {
+            match cur {
+                Some(a) if a == child => return true,
+                Some(a) => cur = self.get(a).and_then(|o| o.parent),
+                None => return false,
+            }
+        }
+        true
+    }
+
     pub fn set_parent(&mut self, child: Handle, new_parent: Option<Handle>) -> bool {
         if !self.alive(child) {
             return false;
@@ -516,12 +530,8 @@ impl World {
                 return false;
             }
             // Reject cycles (cannot parent under own descendant).
-            let mut cur = Some(p);
-            while let Some(a) = cur {
-                if a == child {
-                    return false;
-                }
-                cur = self.get(a).and_then(|o| o.parent);
+            if self.would_cycle(child, p) {
+                return false;
             }
         }
         if self.get(child).unwrap().parent == new_parent {
@@ -615,4 +625,26 @@ pub fn srgb_to_linear(c: f32) -> f32 {
 
 pub fn lin3(c: [f32; 3]) -> [f32; 3] {
     [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2])]
+}
+
+#[cfg(test)]
+mod parent_loop_tests {
+    use super::*;
+
+    #[test]
+    fn existing_loops_cannot_hang_reparenting() {
+        let mut w = World::new();
+        let a = w.spawn(Object::default());
+        let b = w.spawn(Object::default());
+        let c = w.spawn(Object::default());
+        // A loop as a broken file could load it (assigned directly, bypassing the checks).
+        w.get_mut(a).unwrap().parent = Some(b);
+        w.get_mut(b).unwrap().parent = Some(a);
+        assert!(w.would_cycle(c, a), "a parent chain that never ends counts as a loop");
+        assert!(!w.set_parent(c, Some(a)), "and must not hang or be accepted");
+        assert!(w.would_cycle(a, a), "own parent");
+        let d = w.spawn(Object::default());
+        assert!(w.set_parent(d, Some(c)), "normal parenting still works");
+        assert!(w.would_cycle(c, d), "parent under own child");
+    }
 }

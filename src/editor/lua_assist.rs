@@ -611,6 +611,14 @@ mod suggest_tests {
     }
 
     #[test]
+    fn never_panics_on_multibyte_text_at_any_cursor() {
+        let src = "-- héllo wörld ✓ 日本\nlocal P = {}\nP.ñame = \"ü\"\nfunction P:dàsh() self.€ = 1 end\ngo(\"é\nsfx('ß\nself.é\nP:d\nmath.\"";
+        for i in 0..=src.chars().count() + 2 {
+            let _ = suggest(src, i);
+        }
+    }
+
+    #[test]
     fn own_fields_settings_and_methods() {
         let src = "local P = {}\nP.jumpPower = 9\nfunction P:init()\n  self.test = false\n  self.dashLeft = 0\nend\nfunction P:dash()\nend\n";
         let at = |tail: &str| names(&format!("{src}{tail}|"));

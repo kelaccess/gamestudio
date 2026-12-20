@@ -647,7 +647,7 @@ pub(crate) fn spawn_prefab_nodes(st: &mut Shared, nodes: &[SceneNode], physics: 
     }
     for (n, &h) in nodes.iter().zip(&handles) {
         if let Some(pname) = &n.parent {
-            if let Some(&ph) = name_map.get(pname) {
+            if let Some(&ph) = name_map.get(pname).filter(|&&ph| !st.world.would_cycle(h, ph)) {
                 if let Some(o) = st.world.get_mut(h) {
                     o.parent = Some(ph);
                 }
@@ -670,7 +670,8 @@ fn spawn_scene(st: &mut Shared, scene: &Scene, physics: bool) {
     }
     for (n, h) in scene.objects.iter().zip(&handles) {
         if let Some(pname) = &n.parent {
-            let p = scene.objects.iter().position(|o| o.name == *pname).map(|i| handles[i]);
+            // Links that would close a loop (broken file) are dropped so the objects stay reachable.
+            let p = scene.objects.iter().position(|o| o.name == *pname).map(|i| handles[i]).filter(|&p| !st.world.would_cycle(*h, p));
             if let Some(o) = st.world.get_mut(*h) {
                 o.parent = p;
             }
