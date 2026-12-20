@@ -1,11 +1,11 @@
-# GameStudio v0.2.0 Handoff (for Claude)
+# GameStudio Handoff (v0.2.0 + Modeler round 2)
 
 You are picking up **GameStudio**, a Rust 3D game engine with Lua 5.4 scripting and a built-in keyboard-first egui editor, at `/var/home/kel/agy/gamestudio`.
 
 - **Version:** `0.2.0` (`Cargo.toml`; all UI version labels read `env!("CARGO_PKG_VERSION")`)
 - **Branch:** `main` (never push)
-- **Latest code commit:** `cdf92f7` (`Release v0.2.0: Blender-style 3D modeler selection, Sculpt mode, and Auto Mirror`)
-- **Build status:** Warning-free release build (`EXIT=0`)
+- **Latest code commit:** `557f03e` (paint resample); v0.2.0 release was `cdf92f7`. Version not bumped yet.
+- **Build status:** Warning-free release build (`EXIT=0`), `cargo test --release` 42/42
 - **Untouched user project:** `games/one/` has uncommitted user files; do not stage, modify, or commit them.
 
 Read `/var/home/kel/agy/APPS.md` entry **#40** for the complete project history.
@@ -38,7 +38,16 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 
 ---
 
-## Recent Shipped Work (Leading into v0.2.0)
+## Recent Shipped Work (after v0.2.0)
+
+- `0406e96` Select Linked (`L` / `Shift+L` / `Ctrl+L`), Alt+Click face/edge loops, interactive Bevel (`Ctrl+B`, hidden `Action::Bevel` before `ToggleFiles`; outside the modeler Ctrl+B still toggles project files), live symmetry in vertex X/Y/Z fields.
+- `5653a65` + merge `e82667a` Knife tool (`K`, Face/Vert modes) in `src/editor/modeler/knife.rs`.
+- `925b136` Paint mode (`5`) in `src/editor/modeler/paint.rs`: per-face texel tiles, Brush `B` / Fill Face `F` / Fill Part `G` / Pick `V`, palette, textures baked to faces (`Shift+T`), atlas save (`.obj` + `.mtl` + `.png`), engine loads OBJ `map_Kd`, re-saved models hot-reload in the scene.
+- `557f03e` Position-correct paint inheritance (`ParentPaint` resample) for split faces.
+- **Rule for new mesh ops:** any op that creates or removes faces must go through the face-attribute helpers documented at the top of `paint.rs` (`push_face_from`, `push_face_resampled`, `replace_faces_from`, `replace_faces_resampled`, `remove_face_at`, `sync_face_attrs`), or `face_paint` desyncs from `faces`.
+- Test actions: `modeler bevel test`, `modeler loop test`, `modeler paint test`, `modeler paint save test`, `modeler paint resave test`, `modeler paint knife test`, `modeler knife test` (+ ` wire`), `modeler knife preview`.
+
+## Earlier Work (Leading into v0.2.0)
 
 - `cdf92f7` **v0.2.0: Blender-style 3D Modeler selection, Sculpt mode, and Auto Mirror** (`Cargo.toml`, `Cargo.lock`, `src/editor/modeler.rs`):
   - **Blender-style selection**: LMB click selects one face/vert (click empty space clears); Shift+Click toggles; LMB drag is **Box Select** by default (plain replaces, Shift adds, Ctrl subtracts, colored marquee); **C** toggles **Paint Select** (`Esc` exits); **Alt+Z** toggles X-Ray select-through.
@@ -64,5 +73,6 @@ $G /tmp/opencode/gs/sc1 --size 1280x720 --shot /tmp/opencode/gs/x.png --frames 4
 
 ## Suggested Next Steps / Manual-Only Verification
 
-- **Open polish ideas for the 3D Modeler:** `L` hover-select-linked (connected part under cursor), edge-loop / bevel / knife tools, UV/material painting, and live symmetry in `draw_vertex_controls`.
+- **Open polish ideas for the 3D Modeler:** knife symmetry + occlusion test, bevel width by distance to selection, true flat-region chamfer, mirrored copies flipping their paint, smoother (bilinear) paint resample, toolbar compaction at narrow widths, version bump to 0.3.0.
+- **Needs a real-mouse test by the user:** bevel drag, knife clicks/snapping, paint brush strokes and ring, Alt+Click loops (KDE may grab Alt+drag).
 - **Manual-only checks** (cannot be automated headlessly): interactive Sculpt/gizmo feel, live audio playback, mouse-lock feel, real Wayland paste, gamepad, detached game window, and boot jingle.
