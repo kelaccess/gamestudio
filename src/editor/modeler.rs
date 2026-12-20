@@ -75,7 +75,14 @@ struct BevelState {
     face_mode: bool,
     faces: Vec<usize>,
     verts: Vec<usize>,
-    start: Option<Pos2>,
+    /// World-space selection center the drag distance is measured from.
+    center: Vec3,
+    /// Cursor-to-center distance (px) at the first frame, `None` until the first mouse sample.
+    start_dist: Option<f32>,
+    /// Last raw cursor-to-center distance (px), used to scale deltas for Shift precision.
+    prev_dist: f32,
+    /// Effective (precision-scaled) cursor-to-center distance (px).
+    eff_dist: f32,
     start_width: f32,
     saved_sel: (BTreeSet<usize>, Option<usize>, BTreeSet<usize>, Option<usize>, bool),
 }
@@ -242,6 +249,27 @@ impl EditMesh {
             vec3(-h, 0.0, -h),
         ];
         let faces = vec![vec![0, 1, 2, 3]];
+        Self::from_parts(verts, faces)
+    }
+
+    /// Flat `n` x `n` quad grid in the XZ plane (normal +Y), `size` wide. Face `r * n + c`.
+    fn grid(n: usize, size: f32) -> Self {
+        let n = n.max(1);
+        let step = size / n as f32;
+        let o = -size * 0.5;
+        let mut verts = Vec::with_capacity((n + 1) * (n + 1));
+        for r in 0..=n {
+            for c in 0..=n {
+                verts.push(vec3(o + c as f32 * step, 0.0, o + r as f32 * step));
+            }
+        }
+        let vi = |r: usize, c: usize| r * (n + 1) + c;
+        let mut faces = Vec::with_capacity(n * n);
+        for r in 0..n {
+            for c in 0..n {
+                faces.push(vec![vi(r + 1, c), vi(r + 1, c + 1), vi(r, c + 1), vi(r, c)]);
+            }
+        }
         Self::from_parts(verts, faces)
     }
 
@@ -958,11 +986,19 @@ impl EditMesh {
         })
     }
 
-    /// Chamfers the border of the selected face regions. Each edge-connected region is inset by
-    /// `width` inside its own plane; its border vertices slide `width` along their outward edges
-    /// (or, with no usable outward edge, the inset ring is raised along the normal instead) and
-    /// a strip of quads joins the two rings. Returns false when nothing could be beveled.
+    /// Chamfers the border of the selected face regions with no depth offset (see `bevel_faces_depth`).
+    #[cfg(test)]
     fn bevel_faces(&mut self, selected: &[usize], width: f32) -> bool {
+        self.bevel_faces_depth(selected, width, 0.0)
+    }
+
+    /// Chamfers the border of the selected face fans. Each fan is inset by `width` inside its own
+    /// plane; border vertices with a usable outward edge slide `width` along it (a cube-style
+    /// chamfer). Border vertices without one (flat regions) stay put and the inner ring is
+    /// offset along the normal by `depth * width` (0 = flat inset, 1 = 45 degree band, negative
+    /// sinks it). A strip of quads joins the two rings. Fans are split per vertex, so pinch
+    /// points get one inner vertex per fan. Returns false when nothing could be beveled.
+    fn bevel_faces_depth(&mut self, selected: &[usize], width: f32, depth: f32) -> bool {
         let mut sel: Vec<usize> = selected
             .iter()
             .copied()
@@ -977,31 +1013,43 @@ impl EditMesh {
         let emap = self.edge_faces();
         let snapshot = self.paint_snapshot();
 
-        // Group selected faces into edge-connected regions.
-        let mut region: HashMap<usize, usize> = HashMap::new();
-        let mut region_count = 0usize;
-        for &seed in &sel {
-            if region.contains_key(&seed) {
-                continue;
+        // Fans: selected faces around a vertex joined through shared edges at that vertex. A vertex
+        // touched by two separate fans (pinch point) gets one inner vertex per fan.
+        let mut corner_ix: HashMap<(usize, usize), usize> = HashMap::new();
+        for &fi in &sel {
+            for &v in &self.faces[fi] {
+                let next = corner_ix.len();
+                corner_ix.entry((fi, v)).or_insert(next);
             }
-            let mut stack = vec![seed];
-            region.insert(seed, region_count);
-            while let Some(fi) = stack.pop() {
-                let f = &self.faces[fi];
-                let n = f.len();
-                for i in 0..n {
-                    if let Some(neigh) = emap.get(&edge_key(f[i], f[(i + 1) % n])) {
+        }
+        let mut dsu: Vec<usize> = (0..corner_ix.len()).collect();
+        fn find(dsu: &mut [usize], mut x: usize) -> usize {
+            while dsu[x] != x {
+                dsu[x] = dsu[dsu[x]];
+                x = dsu[x];
+            }
+            x
+        }
+        for &fi in &sel {
+            let f = &self.faces[fi];
+            let n = f.len();
+            for i in 0..n {
+                let v = f[i];
+                for u in [f[(i + n - 1) % n], f[(i + 1) % n]] {
+                    if let Some(neigh) = emap.get(&edge_key(v, u)) {
                         for &o in neigh {
-                            if sel_set.contains(&o) && !region.contains_key(&o) {
-                                region.insert(o, region_count);
-                                stack.push(o);
+                            if o != fi && sel_set.contains(&o) {
+                                if let (Some(&x), Some(&y)) = (corner_ix.get(&(fi, v)), corner_ix.get(&(o, v))) {
+                                    let (rx, ry) = (find(&mut dsu, x), find(&mut dsu, y));
+                                    dsu[rx] = ry;
+                                }
                             }
                         }
                     }
                 }
             }
-            region_count += 1;
         }
+        let mut fan_of = |fi: usize, v: usize| -> usize { find(&mut dsu, corner_ix[&(fi, v)]) };
 
         // Border edges: used by a selected face but by no other selected face.
         let mut border: Vec<(usize, usize, usize)> = Vec::new();
@@ -1035,14 +1083,13 @@ impl EditMesh {
         let orig = self.verts.clone();
         let normals: HashMap<usize, Vec3> = sel.iter().map(|&fi| (fi, self.face_normal(fi))).collect();
 
-        // Inward directions (inside the face plane) per (region, vertex).
-        let mut inward: HashMap<(usize, usize), Vec<Vec3>> = HashMap::new();
+        // Inward directions (inside the face plane) per (fan, vertex).
+        let mut inward: BTreeMap<(usize, usize), Vec<Vec3>> = BTreeMap::new();
         for &(a, b, fi) in &border {
             let dir = (orig[b] - orig[a]).normalize_or_zero();
             let inn = normals[&fi].cross(dir).normalize_or_zero();
-            let r = region[&fi];
-            inward.entry((r, a)).or_default().push(inn);
-            inward.entry((r, b)).or_default().push(inn);
+            inward.entry((fan_of(fi, a), a)).or_default().push(inn);
+            inward.entry((fan_of(fi, b), b)).or_default().push(inn);
         }
 
         // Average selected-face normal and outward edges per border vertex.
@@ -1072,7 +1119,7 @@ impl EditMesh {
 
         let mut slide: HashMap<usize, Vec3> = HashMap::new();
         let mut inner_map: HashMap<(usize, usize), usize> = HashMap::new();
-        for (&(r, v), dirs) in &inward {
+        for (&(fan, v), dirs) in &inward {
             let miter = if dirs.len() == 2 {
                 let denom = (1.0 + dirs[0].dot(dirs[1])).max(0.3);
                 (dirs[0] + dirs[1]) / denom
@@ -1083,11 +1130,11 @@ impl EditMesh {
             let mut ring_pos = orig[v] + miter * w;
             if down == Vec3::ZERO {
                 let n = vert_normal.get(&v).copied().unwrap_or(Vec3::Y).normalize_or_zero();
-                ring_pos += n * w;
+                ring_pos += n * (w * depth);
             } else {
                 slide.entry(v).or_insert(down * w);
             }
-            inner_map.insert((r, v), self.verts.len());
+            inner_map.insert((fan, v), self.verts.len());
             self.verts.push(ring_pos);
         }
         for (v, off) in slide {
@@ -1095,10 +1142,10 @@ impl EditMesh {
         }
 
         for &fi in &sel {
-            let r = region[&fi];
-            for vi in self.faces[fi].iter_mut() {
-                if let Some(&ni) = inner_map.get(&(r, *vi)) {
-                    *vi = ni;
+            for k in 0..self.faces[fi].len() {
+                let vi = self.faces[fi][k];
+                if let Some(&ni) = inner_map.get(&(fan_of(fi, vi), vi)) {
+                    self.faces[fi][k] = ni;
                 }
             }
         }
@@ -1106,8 +1153,8 @@ impl EditMesh {
             self.retile_face(fi, &snapshot[fi]);
         }
         for &(a, b, fi) in &border {
-            let r = region[&fi];
-            self.push_face_resampled(vec![inner_map[&(r, b)], inner_map[&(r, a)], a, b], &snapshot[fi]);
+            let (ia, ib) = (inner_map[&(fan_of(fi, a), a)], inner_map[&(fan_of(fi, b), b)]);
+            self.push_face_resampled(vec![ib, ia, a, b], &snapshot[fi]);
         }
         true
     }
@@ -1168,23 +1215,32 @@ impl EditMesh {
             }
             new_faces.push((nf, Some(fi)));
         }
+        // Cap each fan around a removed vertex: closed fans give a full polygon, open fans (vertex on
+        // an open mesh boundary) give a partial polygon closed along the boundary by its last edge.
         for (cap_v, edges) in &cap_edges {
             let next: HashMap<usize, usize> = edges.iter().copied().collect();
-            if next.len() != edges.len() {
-                continue;
-            }
-            let start = edges[0].0;
-            let mut ring = vec![start];
-            let mut cur = next[&start];
-            while cur != start && ring.len() <= edges.len() {
-                ring.push(cur);
-                match next.get(&cur) {
-                    Some(&n) => cur = n,
-                    None => break,
+            let targets: HashSet<usize> = next.values().copied().collect();
+            let mut seen: HashSet<usize> = HashSet::new();
+            let mut starts: Vec<usize> = edges.iter().map(|e| e.0).filter(|s| !targets.contains(s)).collect();
+            starts.extend(edges.iter().map(|e| e.0));
+            for start in starts {
+                if seen.contains(&start) {
+                    continue;
                 }
-            }
-            if cur == start && ring.len() == edges.len() && ring.len() >= 3 {
-                new_faces.push((ring, cap_parent.get(cap_v).copied()));
+                let mut ring = vec![start];
+                seen.insert(start);
+                let mut cur = next[&start];
+                while !seen.contains(&cur) {
+                    seen.insert(cur);
+                    ring.push(cur);
+                    match next.get(&cur) {
+                        Some(&n) => cur = n,
+                        None => break,
+                    }
+                }
+                if ring.len() >= 3 {
+                    new_faces.push((ring, cap_parent.get(cap_v).copied()));
+                }
             }
         }
         let created: Vec<usize> = cut.values().copied().collect();
@@ -1594,6 +1650,8 @@ pub struct Modeler {
     extrude_dist: f32,
     inset_scale: f32,
     bevel_width: f32,
+    /// Normal offset of the inner ring on flat regions, as a multiple of the width (1.0 = 45 degrees).
+    bevel_depth: f32,
     bevel: Option<BevelState>,
     field_mirror: Vec<(usize, usize)>,
     swallow_click: bool,
@@ -1643,6 +1701,7 @@ impl Default for Modeler {
             extrude_dist: 0.4,
             inset_scale: 0.75,
             bevel_width: 0.1,
+            bevel_depth: 0.0,
             bevel: None,
             field_mirror: Vec::new(),
             swallow_click: false,
@@ -2014,6 +2073,7 @@ impl Modeler {
             self.status = "bevel: select faces (1) or vertices (2) first".into();
             return;
         };
+        let center = self.selection_center().unwrap_or(Vec3::ZERO);
         self.push_undo();
         let saved_sel = (
             self.sel_faces.clone(),
@@ -2027,12 +2087,15 @@ impl Modeler {
             face_mode,
             faces,
             verts,
-            start: None,
+            center,
+            start_dist: None,
+            prev_dist: 0.0,
+            eff_dist: 0.0,
             start_width: self.bevel_width,
             saved_sel,
         });
         if self.apply_bevel_preview() {
-            self.status = format!("bevel {:.2}: move mouse, click/Enter confirm, RMB/Esc cancel", self.bevel_width);
+            self.status = format!("bevel {:.2}: move mouse (Shift fine, Ctrl snap), click/Enter confirm, RMB/Esc cancel", self.bevel_width);
         } else {
             self.cancel_bevel();
             self.status = "nothing to bevel (whole closed mesh selected?)".into();
@@ -2046,7 +2109,7 @@ impl Modeler {
         let (face_mode, faces, verts) = (st.face_mode, st.faces.clone(), st.verts.clone());
         let w = self.bevel_width;
         if face_mode {
-            if !mesh.bevel_faces(&faces, w) {
+            if !mesh.bevel_faces_depth(&faces, w, self.bevel_depth) {
                 return false;
             }
             self.mesh = mesh;
@@ -2066,15 +2129,43 @@ impl Modeler {
         true
     }
 
-    fn update_bevel_drag(&mut self, pos: Pos2) {
+    /// Blender-style width: initial width scaled by the cursor's screen distance from the selection
+    /// center relative to its starting distance. Shift slows the change, Ctrl snaps to 0.05 steps.
+    fn update_bevel_drag(&mut self, pos: Pos2, center: Pos2, shift: bool, ctrl: bool) {
         let Some(st) = self.bevel.as_mut() else { return };
-        let start = *st.start.get_or_insert(pos);
-        let w = (st.start_width + (pos.x - start.x) * 0.001 * self.dist).clamp(0.005, 1.0);
+        let raw = (pos - center).length();
+        let start = match st.start_dist {
+            Some(d) => d,
+            None => {
+                let d = raw.max(24.0);
+                st.start_dist = Some(d);
+                st.prev_dist = raw;
+                st.eff_dist = d;
+                d
+            }
+        };
+        let step = raw - st.prev_dist;
+        st.prev_dist = raw;
+        st.eff_dist += if shift { step * 0.1 } else { step };
+        let mut w = (st.start_width * st.eff_dist / start).clamp(0.0, 1.0);
+        if ctrl {
+            w = ((w / 0.05).round() * 0.05).max(0.05);
+        }
+        let w = w.max(0.002);
         if (w - self.bevel_width).abs() > 1e-4 {
             self.bevel_width = w;
             self.apply_bevel_preview();
             self.status = format!("bevel width {w:.3}");
         }
+    }
+
+    /// Screen position of the bevel's selection center, falling back to the viewport middle.
+    fn bevel_center_screen(&self, rect: Rect, basis: &(Vec3, Vec3, Vec3, Vec3)) -> Pos2 {
+        self.bevel
+            .as_ref()
+            .and_then(|st| self.project(st.center, rect, basis))
+            .map(|(p, _)| p)
+            .unwrap_or_else(|| rect.center())
     }
 
     fn confirm_bevel(&mut self) {
@@ -2138,6 +2229,24 @@ impl Modeler {
             self.mode = EditMode::Face;
             self.sel_faces = BTreeSet::from([4]);
             self.sel_face = Some(4);
+        } else if which == "bevel flat" {
+            let mut m = EditMesh::grid(4, 2.0);
+            m.bevel_faces_depth(&[5, 6, 9, 10], 0.15, 1.0);
+            let offset = m.faces.len();
+            m.append_mesh(EditMesh::grid(4, 2.0), vec3(2.4, 0.0, 0.0));
+            let second: Vec<usize> = [5, 6, 9, 10].iter().map(|f| f + offset).collect();
+            m.bevel_faces_depth(&second, 0.15, 0.0);
+            for v in &mut m.verts {
+                v.y += 0.05;
+            }
+            self.mesh = m;
+            self.mode = EditMode::Face;
+            self.sel_all = false;
+            self.sel_faces = BTreeSet::from([5, 6, 9, 10]);
+            self.sel_face = Some(10);
+            self.dist = 5.2;
+            self.pitch = 0.8;
+            self.target.x = 1.2;
         } else if which == "paint" {
             self.debug_paint_scene();
         } else if which == "paint knife" {
@@ -2419,12 +2528,22 @@ impl Modeler {
             return;
         }
         if self.bevel.is_some() {
-            let (enter, esc) =
-                ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+            let (enter, esc, depth_up, depth_down) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::CloseBracket),
+                    i.key_pressed(egui::Key::OpenBracket),
+                )
+            });
             if enter {
                 self.confirm_bevel();
             } else if esc {
                 self.cancel_bevel();
+            } else if depth_up || depth_down {
+                self.bevel_depth = (self.bevel_depth + if depth_up { 0.25 } else { -0.25 }).clamp(-2.0, 2.0);
+                self.apply_bevel_preview();
+                self.status = format!("bevel depth {:.2} x width", self.bevel_depth);
             }
             return;
         }
@@ -2889,7 +3008,7 @@ impl Modeler {
             TEXT(),
         );
         let bevel_hint = format!(
-            "BEVEL {:.3} | Move mouse: width | LMB / Enter: confirm | RMB / Esc: cancel",
+            "BEVEL {:.3} | Mouse distance: width | Shift fine | Ctrl snap | [ ] depth | LMB/Enter OK | RMB/Esc cancel",
             self.bevel_width
         );
         let hint = if self.bevel.is_some() {
@@ -2900,12 +3019,12 @@ impl Modeler {
             match self.mode {
                 EditMode::Sculpt => "LMB Sculpt | Shift Smooth | Ctrl Carve | [ / ] Radius | RMB Orbit | Ctrl+Z Undo",
                 EditMode::Paint => self.paint_hint(),
-                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L / Ctrl+L Linked | Ctrl+B Bevel | K Knife | C Paint | Alt+Z X-Ray | E Extrude | I Inset | 1-5 Mode",
+                _ => "LMB Click/Box | Shift+Click Add | Alt+Click Loop | L Linked | Ctrl+B Bevel | K Knife | C Circle | E Extrude | I Inset | 1-5 Mode",
             }
         };
         let hint_col = with_alpha(TEXT(), 175);
-        let max_hint_w = (vp_rect.width() - 16.0).max(80.0);
-        let galley = ui.fonts(|f| f.layout(hint.to_string(), ui_font(14.0), hint_col, max_hint_w));
+        let text = Self::fit_hint(ui, hint, (vp_rect.width() - 16.0).max(80.0));
+        let galley = ui.fonts(|f| f.layout_no_wrap(text, ui_font(14.0), hint_col));
         let hint_pos = Pos2::new(vp_rect.min.x + 8.0, vp_rect.max.y - 6.0 - galley.size().y);
         painter.galley(hint_pos, galley, hint_col);
 
@@ -2914,7 +3033,18 @@ impl Modeler {
         }
     }
 
+    fn switch_mode_from_toolbar(&mut self, mode: EditMode) {
+        self.cancel_knife();
+        self.mode = mode;
+        self.gizmo_drag = None;
+        self.select_drag = None;
+        self.sculpt_stroke = None;
+        self.paint.cancel_stroke();
+    }
+
     /// Compact floating toolbar at top-left of the 3D viewport (matching Scene view's floating bar).
+    /// Adapts to the available width: short labels, dropdowns for modes and views, and the display
+    /// toggles folded into the View dropdown when the viewport is very narrow.
     /// Returns `(pointer_over_toolbar, toolbar_bottom_y)`.
     fn draw_floating_toolbar(&mut self, ui: &mut egui::Ui, vp_rect: Rect) -> (bool, f32) {
         let bar_rect = Rect::from_min_max(
@@ -2929,10 +3059,20 @@ impl Modeler {
                 .fill(with_alpha(PANEL(), 225))
                 .stroke(Stroke::new(1.0_f32, BORDER()))
                 .corner_radius(CornerRadius::ZERO)
-                .inner_margin(egui::Margin::symmetric(6, 4))
+                .inner_margin(egui::Margin::symmetric(4, 3))
                 .show(ui, |ui| {
+                    let inner_w = ui.available_width();
+                    let wide = inner_w >= 880.0;
+                    let tiny = inner_w < 330.0;
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                        {
+                            let sp = ui.spacing_mut();
+                            sp.item_spacing = Vec2::new(2.0, 3.0);
+                            sp.icon_width = 10.0;
+                            sp.button_padding = Vec2::new(4.0, 2.0);
+                            sp.interact_size = Vec2::new(0.0, 22.0);
+                            sp.combo_width = 0.0;
+                        }
                         let tb_btn = |ui: &mut egui::Ui, label: &str, active: bool, help: &str| -> bool {
                             let b = egui::Button::new(
                                 egui::RichText::new(label)
@@ -2942,39 +3082,69 @@ impl Modeler {
                             .fill(if active { ACCENT() } else { PANEL_HI() });
                             tip(ui.add(b), help).clicked()
                         };
-
-                        for (mode, label, hint) in [
-                            (EditMode::Face, "Face (1)", "Select and edit faces"),
-                            (EditMode::Vertex, "Vert (2)", "Select and move vertices"),
-                            (EditMode::Object, "Part (3)", "Select and transform connected parts"),
-                            (EditMode::Sculpt, "Sculpt (4)", "Sculpt mesh with brush tools"),
-                            (EditMode::Paint, "Paint (5)", "Paint face colors and textures (brush, fill, eyedropper)"),
-                        ] {
-                            if tb_btn(ui, label, self.mode == mode, hint) {
-                                self.cancel_knife();
-                                self.mode = mode;
-                                self.gizmo_drag = None;
-                                self.select_drag = None;
-                                self.sculpt_stroke = None;
-                                self.paint.cancel_stroke();
+                        let modes = [
+                            (EditMode::Face, "Face", "Face (1): select and edit faces"),
+                            (EditMode::Vertex, "Vert", "Vertex (2): select and move vertices"),
+                            (EditMode::Object, "Part", "Part (3): select and transform connected parts"),
+                            (EditMode::Sculpt, "Sculpt", "Sculpt (4): sculpt the mesh with brush tools"),
+                            (EditMode::Paint, "Paint", "Paint (5): paint face colors and textures (brush, fill, eyedropper)"),
+                        ];
+                        let mut new_mode: Option<EditMode> = None;
+                        if wide {
+                            for (mode, label, help) in modes {
+                                if tb_btn(ui, label, self.mode == mode, help) {
+                                    new_mode = Some(mode);
+                                }
                             }
+                        } else {
+                            let cur = modes.iter().find(|m| m.0 == self.mode).map(|m| m.1).unwrap_or("Face");
+                            let resp = egui::ComboBox::from_id_salt("modeler_mode_combo")
+                                .selected_text(egui::RichText::new(cur).font(ui_font(14.0)))
+                                .width(52.0)
+                                .show_ui(ui, |ui| {
+                                    for (i, (mode, label, help)) in modes.iter().enumerate() {
+                                        let text = format!("{label} ({})", i + 1);
+                                        if tip(ui.selectable_label(self.mode == *mode, text), help).clicked() {
+                                            new_mode = Some(*mode);
+                                        }
+                                    }
+                                });
+                            tip(resp.response, "Edit mode (keys 1-5)");
+                        }
+                        if let Some(mode) = new_mode {
+                            self.switch_mode_from_toolbar(mode);
                         }
 
                         if !matches!(self.mode, EditMode::Sculpt | EditMode::Paint) {
-                            ui.separator();
-                            if tb_btn(ui, "Box", self.select_tool == SelectTool::Box, "Box select drag (Blender default)") {
-                                self.select_tool = SelectTool::Box;
-                            }
-                            if tb_btn(ui, "Paint (C)", self.select_tool == SelectTool::Paint, "Circle/paint brush select (C, Esc to exit)") {
-                                self.select_tool = SelectTool::Paint;
+                            if wide {
+                                ui.separator();
+                                if tb_btn(ui, "Box", self.select_tool == SelectTool::Box, "Box select drag (Blender default)") {
+                                    self.select_tool = SelectTool::Box;
+                                }
+                                if tb_btn(ui, "Circle", self.select_tool == SelectTool::Paint, "Circle/paint brush select (C, Esc to exit)") {
+                                    self.select_tool = SelectTool::Paint;
+                                }
+                            } else {
+                                let (label, next) = match self.select_tool {
+                                    SelectTool::Box => ("Box", SelectTool::Paint),
+                                    SelectTool::Paint => ("Circ", SelectTool::Box),
+                                };
+                                if tb_btn(
+                                    ui,
+                                    label,
+                                    false,
+                                    "Select tool: Box (drag) or Circle (paint brush, C). Click to switch",
+                                ) {
+                                    self.select_tool = next;
+                                }
                             }
                         }
                         if matches!(self.mode, EditMode::Face | EditMode::Vertex)
                             && tb_btn(
                                 ui,
-                                "Knife (K)",
+                                if wide { "Knife" } else { "K" },
                                 self.knife.is_some(),
-                                "Knife: click to add cut points on the mesh, Enter confirm, Esc cancel, Backspace undo point (K)",
+                                "Knife (K): click to add cut points on the mesh, Enter confirm, Esc cancel, Backspace undo point",
                             )
                         {
                             self.toggle_knife();
@@ -2985,69 +3155,106 @@ impl Modeler {
                             });
                         }
 
-                        ui.separator();
-
-                        if tb_btn(ui, "Persp", false, "Perspective 3/4 view") {
-                            self.yaw = 0.72;
-                            self.pitch = 0.48;
-                        }
-                        if tb_btn(ui, "Front", false, "Front view (+Z)") {
-                            self.yaw = 0.0;
-                            self.pitch = 0.0;
-                        }
-                        if tb_btn(ui, "Side", false, "Side view (+X)") {
-                            self.yaw = std::f32::consts::FRAC_PI_2;
-                            self.pitch = 0.0;
-                        }
-                        if tb_btn(ui, "Top", false, "Top view (+Y)") {
-                            self.yaw = 0.0;
-                            self.pitch = 1.44;
+                        if wide {
+                            ui.separator();
                         }
 
-                        ui.separator();
+                        let views = [
+                            ("Persp", 0.72_f32, 0.48_f32, "Perspective 3/4 view"),
+                            ("Front", 0.0, 0.0, "Front view (+Z)"),
+                            ("Side", std::f32::consts::FRAC_PI_2, 0.0, "Side view (+X)"),
+                            ("Top", 0.0, 1.44, "Top view (+Y)"),
+                        ];
+                        if wide {
+                            for (label, yaw, pitch, help) in views {
+                                if tb_btn(ui, label, false, help) {
+                                    self.yaw = yaw;
+                                    self.pitch = pitch;
+                                }
+                            }
+                        } else {
+                            let resp = egui::ComboBox::from_id_salt("modeler_view_combo")
+                                .selected_text(egui::RichText::new("View").font(ui_font(14.0)))
+                                .width(36.0)
+                                .show_ui(ui, |ui| {
+                                    for (label, yaw, pitch, help) in views {
+                                        if tip(ui.selectable_label(false, label), help).clicked() {
+                                            self.yaw = yaw;
+                                            self.pitch = pitch;
+                                        }
+                                    }
+                                    if tiny {
+                                        ui.separator();
+                                        if tip(ui.selectable_label(self.wireframe, "Wire"), "Toggle wireframe view").clicked() {
+                                            self.wireframe = !self.wireframe;
+                                        }
+                                        if tip(ui.selectable_label(self.xray, "X-Ray"), "Select through mesh (Alt+Z)").clicked() {
+                                            self.xray = !self.xray;
+                                        }
+                                        if tip(ui.selectable_label(self.snap, "Snap"), "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)").clicked() {
+                                            self.snap = !self.snap;
+                                        }
+                                    }
+                                });
+                            tip(resp.response, "Camera views and display options");
+                        }
 
-                        if tb_btn(ui, "Wire", self.wireframe, "Toggle wireframe view") {
-                            self.wireframe = !self.wireframe;
-                        }
-                        if tb_btn(ui, "X-Ray", self.xray, "Select through mesh (Alt+Z)") {
-                            self.xray = !self.xray;
-                        }
-                        if tb_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
-                            self.snap = !self.snap;
-                        }
-                        ui.separator();
-                        if tb_btn(ui, "Sym X", self.sym_x, "Live X-axis symmetry") {
-                            self.sym_x = !self.sym_x;
-                        }
-                        if tb_btn(ui, "Sym Y", self.sym_y, "Live Y-axis symmetry") {
-                            self.sym_y = !self.sym_y;
-                        }
-                        if tb_btn(ui, "Sym Z", self.sym_z, "Live Z-axis symmetry") {
-                            self.sym_z = !self.sym_z;
+                        if !tiny {
+                            if wide {
+                                ui.separator();
+                            }
+                            if tb_btn(ui, "Wire", self.wireframe, "Toggle wireframe view") {
+                                self.wireframe = !self.wireframe;
+                            }
+                            if tb_btn(ui, "X-Ray", self.xray, "Select through mesh (Alt+Z)") {
+                                self.xray = !self.xray;
+                            }
+                            if tb_btn(ui, "Snap", self.snap, "Toggle 0.25 grid snap while dragging gizmo (or hold Ctrl)") {
+                                self.snap = !self.snap;
+                            }
                         }
 
-                        ui.separator();
-
-                        let undo_enabled = !self.undo.is_empty();
-                        let undo_btn = egui::Button::new(
-                            egui::RichText::new("Undo")
-                                .font(ui_font(14.0))
-                                .color(if undo_enabled { TEXT() } else { DIM() }),
-                        )
-                        .fill(PANEL_HI());
-                        if tip(ui.add_enabled(undo_enabled, undo_btn), "Undo last edit (Ctrl+Z)").clicked() {
-                            self.perform_undo();
+                        if wide {
+                            ui.separator();
+                            ui.label(egui::RichText::new("Sym").font(ui_font(14.0)).color(DIM()));
+                        }
+                        for (label, axis, on) in [("SX", 'X', self.sym_x), ("SY", 'Y', self.sym_y), ("SZ", 'Z', self.sym_z)] {
+                            if tb_btn(ui, label, on, &format!("Live {axis}-axis symmetry")) {
+                                match axis {
+                                    'X' => self.sym_x = !self.sym_x,
+                                    'Y' => self.sym_y = !self.sym_y,
+                                    _ => self.sym_z = !self.sym_z,
+                                }
+                            }
                         }
 
-                        let redo_enabled = !self.redo_stack.is_empty();
-                        let redo_btn = egui::Button::new(
-                            egui::RichText::new("Redo")
-                                .font(ui_font(14.0))
-                                .color(if redo_enabled { TEXT() } else { DIM() }),
-                        )
-                        .fill(PANEL_HI());
-                        if tip(ui.add_enabled(redo_enabled, redo_btn), "Redo edit (Ctrl+Y / Ctrl+Shift+Z)").clicked() {
-                            self.perform_redo();
+                        if wide {
+                            ui.separator();
+                        }
+                        for (is_undo, enabled, help) in [
+                            (true, !self.undo.is_empty(), "Undo last edit (Ctrl+Z)"),
+                            (false, !self.redo_stack.is_empty(), "Redo edit (Ctrl+Y / Ctrl+Shift+Z)"),
+                        ] {
+                            let resp = ui.add_enabled(
+                                enabled,
+                                egui::Button::new("").fill(PANEL_HI()).min_size(Vec2::new(24.0, 22.0)),
+                            );
+                            let col = if enabled { TEXT() } else { DIM() };
+                            let c = resp.rect.center();
+                            let d = if is_undo { -1.0_f32 } else { 1.0_f32 };
+                            let st = Stroke::new(2.0_f32, col);
+                            let painter = ui.painter();
+                            let tip_pt = c + Vec2::new(5.0 * d, 0.0);
+                            painter.line_segment([c - Vec2::new(5.0 * d, 0.0), tip_pt], st);
+                            painter.line_segment([tip_pt, tip_pt - Vec2::new(4.0 * d, 4.0)], st);
+                            painter.line_segment([tip_pt, tip_pt - Vec2::new(4.0 * d, -4.0)], st);
+                            if tip(resp, help).clicked() {
+                                if is_undo {
+                                    self.perform_undo();
+                                } else {
+                                    self.perform_redo();
+                                }
+                            }
                         }
                     });
                 });
@@ -3058,6 +3265,33 @@ impl Modeler {
         });
         let _ = child_resp;
         (over, tb_bottom)
+    }
+
+    /// Longest prefix of `hint` that fits `max_w` on one line, cut at a hint separator (" | " or ", ")
+    /// and ending in "..." when something was dropped.
+    fn fit_hint(ui: &egui::Ui, hint: &str, max_w: f32) -> String {
+        let measure = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_string(), ui_font(14.0), Color32::WHITE).size().x);
+        if measure(hint) <= max_w {
+            return hint.to_string();
+        }
+        let mut cuts: Vec<usize> = hint.match_indices(" | ").map(|(i, _)| i).collect();
+        cuts.extend(hint.match_indices(", ").map(|(i, _)| i));
+        cuts.sort_unstable();
+        for &c in cuts.iter().rev() {
+            let cand = format!("{} ...", &hint[..c]);
+            if measure(&cand) <= max_w {
+                return cand;
+            }
+        }
+        let mut chars: Vec<char> = hint.chars().collect();
+        while chars.len() > 1 {
+            chars.pop();
+            let cand: String = chars.iter().collect::<String>() + "...";
+            if measure(&cand) <= max_w {
+                return cand;
+            }
+        }
+        String::new()
     }
 
     /// Right inspector panel: Selection, Face Ops, Vertex Ops, and Mesh & Symmetry tools.
@@ -3230,6 +3464,10 @@ impl Modeler {
         ui.add(egui::Slider::new(&mut self.extrude_dist, 0.05..=1.5).text("Extrude"));
         ui.add(egui::Slider::new(&mut self.inset_scale, 0.1..=0.95).text("Inset"));
         ui.add(egui::Slider::new(&mut self.bevel_width, 0.01..=0.5).text("Bevel"));
+        tip(
+            ui.add(egui::Slider::new(&mut self.bevel_depth, -1.0..=2.0).text("Depth")),
+            "Flat-region bevel: inner ring offset along the normal as a multiple of the width (0 = flat inset, 1 = 45 degree band, negative sinks). Cube-style edge bevels ignore it ([ / ] adjust while beveling)",
+        );
         ui.add_space(4.0);
 
         let btn_w = ((ui.available_width() - 6.0) * 0.5).max(60.0);
@@ -3812,7 +4050,8 @@ impl Modeler {
         // Interactive bevel: mouse sets the width, LMB confirms, RMB cancels.
         if self.bevel.is_some() {
             if let Some(hp) = resp.hover_pos() {
-                self.update_bevel_drag(hp);
+                let center = self.bevel_center_screen(rect, &basis);
+                self.update_bevel_drag(hp, center, shift, ctrl);
             }
             let (primary, secondary) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed()));
             if primary && resp.hovered() {
@@ -4545,10 +4784,13 @@ impl Modeler {
 
         if self.bevel.is_some() {
             if let Some(hp) = self.last_hover_pos {
+                let center = self.bevel_center_screen(rect, &basis);
+                painter.extend(Shape::dashed_line(&[center, hp], Stroke::new(1.5_f32, with_alpha(ACCENT(), 200)), 6.0, 4.0));
+                painter.circle_filled(center, 3.0_f32, ACCENT());
                 painter.text(
                     hp + Vec2::new(14.0, -14.0),
                     Align2::LEFT_BOTTOM,
-                    format!("Bevel {:.3}", self.bevel_width),
+                    format!("Bevel {:.3}  depth {:.1}", self.bevel_width, self.bevel_depth),
                     mono_font(14.0),
                     ACCENT(),
                 );
@@ -4927,6 +5169,160 @@ mod tests {
         for f in &m.faces {
             assert!(f.iter().all(|&vi| vi < m.verts.len()));
         }
+    }
+
+    /// Edge-manifold with consistent winding (open boundaries allowed) and every vertex link a single fan.
+    fn assert_manifold(m: &EditMesh) {
+        let mut directed: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut undirected: HashMap<(usize, usize), usize> = HashMap::new();
+        for f in &m.faces {
+            let n = f.len();
+            for i in 0..n {
+                let (a, b) = (f[i], f[(i + 1) % n]);
+                *directed.entry((a, b)).or_default() += 1;
+                *undirected.entry(edge_key(a, b)).or_default() += 1;
+            }
+        }
+        assert!(directed.values().all(|&c| c == 1), "a directed edge is used twice");
+        assert!(undirected.values().all(|&c| c <= 2), "an edge has more than two faces");
+        for v in 0..m.verts.len() {
+            let around: Vec<usize> = (0..m.faces.len()).filter(|&fi| m.faces[fi].contains(&v)).collect();
+            if around.is_empty() {
+                continue;
+            }
+            let mut parent: Vec<usize> = (0..around.len()).collect();
+            fn root(p: &mut Vec<usize>, mut x: usize) -> usize {
+                while p[x] != x {
+                    p[x] = p[p[x]];
+                    x = p[x];
+                }
+                x
+            }
+            let nbrs = |fi: usize| -> Vec<usize> {
+                let f = &m.faces[fi];
+                let i = f.iter().position(|&x| x == v).unwrap();
+                vec![f[(i + 1) % f.len()], f[(i + f.len() - 1) % f.len()]]
+            };
+            for x in 0..around.len() {
+                for y in (x + 1)..around.len() {
+                    let (nx, ny) = (nbrs(around[x]), nbrs(around[y]));
+                    if nx.iter().any(|u| ny.contains(u)) {
+                        let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+                        parent[rx] = ry;
+                    }
+                }
+            }
+            let roots: HashSet<usize> = (0..around.len()).map(|x| root(&mut parent, x)).collect();
+            assert_eq!(roots.len(), 1, "vertex {v} touches more than one fan");
+        }
+    }
+
+    fn assert_paint_synced(m: &EditMesh) {
+        assert_eq!(m.face_paint.len(), m.faces.len(), "face_paint desynced from faces");
+    }
+
+    #[test]
+    fn bevel_flat_region_flat_inset_stays_coplanar() {
+        let mut m = EditMesh::grid(4, 2.0);
+        let base_verts = m.verts.len();
+        assert!(m.bevel_faces_depth(&[5], 0.1, 0.0));
+        assert_eq!(m.faces.len(), 16 + 4);
+        assert_eq!(m.verts.len(), base_verts + 4);
+        assert!(m.verts.iter().all(|v| v.y.abs() < 1e-5), "inner ring and border stay in the plane");
+        let inner = &m.verts[base_verts..];
+        let (min_x, max_x) = inner.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)));
+        assert!((max_x - min_x - (0.5 - 0.2)).abs() < 1e-4, "ring is inset by the width on every side");
+        assert_manifold(&m);
+        assert_paint_synced(&m);
+        for fi in 0..m.faces.len() {
+            assert!(m.face_normal(fi).y > 0.99, "face {fi} still faces up");
+        }
+    }
+
+    #[test]
+    fn bevel_flat_region_depth_makes_a_sloped_band() {
+        let mut m = EditMesh::grid(4, 2.0);
+        let base_verts = m.verts.len();
+        assert!(m.bevel_faces_depth(&[5, 6, 9, 10], 0.15, 1.0));
+        assert_manifold(&m);
+        assert_paint_synced(&m);
+        let inner = &m.verts[base_verts..];
+        assert!(inner.iter().all(|v| (v.y - 0.15).abs() < 1e-4), "inner ring raised by depth * width");
+        assert!(m.verts[..base_verts].iter().all(|v| v.y.abs() < 1e-5), "border ring stays in the plane");
+        let mut m = EditMesh::grid(4, 2.0);
+        assert!(m.bevel_faces_depth(&[5], 0.1, -1.0));
+        assert!(m.verts[25..].iter().all(|v| (v.y + 0.1).abs() < 1e-4), "negative depth sinks the ring");
+    }
+
+    #[test]
+    fn bevel_flat_region_on_subdivided_cube_stays_closed() {
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        let top: Vec<usize> = (0..m.faces.len()).filter(|&fi| m.face_normal(fi).y > 0.9).collect();
+        assert_eq!(top.len(), 4);
+        assert!(m.bevel_faces_depth(&top, 0.1, 0.0));
+        assert_closed_oriented(&m);
+        assert_paint_synced(&m);
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        let one = (0..m.faces.len()).find(|&fi| m.face_normal(fi).y > 0.9).unwrap();
+        assert!(m.bevel_faces_depth(&[one], 0.05, 0.0));
+        assert_closed_oriented(&m);
+        assert_paint_synced(&m);
+        let mut m = EditMesh::cube();
+        m.subdivide_all();
+        let one = (0..m.faces.len()).find(|&fi| m.face_normal(fi).y > 0.9).unwrap();
+        assert!(m.bevel_faces_depth(&[one], 0.05, 1.0));
+        assert_closed_oriented(&m);
+        assert_paint_synced(&m);
+    }
+
+    #[test]
+    fn bevel_pinch_point_region_is_manifold() {
+        let mut m = EditMesh::grid(4, 2.0);
+        let region: Vec<usize> = [(1, 1), (0, 1), (0, 2), (0, 3), (1, 3), (2, 3), (2, 2)]
+            .iter()
+            .map(|&(r, c)| r * 4 + c)
+            .collect();
+        let before = m.verts.len();
+        assert!(m.bevel_faces_depth(&region, 0.08, 0.5));
+        assert_manifold(&m);
+        assert_paint_synced(&m);
+        let pinch = 2 * 5 + 2;
+        let touching = m.faces.iter().filter(|f| f.contains(&pinch)).count();
+        assert_eq!(touching, 2 + 4, "pinch vertex keeps its two unselected cells and gets band quads from both fans");
+        assert!(m.verts.len() > before);
+        assert!(m.verts.iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite()));
+    }
+
+    #[test]
+    fn bevel_vertex_on_open_boundary_gets_partial_cap() {
+        let mut m = EditMesh::grid(2, 2.0);
+        assert_eq!(m.faces.len(), 4);
+        let created = m.bevel_verts(&[1], 0.2);
+        assert_eq!(created.len(), 3, "left, right and inward cut points");
+        assert_eq!(m.faces.len(), 4 + 1, "open fan closed by a partial cap");
+        assert_manifold(&m);
+        assert_paint_synced(&m);
+        let cap = m.faces.len() - 1;
+        assert_eq!(m.faces[cap].len(), 3);
+        assert!(m.face_normal(cap).y > 0.99, "cap faces up like the plane");
+        let mut m = EditMesh::grid(2, 2.0);
+        let created = m.bevel_verts(&[0], 0.2);
+        assert_eq!(created.len(), 2, "corner vertex has only two edges");
+        assert_manifold(&m);
+        assert_paint_synced(&m);
+    }
+
+    #[test]
+    fn bevel_vertex_closed_and_open_variants_keep_paint_in_sync() {
+        let mut m = EditMesh::cube();
+        m.bevel_verts(&[6], 0.2);
+        assert_paint_synced(&m);
+        assert_closed_oriented(&m);
+        m.bevel_faces_depth(&[4], 0.05, 0.0);
+        assert_paint_synced(&m);
+        assert_closed_oriented(&m);
     }
 
     fn two_cubes() -> EditMesh {
