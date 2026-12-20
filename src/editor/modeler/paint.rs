@@ -1,30 +1,47 @@
-//! Per-face paint for the modeler: every face owns a small square RGBA tile that is mapped onto the
-//! face through the same planar tangent/bitangent basis `to_obj` uses. Painting, fills, texture
-//! baking, the viewport preview and the OBJ + atlas save/load all work on those tiles.
+//! Per-face paint for the modeler: every face owns a small square RGBA tile plus one stored uv per
+//! corner (`EditMesh::face_uv`, parallel to `faces` and to each face's vertex list) that anchors the
+//! tile to the surface. Painting, fills, texture baking, the viewport preview and the OBJ + atlas
+//! save/load all work through those stored uvs, so the picture behaves like real UV mapping:
+//! moving, rotating or scaling vertices (gizmo, number fields, sculpt, smooth, Rotate Y, ...)
+//! carries the picture along instead of re-projecting it from the current geometry. A uv is created
+//! as a planar projection (tangent basis from the face normal, normalised to the face's 2D bounding
+//! box, see `FaceFrame`) only when a face is created or resampled.
 //!
-//! Keeping the tiles in sync with `EditMesh::faces`: every topology op must create or remove faces
-//! through the helpers below, never by touching `faces` alone.
-//!   - `push_face_from(verts, parent)`: new face that inherits the tile of `parent` (or white).
-//!   - `push_face_tile(verts, tile)`: new face with an explicit tile.
-//!   - `remove_face_at(fi)` / `retain_valid_faces()`: drop faces together with their tiles.
+//! Keeping the tiles and uvs in sync with `EditMesh::faces`: every topology op must create or remove
+//! faces through the helpers below, never by touching `faces` alone.
+//!   - `push_face_from(verts, parent)`: new face that inherits the tile and corner uvs of `parent`.
+//!   - `push_face_mirrored(verts, parent)`: same, for a copy whose vertex list runs in reverse order
+//!     (mirror copies): the corner uvs are reversed with it so the picture comes out mirrored.
+//!   - `push_face_tile(verts, tile)`: new face with an explicit tile and fresh planar uvs.
+//!   - `remove_face_at(fi)` / `retain_valid_faces()`: drop faces together with their tiles and uvs.
 //!   - `replace_faces_from(list)`: rebuild the whole face list; each entry names its parent face
-//!     (an index into the OLD list) so the tile follows it.
-//!   - `sync_face_attrs()`: defensive pad/truncate/resample, called after undo/redo/load.
+//!     (an index into the OLD list) so the tile and uvs follow it.
+//!   - `remap_face_corners(f)`: remap vertex indices (weld, merge, pinch), dropping duplicate
+//!     corners together with their uv and keeping the other uvs.
+//!   - `sync_face_attrs()`: defensive pad/truncate/resample, called after undo/redo/load. Also
+//!     rebuilds planar uvs for any face whose uv count no longer matches its corner count.
 //!
 //! Position-correct inheritance: when an op splits or reshapes a face, a child's frame covers only
 //! part of the parent (or a different region), so copying the whole tile would squash the picture.
-//! Such ops capture a `ParentPaint` (tile + the parent's `FaceFrame`, from the geometry BEFORE the
-//! op touched anything) and build each child tile by mapping every child texel to its 3D point,
-//! projecting that point into the parent frame and sampling the parent tile (nearest, clamped to
-//! the parent's bounds). Projection simply drops the component along the parent normal, so
-//! coplanar children (knife halves, subdivide pieces, inset ring and inner face, extrude cap,
-//! bevel inner faces) get the exact patch of the parent, and children perpendicular to the parent
-//! (extrude sides, bevel strips) collapse onto the parent's border and stretch its border texels
-//! across. Uniform tiles never capture a frame and stay a plain tile copy.
+//! Such ops capture a `ParentPaint` (tile, corner uvs and the mapping `FaceMap` built from the
+//! geometry BEFORE the op touched anything) and build each child tile by mapping every child texel
+//! to its 3D point (child planar frame), finding that point's uv on the parent (barycentric in the
+//! parent's triangle fan, clamped to the parent's bounds) and sampling the parent tile. Nearest
+//! sampling keeps pixel-art crisp for ratios near 1:1 and for exact 2x splits; strong upscales
+//! (child covers well under half of the parent) use bilinear. Coplanar children (knife halves,
+//! subdivide pieces, inset ring and inner face, extrude cap, bevel inner faces) get the exact patch
+//! of the parent, and children perpendicular to the parent (extrude sides, bevel strips) collapse
+//! onto the parent's border and stretch its border texels across. Resampled children get fresh
+//! planar uvs. A child that is just the parent plus extra corners on its edges (knife T-junction
+//! fix-ups) keeps the tile and uvs untouched and gets uvs interpolated along the edge for the new
+//! corners. Uniform tiles never build a mapping and stay a plain tile copy.
 //!   - `parent_paint(fi)` / `paint_snapshot()`: capture one / every face before the op.
 //!   - `push_face_resampled(verts, &parent)`: like `push_face_from` but resampled.
-//!   - `retile_face(fi, &parent)`: re-derive an existing face's tile after its vertices changed.
+//!   - `retile_face(fi, &parent)`: re-derive an existing face's tile and uvs after its vertices
+//!     were replaced.
 //!   - `replace_faces_resampled(&snapshot, list)`: like `replace_faces_from` but resampled.
+//!   - `insert_edge_corner(fi, edge, vi, t)`: put an existing vertex into a face after corner
+//!     `edge`, with the uv interpolated by `t` along that edge.
 //! `push_face_from` / `replace_faces_from` stay whole-tile copies for ops where position does not
 //! matter (duplicate, mirror, append, delete).
 
@@ -117,20 +134,27 @@ impl FaceTile {
         FaceTile { res, px: Arc::new(out), uniform: self.uniform }
     }
 
-    pub(super) fn flipped_h(&self) -> FaceTile {
-        let mut out = Vec::with_capacity(self.px.len());
-        for y in 0..self.res {
-            for x in 0..self.res {
-                out.push(self.get(self.res - 1 - x, y));
-            }
-        }
-        FaceTile { res: self.res, px: Arc::new(out), uniform: self.uniform }
-    }
-
     /// Nearest sample at face-plane coordinates `u`, `v` in [0, 1] (v grows toward the face's up).
     pub(super) fn sample_uv(&self, u: f32, v: f32) -> [u8; 4] {
         let (x, y) = tile_xy(u, v, self.res);
         self.get(x, y)
+    }
+
+    /// Bilinear sample at `u`, `v` in [0, 1] (texel centres at half-integers, clamped at the edge).
+    pub(super) fn sample_bilinear(&self, u: f32, v: f32) -> [u8; 4] {
+        let r = self.res as f32;
+        let (fx, fy) = (u * r - 0.5, (1.0 - v) * r - 0.5);
+        let (x0, y0) = (fx.floor(), fy.floor());
+        let (tx, ty) = (fx - x0, fy - y0);
+        let at = |x: f32, y: f32| self.get(x.clamp(0.0, r - 1.0) as usize, y.clamp(0.0, r - 1.0) as usize);
+        let (a, b, c, d) = (at(x0, y0), at(x0 + 1.0, y0), at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0));
+        let mut out = [255u8; 4];
+        for k in 0..3 {
+            let top = a[k] as f32 + (b[k] as f32 - a[k] as f32) * tx;
+            let bot = c[k] as f32 + (d[k] as f32 - c[k] as f32) * tx;
+            out[k] = (top + (bot - top) * ty).round().clamp(0.0, 255.0) as u8;
+        }
+        out
     }
 }
 
@@ -170,29 +194,139 @@ impl FaceFrame {
     }
 }
 
-/// A face's paint as it was BEFORE an op reshaped it: the tile plus the planar frame it was mapped
-/// through. `frame` is `None` for uniform tiles (and degenerate faces), which skips resampling.
+/// Barycentric coordinates of `p` (projected onto the triangle's plane) in triangle `a, b, c`.
+fn bary3(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<[f32; 3]> {
+    let (v0, v1, v2) = (b - a, c - a, p - a);
+    let (d00, d01, d11) = (v0.dot(v0), v0.dot(v1), v1.dot(v1));
+    let den = d00 * d11 - d01 * d01;
+    if d00 * d11 <= 0.0 || den <= 1e-6 * d00 * d11 {
+        return None;
+    }
+    let (d20, d21) = (v2.dot(v0), v2.dot(v1));
+    let v = (d11 * d20 - d01 * d21) / den;
+    let w = (d00 * d21 - d01 * d20) / den;
+    Some([1.0 - v - w, v, w])
+}
+
+/// Barycentric coordinates of the 2D point `p` in the 2D triangle `a, b, c`.
+fn bary2(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> Option<[f32; 3]> {
+    let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    let scale = ((b[0] - a[0]).abs() + (b[1] - a[1]).abs()) * ((c[0] - a[0]).abs() + (c[1] - a[1]).abs());
+    if scale <= 0.0 || den.abs() <= 1e-6 * scale {
+        return None;
+    }
+    let l0 = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / den;
+    let l1 = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / den;
+    Some([l0, l1, 1.0 - l0 - l1])
+}
+
+/// A face's surface mapping: the world position and the stored uv of every corner. Both directions
+/// go through the same fan triangulation the viewport and the exporter use, so what you see, what
+/// the brush hits and what is saved all agree.
+pub(super) struct FaceMap {
+    pos: Vec<Vec3>,
+    uv: Vec<[f32; 2]>,
+}
+
+impl FaceMap {
+    /// The uv under world point `p` (projected onto the nearest fan triangle, clamped to it).
+    pub(super) fn uv_at(&self, p: Vec3) -> Option<(f32, f32)> {
+        let mut best: Option<(f32, [f32; 3], usize)> = None;
+        for i in 1..self.pos.len().saturating_sub(1) {
+            let Some(b) = bary3(p, self.pos[0], self.pos[i], self.pos[i + 1]) else { continue };
+            let m = b[0].min(b[1]).min(b[2]);
+            if best.is_none_or(|(bm, _, _)| m > bm) {
+                best = Some((m, b, i));
+            }
+        }
+        let (_, b, i) = best?;
+        let b = [b[0].max(0.0), b[1].max(0.0), b[2].max(0.0)];
+        let s = (b[0] + b[1] + b[2]).max(1e-9);
+        let (u0, u1, u2) = (self.uv[0], self.uv[i], self.uv[i + 1]);
+        Some(((b[0] * u0[0] + b[1] * u1[0] + b[2] * u2[0]) / s, (b[0] * u0[1] + b[1] * u1[1] + b[2] * u2[1]) / s))
+    }
+
+    /// The world point whose uv is (`u`, `v`); extrapolates past the uv region so tile texels
+    /// outside the polygon still get a sensible position.
+    pub(super) fn world_at(&self, u: f32, v: f32) -> Option<Vec3> {
+        let mut best: Option<(f32, [f32; 3], usize)> = None;
+        for i in 1..self.pos.len().saturating_sub(1) {
+            let Some(b) = bary2([u, v], self.uv[0], self.uv[i], self.uv[i + 1]) else { continue };
+            let m = b[0].min(b[1]).min(b[2]);
+            if best.is_none_or(|(bm, _, _)| m > bm) {
+                best = Some((m, b, i));
+            }
+        }
+        let (_, b, i) = best?;
+        Some(self.pos[0] * b[0] + self.pos[i] * b[1] + self.pos[i + 1] * b[2])
+    }
+}
+
+/// A face's paint as it was BEFORE an op reshaped it: the tile, its corner vertices and uvs, and
+/// (for non-uniform tiles) the surface mapping used to resample children.
 pub(super) struct ParentPaint {
     tile: FaceTile,
-    frame: Option<FaceFrame>,
+    corners: Vec<usize>,
+    uvs: Vec<[f32; 2]>,
+    map: Option<FaceMap>,
 }
 
 impl ParentPaint {
-    /// Tile for a child whose frame is `child`: each texel is mapped to 3D, projected into this
-    /// parent's frame and sampled. Falls back to a whole-tile copy when no frames are available.
-    fn tile_for(&self, child: Option<FaceFrame>, res: usize) -> FaceTile {
-        let (Some(pf), Some(cf)) = (&self.frame, child) else { return self.tile.clone() };
+    fn plain(tile: FaceTile) -> Self {
+        Self { tile, corners: Vec::new(), uvs: Vec::new(), map: None }
+    }
+
+    /// Tile for a child whose planar frame is `child`: each texel is mapped to 3D, looked up in
+    /// this parent's uv mapping and sampled (nearest near 1:1 or 2x, bilinear for strong upscales).
+    /// Falls back to a whole-tile copy when the parent has no mapping.
+    fn tile_for(&self, cf: &FaceFrame, res: usize) -> FaceTile {
+        let Some(map) = &self.map else { return self.tile.clone() };
         let r = res as f32;
+        let uv_of = |x: usize, y: usize| -> (f32, f32) {
+            let (u, v) = ((x as f32 + 0.5) / r, 1.0 - (y as f32 + 0.5) / r);
+            let (pu, pv) = map.uv_at(cf.world(u, v)).unwrap_or((0.5, 0.5));
+            (pu.clamp(0.0, 1.0), pv.clamp(0.0, 1.0))
+        };
+        // Parent texels crossed per child texel along each axis; well under 1 means magnification.
+        let last = res.saturating_sub(1).max(1);
+        let (o, ex, ey) = (uv_of(0, 0), uv_of(res - 1, 0), uv_of(0, res - 1));
+        let pres = self.tile.res() as f32;
+        let span = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).hypot(a.1 - b.1)) * pres / last as f32;
+        let smooth = span(o, ex).max(span(o, ey)) < BILINEAR_BELOW;
         let mut px = Vec::with_capacity(res * res);
         for y in 0..res {
             for x in 0..res {
-                let (u, v) = ((x as f32 + 0.5) / r, 1.0 - (y as f32 + 0.5) / r);
-                let (pu, pv) = pf.uv(cf.world(u, v));
-                px.push(self.tile.sample_uv(pu.clamp(0.0, 1.0), pv.clamp(0.0, 1.0)));
+                let (u, v) = uv_of(x, y);
+                px.push(if smooth { self.tile.sample_bilinear(u, v) } else { self.tile.sample_uv(u, v) });
             }
         }
         FaceTile::from_pixels(res, px)
     }
+}
+
+/// Resampling switches from nearest to bilinear when a child texel covers less than this many
+/// parent texels (a plain 2x split is 0.5 and stays crisp).
+const BILINEAR_BELOW: f32 = 0.45;
+
+/// For every corner of `child`: the index of the parent corner it is, or `None` for a corner that
+/// was inserted. Succeeds only when the child is the parent's corner loop with extra corners
+/// added (same order, possibly rotated).
+fn match_inserted(parent: &[usize], child: &[usize]) -> Option<Vec<Option<usize>>> {
+    if parent.len() < 3 || child.len() < parent.len() {
+        return None;
+    }
+    let start = child.iter().position(|&v| v == parent[0])?;
+    let n = child.len();
+    let mut out = vec![None; n];
+    let mut k = 0;
+    for j in 0..n {
+        let idx = (start + j) % n;
+        if k < parent.len() && child[idx] == parent[k] {
+            out[idx] = Some(k);
+            k += 1;
+        }
+    }
+    (k == parent.len()).then_some(out)
 }
 
 /// Atlas of every face tile with a 1 px duplicated border around each cell.
@@ -232,7 +366,7 @@ fn next_pow2(n: u32) -> u32 {
 
 impl EditMesh {
     pub(super) fn from_parts(verts: Vec<Vec3>, faces: Vec<Vec<usize>>) -> Self {
-        let mut m = Self { verts, faces, face_paint: Vec::new(), tile_res: DEFAULT_TILE_RES };
+        let mut m = Self { verts, faces, face_paint: Vec::new(), face_uv: Vec::new(), tile_res: DEFAULT_TILE_RES };
         m.sync_face_attrs();
         m
     }
@@ -242,7 +376,8 @@ impl EditMesh {
     }
 
     /// Pads with white tiles, truncates extras and resamples tiles of the wrong size so
-    /// `face_paint` is parallel to `faces` again.
+    /// `face_paint` and `face_uv` are parallel to `faces` again. Faces whose uv count does not match
+    /// their corner count get fresh planar uvs.
     pub(super) fn sync_face_attrs(&mut self) {
         let res = self.tile_res;
         self.face_paint.truncate(self.faces.len());
@@ -254,45 +389,114 @@ impl EditMesh {
         while self.face_paint.len() < self.faces.len() {
             self.face_paint.push(FaceTile::white(res));
         }
+        self.face_uv.truncate(self.faces.len());
+        for fi in 0..self.faces.len() {
+            if self.face_uv.len() <= fi {
+                let uv = self.planar_uvs(fi);
+                self.face_uv.push(uv);
+            } else if self.face_uv[fi].len() != self.faces[fi].len() {
+                self.face_uv[fi] = self.planar_uvs(fi);
+            }
+        }
     }
 
     fn ensure_synced(&mut self) {
-        if self.face_paint.len() != self.faces.len() {
+        if self.face_paint.len() != self.faces.len() || self.face_uv.len() != self.faces.len() {
             self.sync_face_attrs();
         }
     }
 
-    /// Appends a face with an explicit tile and returns its index.
-    pub(super) fn push_face_tile(&mut self, verts: Vec<usize>, tile: FaceTile) -> usize {
-        self.ensure_synced();
-        let tile = if tile.res == self.tile_res { tile } else { tile.resized(self.tile_res) };
-        self.faces.push(verts);
-        self.face_paint.push(tile);
-        self.faces.len() - 1
+    /// Planar uvs of every corner of face `fi` from the current geometry (what a freshly created
+    /// face starts with): the face's tangent frame normalised to its 2D bounding box.
+    pub(super) fn planar_uvs(&self, fi: usize) -> Vec<[f32; 2]> {
+        let Some(f) = self.faces.get(fi) else { return Vec::new() };
+        match self.face_frame(fi) {
+            Some(fr) => f
+                .iter()
+                .map(|&vi| {
+                    let (u, v) = fr.uv(self.verts[vi]);
+                    [u, v]
+                })
+                .collect(),
+            None => vec![[0.0, 0.0]; f.len()],
+        }
     }
 
-    /// Appends a face that inherits the tile of `parent` (white when `None`) and returns its index.
+    /// The stored corner uvs of face `fi` (planar ones if the stored list is missing or stale).
+    pub(super) fn corner_uvs(&self, fi: usize) -> std::borrow::Cow<'_, [[f32; 2]]> {
+        match (self.face_uv.get(fi), self.faces.get(fi)) {
+            (Some(u), Some(f)) if u.len() == f.len() => std::borrow::Cow::Borrowed(u.as_slice()),
+            _ => std::borrow::Cow::Owned(self.planar_uvs(fi)),
+        }
+    }
+
+    /// World corner positions plus stored uvs of face `fi`, for uv <-> surface lookups.
+    pub(super) fn face_map(&self, fi: usize) -> Option<FaceMap> {
+        let f = self.faces.get(fi)?;
+        if f.len() < 3 || f.iter().any(|&vi| vi >= self.verts.len()) {
+            return None;
+        }
+        Some(FaceMap { pos: f.iter().map(|&vi| self.verts[vi]).collect(), uv: self.corner_uvs(fi).into_owned() })
+    }
+
+    /// Appends a face with an explicit tile and corner uvs (fresh planar uvs when `uvs` is `None`
+    /// or has the wrong length) and returns its index.
+    fn push_face_full(&mut self, verts: Vec<usize>, tile: FaceTile, uvs: Option<Vec<[f32; 2]>>) -> usize {
+        self.ensure_synced();
+        let tile = if tile.res == self.tile_res { tile } else { tile.resized(self.tile_res) };
+        let n = verts.len();
+        self.faces.push(verts);
+        self.face_paint.push(tile);
+        let fi = self.faces.len() - 1;
+        let uv = match uvs {
+            Some(u) if u.len() == n => u,
+            _ => self.planar_uvs(fi),
+        };
+        self.face_uv.push(uv);
+        fi
+    }
+
+    /// Appends a face with an explicit tile (fresh planar uvs) and returns its index.
+    pub(super) fn push_face_tile(&mut self, verts: Vec<usize>, tile: FaceTile) -> usize {
+        self.push_face_full(verts, tile, None)
+    }
+
+    /// Appends a face with an explicit tile and corner uvs (e.g. a copy of another mesh's face).
+    pub(super) fn push_face_with_uvs(&mut self, verts: Vec<usize>, tile: FaceTile, uvs: Vec<[f32; 2]>) -> usize {
+        self.push_face_full(verts, tile, Some(uvs))
+    }
+
+    /// Appends a face that inherits the tile of `parent` (white when `None`) and, when `verts` runs
+    /// parallel to the parent's corners, its corner uvs. Returns the new index.
     pub(super) fn push_face_from(&mut self, verts: Vec<usize>, parent: Option<usize>) -> usize {
         self.ensure_synced();
         let tile = parent.and_then(|p| self.face_paint.get(p)).cloned().unwrap_or_else(|| self.white_tile());
-        self.push_face_tile(verts, tile)
+        let uvs = parent.and_then(|p| self.face_uv.get(p)).cloned();
+        self.push_face_full(verts, tile, uvs)
+    }
+
+    /// Like `push_face_from` for a copy whose corner list runs in reverse order relative to the
+    /// parent's (mirror copies): the uvs are reversed with it, so corner `k` of the copy shows the
+    /// same texel as the parent corner it mirrors and the picture comes out mirrored.
+    pub(super) fn push_face_mirrored(&mut self, verts: Vec<usize>, parent: Option<usize>) -> usize {
+        self.ensure_synced();
+        let tile = parent.and_then(|p| self.face_paint.get(p)).cloned().unwrap_or_else(|| self.white_tile());
+        let uvs = parent.and_then(|p| self.face_uv.get(p)).map(|u| u.iter().rev().copied().collect());
+        self.push_face_full(verts, tile, uvs)
     }
 
     /// Captures the paint of face `fi` for position-correct inheritance. Call before the op moves
     /// any vertex of that face.
     pub(super) fn parent_paint(&self, fi: usize) -> Option<ParentPaint> {
         let tile = self.face_paint.get(fi)?.clone();
-        let frame = if tile.uniform().is_some() { None } else { self.face_frame(fi) };
-        Some(ParentPaint { tile, frame })
+        let map = if tile.uniform().is_some() { None } else { self.face_map(fi) };
+        Some(ParentPaint { tile, corners: self.faces[fi].clone(), uvs: self.corner_uvs(fi).into_owned(), map })
     }
 
     /// `parent_paint` for every face (cheap when the tiles are uniform).
     pub(super) fn paint_snapshot(&self) -> Vec<ParentPaint> {
         (0..self.faces.len())
-            .map(|fi| {
-                self.parent_paint(fi)
-                    .unwrap_or_else(|| ParentPaint { tile: FaceTile::white(self.tile_res), frame: None })
-            })
+            .map(|fi| self.parent_paint(fi).unwrap_or_else(|| ParentPaint::plain(FaceTile::white(self.tile_res))))
             .collect()
     }
 
@@ -303,26 +507,54 @@ impl EditMesh {
         fi
     }
 
-    /// Re-derives the tile of face `fi` from `parent` using the face's current geometry.
+    /// Re-derives the tile of face `fi` from `parent` using the face's current geometry and gives
+    /// it fresh planar uvs.
     pub(super) fn retile_face(&mut self, fi: usize, parent: &ParentPaint) {
         self.ensure_synced();
-        if parent.frame.is_none() || fi >= self.faces.len() {
+        if fi >= self.faces.len() {
             return;
         }
-        let tile = parent.tile_for(self.face_frame(fi), self.tile_res);
-        self.face_paint[fi] = tile;
+        self.face_uv[fi] = self.planar_uvs(fi);
+        if parent.map.is_none() {
+            return;
+        }
+        if let Some(cf) = self.face_frame(fi) {
+            self.face_paint[fi] = parent.tile_for(&cf, self.tile_res);
+        }
     }
 
-    /// Removes a face and its tile.
+    /// Inserts vertex `vi` into face `fi` right after corner `edge` (between `edge` and the next
+    /// corner); its uv is interpolated by `t` along that edge, so the picture does not move.
+    #[allow(dead_code)]
+    pub(super) fn insert_edge_corner(&mut self, fi: usize, edge: usize, vi: usize, t: f32) {
+        self.ensure_synced();
+        let Some(f) = self.faces.get(fi) else { return };
+        let n = f.len();
+        if edge >= n {
+            return;
+        }
+        let uvs = self.corner_uvs(fi).into_owned();
+        let (a, b) = (uvs[edge], uvs[(edge + 1) % n]);
+        let uv = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        self.faces[fi].insert(edge + 1, vi);
+        let mut uvs = uvs;
+        uvs.insert(edge + 1, uv);
+        self.face_uv[fi] = uvs;
+    }
+
+    /// Removes a face and its tile and uvs.
     pub(super) fn remove_face_at(&mut self, fi: usize) -> Vec<usize> {
         self.ensure_synced();
         if fi < self.face_paint.len() {
             self.face_paint.remove(fi);
         }
+        if fi < self.face_uv.len() {
+            self.face_uv.remove(fi);
+        }
         self.faces.remove(fi)
     }
 
-    /// Drops faces with fewer than three vertices (and their tiles).
+    /// Drops faces with fewer than three vertices (and their tiles and uvs).
     pub(super) fn retain_valid_faces(&mut self) {
         self.ensure_synced();
         let keep: Vec<bool> = self.faces.iter().map(|f| f.len() >= 3).collect();
@@ -330,25 +562,66 @@ impl EditMesh {
         self.faces.retain(|_| *it.next().unwrap_or(&true));
         let mut it = keep.iter();
         self.face_paint.retain(|_| *it.next().unwrap_or(&true));
+        let mut it = keep.iter();
+        self.face_uv.retain(|_| *it.next().unwrap_or(&true));
+    }
+
+    /// Maps every face corner through `remap` (weld, merge, pinch) and drops corners that now repeat
+    /// their predecessor (or the first corner), together with their uvs. Faces left with fewer than
+    /// three corners are not removed here: call `retain_valid_faces` afterwards.
+    pub(super) fn remap_face_corners(&mut self, remap: impl Fn(usize) -> usize) {
+        self.ensure_synced();
+        for fi in 0..self.faces.len() {
+            let uvs = std::mem::take(&mut self.face_uv[fi]);
+            let valid = uvs.len() == self.faces[fi].len();
+            let mut verts: Vec<usize> = Vec::with_capacity(uvs.len());
+            let mut keep_uv: Vec<[f32; 2]> = Vec::with_capacity(uvs.len());
+            for (k, &vi) in self.faces[fi].iter().enumerate() {
+                let r = remap(vi);
+                if verts.last() != Some(&r) {
+                    verts.push(r);
+                    if valid {
+                        keep_uv.push(uvs[k]);
+                    }
+                }
+            }
+            if verts.len() > 1 && verts.first() == verts.last() {
+                verts.pop();
+                keep_uv.pop();
+            }
+            self.faces[fi] = verts;
+            self.face_uv[fi] = if valid { keep_uv } else { Vec::new() };
+        }
+        for fi in 0..self.faces.len() {
+            if self.face_uv[fi].len() != self.faces[fi].len() {
+                self.face_uv[fi] = self.planar_uvs(fi);
+            }
+        }
     }
 
     /// Rebuilds the face list. Each entry is `(vertices, parent)` where `parent` indexes the face
-    /// list as it was before this call; the new face takes that face's tile (white for `None`).
+    /// list as it was before this call; the new face takes that face's tile (white for `None`) and,
+    /// when its corner count matches, its corner uvs.
     pub(super) fn replace_faces_from(&mut self, new_faces: Vec<(Vec<usize>, Option<usize>)>) {
         let old = std::mem::take(&mut self.face_paint);
+        let old_uv = std::mem::take(&mut self.face_uv);
         let mut faces = Vec::with_capacity(new_faces.len());
         let mut paint = Vec::with_capacity(new_faces.len());
+        let mut uvs = Vec::with_capacity(new_faces.len());
         for (f, parent) in new_faces {
             paint.push(parent.and_then(|p| old.get(p)).cloned().unwrap_or_else(|| FaceTile::white(self.tile_res)));
+            uvs.push(parent.and_then(|p| old_uv.get(p)).filter(|u| u.len() == f.len()).cloned().unwrap_or_default());
             faces.push(f);
         }
         self.faces = faces;
         self.face_paint = paint;
+        self.face_uv = uvs;
         self.sync_face_attrs();
     }
 
     /// `replace_faces_from` with position-correct tiles: `snapshot` is `paint_snapshot()` taken
-    /// before the op, and each new face is resampled from its parent using the current geometry.
+    /// before the op, and each new face is resampled from its parent using the current geometry
+    /// (or, when it is just the parent plus inserted edge corners, keeps tile and uvs as they are).
     pub(super) fn replace_faces_resampled(&mut self, snapshot: &[ParentPaint], new_faces: Vec<(Vec<usize>, Option<usize>)>) {
         let res = self.tile_res;
         let mut faces = Vec::with_capacity(new_faces.len());
@@ -359,26 +632,72 @@ impl EditMesh {
         }
         self.faces = faces;
         self.face_paint = Vec::new();
+        self.face_uv = Vec::new();
         let mut paint = Vec::with_capacity(self.faces.len());
+        let mut uvs = Vec::with_capacity(self.faces.len());
         for (fi, parent) in parents.into_iter().enumerate() {
-            paint.push(match parent.and_then(|p| snapshot.get(p)) {
-                Some(pp) if pp.frame.is_some() => pp.tile_for(self.face_frame(fi), res),
+            let pp = parent.and_then(|p| snapshot.get(p));
+            if let Some(pp) = pp {
+                if let Some(matched) = match_inserted(&pp.corners, &self.faces[fi]) {
+                    if pp.uvs.len() == pp.corners.len() {
+                        paint.push(pp.tile.clone());
+                        uvs.push(self.inserted_corner_uvs(&self.faces[fi], &matched, pp));
+                        continue;
+                    }
+                }
+            }
+            uvs.push(self.planar_uvs(fi));
+            paint.push(match pp {
+                Some(pp) if pp.map.is_some() => match self.face_frame(fi) {
+                    Some(cf) => pp.tile_for(&cf, res),
+                    None => pp.tile.clone(),
+                },
                 Some(pp) => pp.tile.clone(),
                 None => FaceTile::white(res),
             });
         }
         self.face_paint = paint;
+        self.face_uv = uvs;
         self.sync_face_attrs();
     }
 
-    /// Reverses a face's winding; the tile is mirrored so the picture keeps its look (flipping the
-    /// normal mirrors the planar u axis).
+    /// Corner uvs for `child` (the parent's corner loop plus inserted corners): parent corners keep
+    /// their uv, inserted ones are interpolated along the edge they sit on.
+    fn inserted_corner_uvs(&self, child: &[usize], matched: &[Option<usize>], parent: &ParentPaint) -> Vec<[f32; 2]> {
+        let n = child.len();
+        let pos = |i: usize| self.verts.get(child[i]).copied();
+        (0..n)
+            .map(|i| {
+                if let Some(k) = matched[i] {
+                    return parent.uvs[k];
+                }
+                let mut a = i;
+                while matched[a].is_none() {
+                    a = (a + n - 1) % n;
+                }
+                let mut b = i;
+                while matched[b].is_none() {
+                    b = (b + 1) % n;
+                }
+                let (ua, ub) = (parent.uvs[matched[a].unwrap_or(0)], parent.uvs[matched[b].unwrap_or(0)]);
+                let t = match (pos(a), pos(b), pos(i)) {
+                    (Some(pa), Some(pb), Some(p)) if pa.distance_squared(pb) > 1e-12 => {
+                        ((p - pa).dot(pb - pa) / pa.distance_squared(pb)).clamp(0.0, 1.0)
+                    }
+                    _ => 0.5,
+                };
+                [ua[0] + (ub[0] - ua[0]) * t, ua[1] + (ub[1] - ua[1]) * t]
+            })
+            .collect()
+    }
+
+    /// Reverses a face's winding. The corner uvs reverse with the corners, so every corner keeps
+    /// its texel and the picture does not change.
     pub(super) fn flip_face_winding(&mut self, fi: usize) {
         self.ensure_synced();
+        let uvs = self.corner_uvs(fi).into_owned();
         self.faces[fi].reverse();
-        if let Some(t) = self.face_paint.get_mut(fi) {
-            *t = t.flipped_h();
-        }
+        self.face_uv[fi] = uvs.into_iter().rev().collect();
     }
 
     pub(super) fn set_tile_res(&mut self, res: usize) {
@@ -431,24 +750,29 @@ impl EditMesh {
         self.ensure_synced();
         let mut touched = 0;
         for fi in 0..self.faces.len() {
-            let Some(frame) = self.face_frame(fi) else { continue };
+            let f = &self.faces[fi];
+            if f.len() < 3 || f.iter().any(|&vi| vi >= self.verts.len()) {
+                continue;
+            }
             let fnorm = self.face_normal(fi);
-            if fnorm.dot(normal) < -0.2 || (p - frame.center).dot(fnorm).abs() > radius {
+            if fnorm.dot(normal) < -0.2 || (p - self.face_center(fi)).dot(fnorm).abs() > radius {
                 continue;
             }
-            // Quick reject: the brush must reach the face's bounding box in its plane.
-            let (u, v) = frame.uv(p);
-            let (ru, rv) = (radius / frame.wa, radius / frame.wb);
-            if u < -ru || u > 1.0 + ru || v < -rv || v > 1.0 + rv {
+            // Quick reject: the brush must reach the face's 3D bounding box.
+            let lo = f.iter().fold(Vec3::splat(f32::MAX), |m, &vi| m.min(self.verts[vi]));
+            let hi = f.iter().fold(Vec3::splat(f32::MIN), |m, &vi| m.max(self.verts[vi]));
+            if p.cmplt(lo - Vec3::splat(radius)).any() || p.cmpgt(hi + Vec3::splat(radius)).any() {
                 continue;
             }
+            let Some(map) = self.face_map(fi) else { continue };
             let mut hit = false;
             self.face_paint[fi].edit(|px, res| {
                 for y in 0..res {
                     for x in 0..res {
                         let tu = (x as f32 + 0.5) / res as f32;
                         let tv = 1.0 - (y as f32 + 0.5) / res as f32;
-                        let d = frame.world(tu, tv).distance(p);
+                        let Some(w) = map.world_at(tu, tv) else { continue };
+                        let d = w.distance(p);
                         if d > radius {
                             continue;
                         }
@@ -560,11 +884,12 @@ impl EditMesh {
         Ok(mesh)
     }
 
-    /// Resamples each face's UV rectangle of `img` into its tile.
+    /// Resamples each face's UV rectangle of `img` into its tile and restores the corner uvs
+    /// (relative to that rectangle) so the picture lands on the surface as it was saved.
     pub(super) fn bake_from_atlas(&mut self, img: &RgbaImage, face_vts: &[Vec<Option<[f32; 2]>>]) {
         let (iw, ih) = (img.width() as f32, img.height() as f32);
-        // (face, x0, y0, w, h) in image pixels, y down.
-        let mut rects: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+        // (face, x0, y0, w, h, u0, v0, du, dv): image pixels (y down) plus the vt box (v up).
+        let mut rects: Vec<(usize, f32, f32, f32, f32, f32, f32, f32, f32)> = Vec::new();
         for (fi, corners) in face_vts.iter().enumerate().take(self.faces.len()) {
             if corners.is_empty() || corners.iter().any(|c| c.is_none()) {
                 continue;
@@ -578,7 +903,7 @@ impl EditMesh {
             }
             let (w, h) = ((u1 - u0) * iw, (v1 - v0) * ih);
             if w >= 1.0 && h >= 1.0 {
-                rects.push((fi, u0 * iw, (1.0 - v1) * ih, w, h));
+                rects.push((fi, u0 * iw, (1.0 - v1) * ih, w, h, u0, v0, u1 - u0, v1 - v0));
             }
         }
         if rects.is_empty() {
@@ -592,7 +917,7 @@ impl EditMesh {
             .min_by(|a, b| (**a as f32 - median).abs().total_cmp(&(**b as f32 - median).abs()))
             .unwrap_or(&DEFAULT_TILE_RES);
         self.set_tile_res(res);
-        for (fi, x0, y0, w, h) in rects {
+        for (fi, x0, y0, w, h, u0, v0, du, dv) in rects {
             self.face_paint[fi].edit(|px, res| {
                 for y in 0..res {
                     for x in 0..res {
@@ -603,6 +928,10 @@ impl EditMesh {
                     }
                 }
             });
+            let uvs: Vec<[f32; 2]> = face_vts[fi].iter().flatten().map(|c| [(c[0] - u0) / du, (c[1] - v0) / dv]).collect();
+            if uvs.len() == self.faces[fi].len() {
+                self.face_uv[fi] = uvs;
+            }
         }
     }
 
@@ -813,8 +1142,8 @@ impl Modeler {
             self.status = "pick: no face under the cursor".into();
             return;
         };
-        let (Some(frame), Some(tile)) = (self.mesh.face_frame(fi), self.mesh.face_paint.get(fi)) else { return };
-        let (u, v) = frame.uv(p);
+        let (Some(map), Some(tile)) = (self.mesh.face_map(fi), self.mesh.face_paint.get(fi)) else { return };
+        let Some((u, v)) = map.uv_at(p) else { return };
         let c = to_c32(tile.sample_uv(u, v));
         self.paint.use_color(c);
         self.status = format!("picked color #{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
@@ -1210,15 +1539,11 @@ impl Modeler {
             }
             return true;
         }
-        let Some(frame) = self.mesh.face_frame(fi) else { return false };
         let r = tile.res() as f32;
-        let uvs: Vec<(f32, f32)> = self.mesh.faces[fi]
-            .iter()
-            .map(|&vi| {
-                let (u, v) = frame.uv(self.mesh.verts[vi]);
-                (u * r, (1.0 - v) * r)
-            })
-            .collect();
+        let uvs: Vec<(f32, f32)> = self.mesh.corner_uvs(fi).iter().map(|uv| (uv[0] * r, (1.0 - uv[1]) * r)).collect();
+        if uvs.len() != pts.len() {
+            return false;
+        }
         for i in 1..(pts.len() - 1) {
             buf.fill_triangle_tex(pts[0], pts[i], pts[i + 1], uvs[0], uvs[i], uvs[i + 1], tile, shade, tint);
         }
@@ -1236,6 +1561,13 @@ impl Modeler {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Paint files from an earlier painted save of `name` that still sit next to its OBJ. An
+    /// unpainted save writes an OBJ without `mtllib`, so the engine and the loader never read
+    /// them; they are only reported, never deleted.
+    pub(super) fn stale_paint_files(dir: &Path, name: &str) -> Vec<String> {
+        ["png", "mtl"].iter().map(|e| format!("{name}.{e}")).filter(|f| dir.join(f).exists()).collect()
     }
 
     /// `--action "modeler paint resave test"`: recolors the front face of the demo model.
@@ -1283,6 +1615,20 @@ impl Modeler {
     }
 }
 
+impl Modeler {
+    /// `--action "modeler paint rotate test"`: the painted demo cube turned 90 degrees and with its
+    /// top face dragged sideways and up, so the picture has to follow and stretch with the surface.
+    pub(super) fn debug_paint_rotate_scene(&mut self) {
+        self.debug_paint_scene();
+        self.mesh.rotate_y_90();
+        self.mesh.move_face(4, vec3(0.3, 0.35, 0.25));
+        self.mesh.scale_face(5, 0.6);
+        self.mode = EditMode::Face;
+        self.name = "paint_rotate".into();
+        self.status = "paint rotate test: rotated 90, top face moved, bottom face scaled".into();
+    }
+}
+
 #[cfg(test)]
 mod paint_tests {
     use super::*;
@@ -1293,6 +1639,10 @@ mod paint_tests {
     fn assert_synced(m: &EditMesh) {
         assert_eq!(m.face_paint.len(), m.faces.len(), "face_paint out of sync with faces");
         assert!(m.face_paint.iter().all(|t| t.res() == m.tile_res));
+        assert_eq!(m.face_uv.len(), m.faces.len(), "face_uv out of sync with faces");
+        for (f, uv) in m.faces.iter().zip(&m.face_uv) {
+            assert_eq!(uv.len(), f.len(), "corner uv count differs from corner count");
+        }
     }
 
     fn painted_cube() -> EditMesh {
@@ -1520,7 +1870,10 @@ mod paint_tests {
     }
 
     #[test]
-    fn flipping_a_face_mirrors_its_tile() {
+    fn flipping_a_face_keeps_the_picture() {
+        // Intentional change: flipping used to mirror the tile because the planar frame was
+        // re-derived from the new normal. With stored corner uvs the uvs reverse with the corners
+        // and the tile stays, so every corner keeps its texel.
         let mut m = EditMesh::plane();
         m.face_paint[0].edit(|px, res| {
             for y in 0..res {
@@ -1529,9 +1882,16 @@ mod paint_tests {
                 }
             }
         });
+        let before = corner_colors(&m, 0);
+        let tile_before = m.face_paint[0].get(0, 0);
         m.flip_face_winding(0);
-        assert_eq!(m.face_paint[0].get(0, 0), BLUE);
-        assert_eq!(m.face_paint[0].get(m.tile_res - 1, 0), RED);
+        assert_synced(&m);
+        assert_eq!(m.face_paint[0].get(0, 0), tile_before);
+        let after = corner_colors(&m, 0);
+        let mut want = before.clone();
+        want.reverse();
+        assert_eq!(after, want, "corners must keep their colors when the winding reverses");
+        assert_eq!(before.iter().filter(|&&c| c == RED).count(), 2);
     }
 
     #[test]
@@ -1671,5 +2031,382 @@ mod paint_tests {
         let py = ((w.uv[1] * tex.height() as f32).floor() as u32).min(tex.height() - 1);
         let inside = tex.get_pixel(px.saturating_sub(1), py.saturating_sub(1)).0;
         assert_eq!(inside, WHITE);
+    }
+
+    // ---- stored corner uv mapping -------------------------------------------------------------
+
+    const GREEN: [u8; 4] = [0, 228, 54, 255];
+    const YELLOW: [u8; 4] = [255, 236, 39, 255];
+
+    /// Colour shown just inside each corner of face `fi` (a tenth of the way to the centre).
+    fn corner_colors(m: &EditMesh, fi: usize) -> Vec<[u8; 4]> {
+        let map = m.face_map(fi).unwrap();
+        let c = m.face_center(fi);
+        m.faces[fi]
+            .iter()
+            .map(|&vi| {
+                let p = m.verts[vi] + (c - m.verts[vi]) * 0.1;
+                let (u, v) = map.uv_at(p).unwrap();
+                m.face_paint[fi].sample_uv(u, v)
+            })
+            .collect()
+    }
+
+    fn all_corner_colors(m: &EditMesh) -> Vec<Vec<[u8; 4]>> {
+        (0..m.faces.len()).map(|fi| corner_colors(m, fi)).collect()
+    }
+
+    fn pixels(t: &FaceTile) -> Vec<[u8; 4]> {
+        (0..t.res() * t.res()).map(|i| t.get(i % t.res(), i / t.res())).collect()
+    }
+
+    /// Every face of a cube carries the four-quadrant picture (corner colours all differ).
+    fn quadrant_cube() -> EditMesh {
+        let mut m = EditMesh::cube();
+        for fi in 0..m.faces.len() {
+            let cols = [RED, BLUE, GREEN, YELLOW];
+            m.face_paint[fi].edit(|px, res| {
+                for y in 0..res {
+                    for x in 0..res {
+                        px[y * res + x] = cols[(y >= res / 2) as usize * 2 + (x >= res / 2) as usize];
+                    }
+                }
+            });
+        }
+        m
+    }
+
+    #[test]
+    fn new_faces_start_with_planar_uvs() {
+        let m = EditMesh::cube();
+        assert_synced(&m);
+        // Front face (+Z): bottom-left corner (-0.5, 0, 0.5) is uv (0, 0), top-right is (1, 1).
+        let uv = &m.face_uv[0];
+        assert!(uv.iter().any(|c| c[0].abs() < 1e-4 && c[1].abs() < 1e-4));
+        assert!(uv.iter().any(|c| (c[0] - 1.0).abs() < 1e-4 && (c[1] - 1.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn translating_a_face_leaves_uvs_and_tile_unchanged() {
+        let mut m = quadrant_cube();
+        let (uv, tile, colors) = (m.face_uv.clone(), pixels(&m.face_paint[0]), all_corner_colors(&m));
+        m.move_face(0, vec3(0.3, 0.2, 0.1));
+        assert_eq!(m.face_uv, uv);
+        assert_eq!(pixels(&m.face_paint[0]), tile);
+        assert_eq!(all_corner_colors(&m), colors);
+        // Whole-object translations are no-ops for the paint as well.
+        m.ground();
+        m.center_xz();
+        assert_eq!(m.face_uv, uv);
+        assert_eq!(all_corner_colors(&m), colors);
+    }
+
+    #[test]
+    fn rotating_the_mesh_rotates_the_picture() {
+        let mut m = quadrant_cube();
+        let colors = all_corner_colors(&m);
+        let uv = m.face_uv.clone();
+        m.rotate_y_90();
+        assert_eq!(m.face_uv, uv);
+        assert_eq!(all_corner_colors(&m), colors, "rotate Y 90 moved the picture relative to the surface");
+        // An arbitrary rotation behaves the same way.
+        let q = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.4, 1.1, -0.7);
+        for v in &mut m.verts {
+            *v = q * *v;
+        }
+        assert_eq!(all_corner_colors(&m), colors);
+        // The front face's picture now shows on the rotated surface: the texel at a world point
+        // follows the point, not the old axes.
+        let map = m.face_map(0).unwrap();
+        let p = map.world_at(0.2, 0.8).unwrap();
+        let (u, v) = map.uv_at(p).unwrap();
+        assert!((u - 0.2).abs() < 1e-3 && (v - 0.8).abs() < 1e-3);
+    }
+
+    #[test]
+    fn deforming_stretches_the_picture_like_uvs() {
+        let mut m = quadrant_cube();
+        let colors = all_corner_colors(&m);
+        for v in &mut m.verts {
+            v.x *= 2.5;
+            v.y *= 0.4;
+        }
+        assert_eq!(all_corner_colors(&m), colors);
+        // Moving one corner drags the picture with it: the red corner stays red.
+        let top_left = m.faces[0][3];
+        m.verts[top_left] += vec3(-0.4, 0.3, 0.0);
+        assert_eq!(all_corner_colors(&m), colors);
+        let centre = m.face_center(0);
+        let map = m.face_map(0).unwrap();
+        let (u, v) = map.uv_at(centre).unwrap();
+        assert!(u > 0.2 && u < 0.8 && v > 0.2 && v < 0.8);
+    }
+
+    #[test]
+    fn vertex_edits_and_sculpt_like_moves_do_not_swim() {
+        let mut m = quadrant_cube();
+        let colors = all_corner_colors(&m);
+        m.scale_uniform(1.7);
+        m.scale_face(2, 0.5);
+        let n = m.verts.len();
+        for i in 0..n {
+            m.verts[i] += vec3(0.05 * (i as f32).sin(), 0.04 * (i as f32).cos(), 0.0);
+        }
+        m.smooth_verts(&[0, 1, 2], 0.5);
+        assert_eq!(all_corner_colors(&m), colors);
+        // Painting after a rotation lands on the surface point that was hit.
+        let mut m = EditMesh::cube();
+        m.rotate_y_90();
+        m.scale_uniform(2.0);
+        let p = m.face_center(0);
+        let n0 = m.face_normal(0);
+        m.paint_sphere(p, n0, 0.2, RED, 1.0, false);
+        let map = m.face_map(0).unwrap();
+        let (u, v) = map.uv_at(p).unwrap();
+        assert_eq!(m.face_paint[0].sample_uv(u, v), RED);
+        let (cu, cv) = map.uv_at(m.verts[m.faces[0][0]] + (p - m.verts[m.faces[0][0]]) * 0.02).unwrap();
+        assert_eq!(m.face_paint[0].sample_uv(cu, cv), WHITE, "far corner must stay unpainted");
+    }
+
+    #[test]
+    fn mirror_copy_is_visually_mirrored() {
+        let mut m = quadrant_cube();
+        m.mirror_x_copy();
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), 12);
+        for fi in 0..6 {
+            let (a, b) = (m.face_map(fi).unwrap(), m.face_map(fi + 6).unwrap());
+            for (u, v) in [(0.2, 0.2), (0.8, 0.3), (0.3, 0.8), (0.7, 0.9)] {
+                let p = a.world_at(u, v).unwrap();
+                let q = vec3(-p.x, p.y, p.z);
+                let (mu, mv) = b.uv_at(q).unwrap();
+                assert!((mu - u).abs() < 1e-3 && (mv - v).abs() < 1e-3, "face {fi}: mirrored point has uv {mu},{mv}");
+                assert_eq!(m.face_paint[fi + 6].sample_uv(mu, mv), m.face_paint[fi].sample_uv(u, v));
+            }
+        }
+        // On the front face the mirror image shows red (top-left of the original) at +x.
+        let at = |fi: usize, x: f32| {
+            let (u, v) = m.face_map(fi).unwrap().uv_at(vec3(x, 0.9, 0.5)).unwrap();
+            m.face_paint[fi].sample_uv(u, v)
+        };
+        assert_eq!(at(0, -0.4), RED);
+        assert_eq!(at(6, 0.4), RED);
+        assert_eq!(at(0, 0.4), BLUE);
+        assert_eq!(at(6, -0.4), BLUE);
+    }
+
+    #[test]
+    fn auto_mirror_is_visually_mirrored() {
+        let mut m = EditMesh::box_at(vec3(0.5, 0.5, 0.0), Vec3::splat(1.0));
+        let cols = [RED, BLUE, GREEN, YELLOW];
+        m.face_paint[0].edit(|px, res| {
+            for y in 0..res {
+                for x in 0..res {
+                    px[y * res + x] = cols[(y >= res / 2) as usize * 2 + (x >= res / 2) as usize];
+                }
+            }
+        });
+        m.auto_mirror_x();
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), 12);
+        let at = |fi: usize, x: f32| {
+            let (u, v) = m.face_map(fi).unwrap().uv_at(vec3(x, 0.9, 0.5)).unwrap();
+            m.face_paint[fi].sample_uv(u, v)
+        };
+        // Original front face spans x in [0, 1]: left quadrant red; mirrored spans [-1, 0].
+        assert_eq!(at(0, 0.1), RED);
+        assert_eq!(at(6, -0.1), RED);
+        assert_eq!(at(0, 0.9), BLUE);
+        assert_eq!(at(6, -0.9), BLUE);
+    }
+
+    #[test]
+    fn weld_and_merge_drop_corner_uvs_with_their_corners() {
+        // A quad whose last corner sits on top of the third one welds down to a triangle.
+        let mut m = EditMesh::from_parts(
+            vec![vec3(0.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(1.0, 0.0, 1.0), vec3(1.0, 0.0001, 1.0)],
+            vec![vec![0, 1, 2, 3]],
+        );
+        m.fill_faces(&[0], RED);
+        let uvs = m.face_uv[0].clone();
+        assert_eq!(m.weld_vertices(0.01), 1);
+        assert_synced(&m);
+        assert_eq!(m.faces[0].len(), 3);
+        assert_eq!(m.face_uv[0], uvs[..3].to_vec());
+        // A face that collapses takes its tile and uvs with it.
+        let mut m = EditMesh::from_parts(
+            vec![vec3(0.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.001, 0.0, 0.0), vec3(0.0, 0.001, 0.0)],
+            vec![vec![0, 1, 2], vec![0, 3, 4]],
+        );
+        m.fill_faces(&[1], BLUE);
+        assert_eq!(m.merge_by_distance(0.01), 2);
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), 1);
+        assert_eq!(m.face_uv.len(), 1);
+        // Welding a cube with a sphere appended keeps every face consistent.
+        let mut m = quadrant_cube();
+        m.append_mesh(EditMesh::sphere(8, 5), vec3(2.0, 0.0, 0.0));
+        let n = m.faces.len();
+        m.weld_vertices(0.001);
+        assert_synced(&m);
+        assert_eq!(m.faces.len(), n);
+        m.merge_by_distance(0.001);
+        assert_synced(&m);
+    }
+
+    #[test]
+    fn append_keeps_the_corner_uvs_of_the_other_mesh() {
+        let mut other = quadrant_cube();
+        other.verts[6] += vec3(0.2, 0.3, 0.0);
+        let colors = all_corner_colors(&other);
+        let uv = other.face_uv.clone();
+        let mut m = EditMesh::cube();
+        let base = m.append_mesh(other, vec3(3.0, 0.0, 0.0));
+        assert_synced(&m);
+        for fi in 0..6 {
+            assert_eq!(m.face_uv[base + fi], uv[fi]);
+            assert_eq!(corner_colors(&m, base + fi), colors[fi]);
+        }
+    }
+
+    #[test]
+    fn saved_corner_uvs_round_trip_through_the_atlas() {
+        for res in TILE_SIZES {
+            let mut m = quadrant_cube();
+            m.set_tile_res(res);
+            // Deform and rotate first: the stored uvs must carry the picture through the file.
+            m.verts[6] += vec3(0.3, 0.2, -0.1);
+            m.rotate_y_90();
+            m.fill_faces(&[4], RED);
+            m.paint_sphere(m.face_center(2), m.face_normal(2), 0.15, [10, 20, 30, 255], 1.0, false);
+            let want = all_corner_colors(&m);
+            let ex = m.export("uvrt");
+            let png = ex.png.unwrap();
+            let (mut back, extras) = EditMesh::from_obj_full(&ex.obj).unwrap();
+            back.bake_from_atlas(&png, &extras.face_vts);
+            assert_synced(&back);
+            assert_eq!(back.tile_res, res);
+            assert_eq!(all_corner_colors(&back), want, "res {res}: colors at the corners changed");
+            for fi in 0..m.faces.len() {
+                for (a, b) in m.face_uv[fi].iter().zip(&back.face_uv[fi]) {
+                    assert!((a[0] - b[0]).abs() < 2e-3 && (a[1] - b[1]).abs() < 2e-3, "res {res} face {fi}: uv {a:?} vs {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn engine_uvs_follow_a_deformed_face() {
+        let dir = std::path::PathBuf::from("/tmp/opencode/gs/paint_test_assets");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut modeler = Modeler::default();
+        modeler.mesh = quadrant_cube();
+        modeler.mesh.rotate_y_90();
+        modeler.write_model_files(&dir, "deform").unwrap();
+        let (data, tex) = crate::mesh::load_obj(&dir.join("deform.obj")).unwrap();
+        let tex = tex.unwrap();
+        // Front face (+Z) turned into +X: its top-left corner (-0.5, 1.0, 0.5) is now (0.5, 1.0, 0.5)
+        // and must still sample the red quadrant just inside the cell.
+        let v = data.vertices.iter().find(|v| v.pos == [0.5, 1.0, 0.5] && v.normal[0] > 0.9).unwrap();
+        let px = ((v.uv[0] * tex.width() as f32).floor() as u32).min(tex.width() - 1);
+        let py = ((v.uv[1] * tex.height() as f32).floor() as u32).min(tex.height() - 1);
+        assert_eq!(tex.get_pixel((px + 1).min(tex.width() - 1), (py + 1).min(tex.height() - 1)).0, RED);
+    }
+
+    #[test]
+    fn edge_vertex_insertion_interpolates_the_uv() {
+        let mut m = EditMesh::cube();
+        m.face_paint[0].edit(|px, res| {
+            for y in 0..res {
+                for x in 0..res {
+                    px[y * res + x] = if x < res / 2 { RED } else { BLUE };
+                }
+            }
+        });
+        let colors = corner_colors(&m, 0);
+        let (a, b) = (m.faces[0][1], m.faces[0][2]);
+        let p = m.verts[a].lerp(m.verts[b], 0.25);
+        m.verts.push(p);
+        let vi = m.verts.len() - 1;
+        let (ua, ub) = (m.face_uv[0][1], m.face_uv[0][2]);
+        m.insert_edge_corner(0, 1, vi, 0.25);
+        assert_synced(&m);
+        assert_eq!(m.faces[0].len(), 5);
+        assert_eq!(m.faces[0][2], vi);
+        let uv = m.face_uv[0][2];
+        assert!((uv[0] - (ua[0] + (ub[0] - ua[0]) * 0.25)).abs() < 1e-5);
+        assert!((uv[1] - (ua[1] + (ub[1] - ua[1]) * 0.25)).abs() < 1e-5);
+        // The picture did not move: the old corners still show their colors.
+        let after = corner_colors(&m, 0);
+        assert_eq!([after[0], after[1], after[3], after[4]], [colors[0], colors[1], colors[2], colors[3]]);
+    }
+
+    #[test]
+    fn knife_style_replace_keeps_tile_and_interpolates_inserted_uvs() {
+        let mut m = EditMesh::cube();
+        let cols = paint_front_quadrants(&mut m);
+        let snapshot = m.paint_snapshot();
+        let tile = pixels(&m.face_paint[0]);
+        let (a, b) = (m.faces[0][0], m.faces[0][1]);
+        let mid = m.verts[a].lerp(m.verts[b], 0.5);
+        m.verts.push(mid);
+        let vi = m.verts.len() - 1;
+        let (ua, ub) = (m.face_uv[0][0], m.face_uv[0][1]);
+        let mut list: Vec<(Vec<usize>, Option<usize>)> = (0..6).map(|fi| (m.faces[fi].clone(), Some(fi))).collect();
+        list[0].0 = vec![a, vi, b, m.faces[0][2], m.faces[0][3]];
+        m.replace_faces_resampled(&snapshot, list);
+        assert_synced(&m);
+        assert_eq!(pixels(&m.face_paint[0]), tile, "an edge-vertex-only change must not resample the tile");
+        let uv = m.face_uv[0][1];
+        assert!((uv[0] - (ua[0] + ub[0]) * 0.5).abs() < 1e-5 && (uv[1] - (ua[1] + ub[1]) * 0.5).abs() < 1e-5);
+        assert_eq!(corner_colors(&m, 0)[0], cols[2]);
+    }
+
+    #[test]
+    fn strong_upscales_are_smooth_and_near_1_to_1_stays_crisp() {
+        let stripes = |m: &mut EditMesh| {
+            m.face_paint[0].edit(|px, res| {
+                for y in 0..res {
+                    for x in 0..res {
+                        px[y * res + x] = if x < res / 2 { RED } else { BLUE };
+                    }
+                }
+            });
+        };
+        let blended = |t: &FaceTile| pixels(t).iter().filter(|&&c| c != RED && c != BLUE).count();
+        // A small inner face (about a fifth of the parent) shows the red/blue edge magnified: bilinear.
+        let mut m = EditMesh::cube();
+        stripes(&mut m);
+        m.inset_face(0, 0.2).unwrap();
+        assert!(blended(&m.face_paint[0]) > 0, "strong upscale should be smoothed");
+        // 2x split (subdivide) and 1:1 stay pixel-crisp.
+        let mut m = EditMesh::cube();
+        stripes(&mut m);
+        m.subdivide_all();
+        assert!((0..4).all(|fi| blended(&m.face_paint[fi]) == 0));
+        let mut m = EditMesh::cube();
+        stripes(&mut m);
+        m.inset_face(0, 0.99).unwrap();
+        assert_eq!(blended(&m.face_paint[0]), 0);
+    }
+
+    #[test]
+    fn unpainted_save_ignores_old_paint_files() {
+        let dir = std::path::PathBuf::from("/tmp/opencode/gs/paint_test_assets");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut modeler = Modeler::default();
+        modeler.mesh.fill_faces(&[0], RED);
+        assert!(modeler.write_model_files(&dir, "stale").unwrap());
+        assert!(crate::mesh::load_obj(&dir.join("stale.obj")).unwrap().1.is_some());
+        // Save the same model again without paint: stale.png / stale.mtl stay behind but unused.
+        let modeler = Modeler::default();
+        assert!(!modeler.write_model_files(&dir, "stale").unwrap());
+        let obj = std::fs::read_to_string(dir.join("stale.obj")).unwrap();
+        assert!(!obj.contains("mtllib") && !obj.contains("usemtl"));
+        assert!(crate::mesh::load_obj(&dir.join("stale.obj")).unwrap().1.is_none(), "engine must not load a stale texture");
+        let back = EditMesh::from_obj_file(&dir.join("stale.obj"), &obj).unwrap();
+        assert!(!back.has_paint());
+        assert_eq!(Modeler::stale_paint_files(&dir, "stale"), vec!["stale.png".to_string(), "stale.mtl".to_string()]);
+        assert!(Modeler::stale_paint_files(&dir, "never_saved_model").is_empty());
     }
 }
